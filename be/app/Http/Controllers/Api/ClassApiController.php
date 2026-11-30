@@ -143,8 +143,20 @@ class ClassApiController extends Controller
         $totalInvitationPoints = (int) $class->enrollments->sum(fn ($e) => (int) ($e->invitation_point ?? 1));
         $totalPointAdd = (int) $class->enrollments->sum(fn ($e) => (int) ($e->point_add ?? 0));
 
+        $classL1Evaluation = $class->evaluations()
+            ->whereNull('class_enrollment_id')
+            ->latest('id')
+            ->first();
+
         return response()->json([
             'class' => $class,
+            'class_l1_evaluation' => $classL1Evaluation ? [
+                'instructor_rating' => $classL1Evaluation->instructor_rating,
+                'material_rating' => $classL1Evaluation->material_rating,
+                'committee_rating' => $classL1Evaluation->committee_rating,
+                'overall_avg' => $classL1Evaluation->overall_avg,
+                'feedback_notes' => $classL1Evaluation->feedback_notes,
+            ] : null,
             'stats' => [
                 'total_sessions' => $totalSessions,
                 'total_enrolled' => $totalEnrollments,
@@ -853,6 +865,11 @@ class ClassApiController extends Controller
             ?? $class->enrollments->whereNotNull('eval_committee_rating')->avg('eval_committee_rating');
         $avgOverallRating = $class->evaluations->whereNotNull('overall_avg')->avg('overall_avg');
 
+        $classL1Evaluation = $class->evaluations()
+            ->whereNull('class_enrollment_id')
+            ->latest('id')
+            ->first();
+
         return response()->json([
             'class_id' => $class->id,
             'class_code' => $class->class_code,
@@ -861,6 +878,13 @@ class ClassApiController extends Controller
             'passing_grade' => $passingGrade,
             'instructors' => $instructors,
             'evaluation_catalog' => $this->scoring->evaluationQuestionCatalog(),
+            'class_l1_evaluation' => $classL1Evaluation ? [
+                'instructor_rating' => $classL1Evaluation->instructor_rating,
+                'material_rating' => $classL1Evaluation->material_rating,
+                'committee_rating' => $classL1Evaluation->committee_rating,
+                'overall_avg' => $classL1Evaluation->overall_avg,
+                'feedback_notes' => $classL1Evaluation->feedback_notes,
+            ] : null,
             'participants' => $participants,
             'stats' => [
                 'total_enrolled' => $totalEnrolled,
@@ -957,6 +981,52 @@ class ClassApiController extends Controller
         return response()->json([
             'message' => "Nilai evaluasi {$updated} peserta berhasil disimpan dan kelulusan diperbarui.",
             'updated_count' => $updated,
+        ]);
+    }
+
+    /**
+     * Save class-level Kirkpatrick L1 evaluation (DB Evaluasi: Materi, Pengajar, Kepanitiaan 1-4).
+     */
+    public function saveClassL1Evaluation(Request $request, int $id): JsonResponse
+    {
+        $class = TrainingClass::findOrFail($id);
+
+        $validated = $request->validate([
+            'instructor_rating' => 'nullable|numeric|min:1|max:4',
+            'material_rating' => 'nullable|numeric|min:1|max:4',
+            'committee_rating' => 'nullable|numeric|min:1|max:4',
+            'feedback_notes' => 'nullable|string|max:2000',
+        ]);
+
+        $inst = isset($validated['instructor_rating']) ? (float) $validated['instructor_rating'] : null;
+        $mat = isset($validated['material_rating']) ? (float) $validated['material_rating'] : null;
+        $comm = isset($validated['committee_rating']) ? (float) $validated['committee_rating'] : null;
+
+        $rated = array_values(array_filter([$inst, $mat, $comm], fn ($v) => $v !== null));
+        $overall = count($rated) > 0 ? round(array_sum($rated) / count($rated), 2) : null;
+
+        $evaluation = ClassEvaluation::updateOrCreate(
+            [
+                'training_class_id' => $class->id,
+                'class_enrollment_id' => null,
+            ],
+            [
+                'evaluation_code' => 'EVL-CLS-' . $class->id,
+                'user_id' => $request->user()?->id,
+                'instructor_rating' => $inst,
+                'material_rating' => $mat,
+                'committee_rating' => $comm,
+                'instructor_avg' => $inst,
+                'material_avg' => $mat,
+                'committee_avg' => $comm,
+                'overall_avg' => $overall,
+                'feedback_notes' => $validated['feedback_notes'] ?? null,
+            ]
+        );
+
+        return response()->json([
+            'message' => 'Evaluasi L1 tingkat kelas berhasil disimpan.',
+            'class_l1_evaluation' => $evaluation,
         ]);
     }
 
@@ -1261,22 +1331,59 @@ class ClassApiController extends Controller
         $passedCount = $enrollments->where('completion_status', 'PASSED')->count();
         $passRate = $totalEnrollments > 0 ? round(($passedCount / $totalEnrollments) * 100, 1) : 0;
 
-        $avgMaterialRating = $enrollments
-            ->map(fn (ClassEnrollment $e) => $e->eval_material_rating ?? $e->evaluation?->material_avg)
+        // Class-level Kirkpatrick L1 evaluations (DB Evaluasi: per Class ID)
+        $evalQuery = ClassEvaluation::with('trainingClass.program');
+        if ($request->filled('class_id')) {
+            $evalQuery->where('training_class_id', $request->class_id);
+        } elseif ($request->filled('program_id')) {
+            $evalQuery->whereHas('trainingClass', function ($q) use ($request) {
+                $q->where('program_id', $request->program_id);
+            });
+        }
+        $classEvaluations = $evalQuery->get();
+
+        $avgMaterialRating = $classEvaluations
+            ->map(fn (ClassEvaluation $ev) => $ev->material_avg ?? $ev->material_rating)
+            ->filter(fn ($v) => $v !== null)
+            ->avg()
+            ?? $enrollments->map(fn (ClassEnrollment $e) => $e->eval_material_rating)->filter(fn ($v) => $v !== null)->avg();
+        $avgInstructorRating = $classEvaluations
+            ->map(fn (ClassEvaluation $ev) => $ev->instructor_avg ?? $ev->instructor_rating)
+            ->filter(fn ($v) => $v !== null)
+            ->avg()
+            ?? $enrollments->map(fn (ClassEnrollment $e) => $e->eval_instructor_rating)->filter(fn ($v) => $v !== null)->avg();
+        $avgCommitteeRating = $classEvaluations
+            ->map(fn (ClassEvaluation $ev) => $ev->committee_avg ?? $ev->committee_rating)
+            ->filter(fn ($v) => $v !== null)
+            ->avg()
+            ?? $enrollments->map(fn (ClassEnrollment $e) => $e->eval_committee_rating)->filter(fn ($v) => $v !== null)->avg();
+        $avgOverallRating = $classEvaluations
+            ->map(fn (ClassEvaluation $ev) => $ev->overall_avg)
             ->filter(fn ($v) => $v !== null)
             ->avg();
-        $avgInstructorRating = $enrollments
-            ->map(fn (ClassEnrollment $e) => $e->eval_instructor_rating ?? $e->evaluation?->instructor_avg)
-            ->filter(fn ($v) => $v !== null)
-            ->avg();
-        $avgCommitteeRating = $enrollments
-            ->map(fn (ClassEnrollment $e) => $e->eval_committee_rating ?? $e->evaluation?->committee_avg)
-            ->filter(fn ($v) => $v !== null)
-            ->avg();
-        $avgOverallRating = $enrollments
-            ->map(fn (ClassEnrollment $e) => $e->evaluation?->overall_avg)
-            ->filter(fn ($v) => $v !== null)
-            ->avg();
+
+        $classL1Summaries = $classEvaluations
+            ->groupBy('training_class_id')
+            ->map(function ($items, $classId) {
+                $first = $items->first();
+                $mat = $items->map(fn ($i) => $i->material_avg ?? $i->material_rating)->filter(fn ($v) => $v !== null)->avg();
+                $inst = $items->map(fn ($i) => $i->instructor_avg ?? $i->instructor_rating)->filter(fn ($v) => $v !== null)->avg();
+                $comm = $items->map(fn ($i) => $i->committee_avg ?? $i->committee_rating)->filter(fn ($v) => $v !== null)->avg();
+                $ov = $items->map(fn ($i) => $i->overall_avg)->filter(fn ($v) => $v !== null)->avg();
+
+                return [
+                    'class_id' => (int) $classId,
+                    'class_code' => $first?->trainingClass?->class_code ?? 'CLS',
+                    'batch_name' => $first?->trainingClass?->batch_name ?? 'Batch',
+                    'program_title' => $first?->trainingClass?->program?->title ?? 'Program Diklat',
+                    'response_count' => $items->count(),
+                    'material_rating' => $mat !== null ? round((float) $mat, 2) : null,
+                    'instructor_rating' => $inst !== null ? round((float) $inst, 2) : null,
+                    'committee_rating' => $comm !== null ? round((float) $comm, 2) : null,
+                    'overall_rating' => $ov !== null ? round((float) $ov, 2) : null,
+                ];
+            })
+            ->values();
 
         // Distinct programs and classes for dropdown filters
         $programs = TrainingProgram::select('id', 'program_code', 'title')->orderBy('title')->get();
@@ -1342,6 +1449,7 @@ class ClassApiController extends Controller
             ],
             'programs' => $programs,
             'classes' => $classes,
+            'class_l1_summaries' => $classL1Summaries,
             'evaluation_records' => $rows,
         ]);
     }

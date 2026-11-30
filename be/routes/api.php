@@ -135,6 +135,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // Class Evaluation & Results Module
     Route::get('/classes/{id}/evaluation', [ClassApiController::class, 'getEvaluation']);
     Route::post('/classes/{id}/evaluation/scores', [ClassApiController::class, 'saveScores']);
+    Route::post('/classes/{id}/evaluation/class-l1', [ClassApiController::class, 'saveClassL1Evaluation']);
     Route::post('/classes/{id}/import-participants', [ClassApiController::class, 'importParticipants']);
     Route::post('/classes/{id}/certificates/generate', [ClassApiController::class, 'generateCertificates']);
 

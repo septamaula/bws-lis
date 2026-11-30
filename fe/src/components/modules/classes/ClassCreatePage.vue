@@ -685,7 +685,7 @@ const methodSelectOptions = computed(() => [
 ])
 
 const quickKaryawanOptions = computed(() => [
-  { value: '', label: l('-- Select Employee from BWS Employee Master --', '-- Pilih Pegawai dari Master Data Karyawan BWS --') },
+  { value: '', label: l('-- Select Employee --', '-- Pilih Pegawai --') },
   ...masterPegawai.value.map(k => ({
     value: k.karyawan_id,
     label: `[${k.nik}] ${k.nama}`,
@@ -1185,7 +1185,7 @@ async function submitForm() {
             <AppSearchableSelect
               v-model="form.pic_name"
               :options="picOptions"
-              :placeholder="$l('-- Select Coordinator PIC from Employee Master --', '-- Pilih Penanggung Jawab dari Master Pegawai --')"
+              :placeholder="$l('-- Select Coordinator PIC --', '-- Pilih Penanggung Jawab --')"
               :search-placeholder="$l('Search name, NIK, unit, or position...', 'Cari nama, NIK, unit, atau jabatan...')"
               input-class="bg-white font-bold text-gray-900 py-2.5 border-gray-300 shadow-2xs"
             />
@@ -1739,7 +1739,7 @@ async function submitForm() {
             <AppSearchableSelect
               v-model="selectedQuickKaryawanId"
               :options="quickKaryawanOptions"
-              :placeholder="$l('-- Select Employee from BWS Employee Master --', '-- Pilih Pegawai dari Master Data Karyawan BWS --')"
+              :placeholder="$l('-- Select Employee --', '-- Pilih Pegawai --')"
               :search-placeholder="$l('Search NIK, name, department, or position...', 'Cari NIK, nama, departemen, atau jabatan...')"
               input-class="bg-white border-gray-300 font-medium text-gray-800"
               @change="onQuickKaryawanSelected"
@@ -1838,7 +1838,7 @@ async function submitForm() {
               <Users class="w-5 h-5" />
             </div>
             <div>
-              <h3 class="font-extrabold text-base text-gray-900">{{ $l('Select Participants from Employee Master', 'Pilih Peserta dari Master Pegawai') }}</h3>
+              <h3 class="font-extrabold text-base text-gray-900">{{ $l('Select Participants', 'Pilih Peserta') }}</h3>
               <p class="text-xs text-gray-500">
                 {{ $l('Select active Bank Woori Saudara employees to enroll in this class batch', 'Pilih pegawai aktif Bank Woori Saudara untuk didaftarkan ke angkatan kelas ini') }}
               </p>

@@ -1,7 +1,9 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import {
+  ArrowLeft,
   TrendingUp,
+  Users,
   Award,
   CheckCircle2,
   HelpCircle,
@@ -36,6 +38,7 @@ const props = defineProps({
 
 const loading = ref(false)
 const evaluationRecords = ref([])
+const classL1Summaries = ref([])
 const programs = ref([])
 const classes = ref([])
 const stats = ref({
@@ -66,6 +69,12 @@ const modalClassInfo = ref(null)
 const modalParticipants = ref([])
 const modalSearchParticipant = ref('')
 const scoreRecords = ref({})
+const classL1Form = ref({
+  instructor_rating: '',
+  material_rating: '',
+  committee_rating: '',
+  feedback_notes: ''
+})
 
 // Detail Breakdown Modal (List Evl 1-4)
 const showDetailModal = ref(false)
@@ -86,6 +95,7 @@ async function fetchEvaluations() {
 
     const { data } = await apiClient.get('/evaluations/overview', { params })
     evaluationRecords.value = data.evaluation_records || []
+    classL1Summaries.value = data.class_l1_summaries || []
     stats.value = data.stats || stats.value
     programs.value = data.programs || []
     classes.value = data.classes || []
@@ -160,7 +170,6 @@ const evalColumns = computed(() => [
     width: '95px'
   },
   { key: 'status', label: l('Completion Result', 'Hasil Kelulusan'), sortable: true, align: 'center', width: '125px' },
-  { key: 'instructor_rating', label: l('L1 Rating (1-4)', 'Nilai L1 (1-4)'), sortable: true, align: 'center', width: '140px' },
   { key: 'certificate_number', label: l('E-Certificate', 'E-Sertifikat'), sortable: true, width: '155px' },
   { key: 'actions', label: l('Action', 'Aksi'), sortable: false, align: 'center', width: '120px' }
 ])
@@ -227,6 +236,12 @@ async function loadClassEvaluation(classId) {
       program_title: data.program_title,
       passing_grade: data.passing_grade ?? 70
     }
+    classL1Form.value = {
+      instructor_rating: data.class_l1_evaluation?.instructor_rating ?? '',
+      material_rating: data.class_l1_evaluation?.material_rating ?? '',
+      committee_rating: data.class_l1_evaluation?.committee_rating ?? '',
+      feedback_notes: data.class_l1_evaluation?.feedback_notes ?? ''
+    }
     modalParticipants.value = data.participants || []
     const map = {}
     modalParticipants.value.forEach(p => {
@@ -235,9 +250,6 @@ async function loadClassEvaluation(classId) {
         pre_test_score: p.pre_test_score !== null && p.pre_test_score !== undefined ? p.pre_test_score : '',
         post_test_score: p.post_test_score !== null && p.post_test_score !== undefined ? p.post_test_score : '',
         task_score: p.task_score !== null && p.task_score !== undefined ? p.task_score : '',
-        eval_instructor_rating: p.eval_instructor_rating ?? '',
-        eval_material_rating: p.eval_material_rating ?? '',
-        eval_committee_rating: p.eval_committee_rating ?? '',
         eval_notes: p.eval_notes ?? ''
       }
     })
@@ -250,24 +262,39 @@ async function loadClassEvaluation(classId) {
 }
 
 async function saveEvaluationScores() {
-  if (!modalClassId.value || modalParticipants.value.length === 0) return
+  if (!modalClassId.value) return
   modalSaving.value = true
   modalError.value = ''
   try {
-    const scoresPayload = Object.values(scoreRecords.value).map(r => ({
-      enrollment_id: r.enrollment_id,
-      pre_test_score: r.pre_test_score === '' || r.pre_test_score === null ? null : Number(r.pre_test_score),
-      post_test_score: r.post_test_score === '' || r.post_test_score === null ? null : Number(r.post_test_score),
-      task_score: r.task_score === '' || r.task_score === null ? null : Number(r.task_score),
-      eval_instructor_rating: r.eval_instructor_rating !== '' && r.eval_instructor_rating !== null ? Number(r.eval_instructor_rating) : null,
-      eval_material_rating: r.eval_material_rating !== '' && r.eval_material_rating !== null ? Number(r.eval_material_rating) : null,
-      eval_committee_rating: r.eval_committee_rating !== '' && r.eval_committee_rating !== null ? Number(r.eval_committee_rating) : null,
-      eval_notes: r.eval_notes || null
-    }))
-    await apiClient.post(`/classes/${modalClassId.value}/evaluation/scores`, {
-      scores: scoresPayload
-    })
-    flashSuccess.value = l('Participant scores and evaluations have been saved.', 'Nilai dan evaluasi peserta berhasil disimpan.')
+    const hasClassL1 =
+      classL1Form.value.instructor_rating !== '' ||
+      classL1Form.value.material_rating !== '' ||
+      classL1Form.value.committee_rating !== '' ||
+      (classL1Form.value.feedback_notes || '').trim() !== ''
+
+    if (hasClassL1) {
+      await apiClient.post(`/classes/${modalClassId.value}/evaluation/class-l1`, {
+        instructor_rating: classL1Form.value.instructor_rating !== '' ? Number(classL1Form.value.instructor_rating) : null,
+        material_rating: classL1Form.value.material_rating !== '' ? Number(classL1Form.value.material_rating) : null,
+        committee_rating: classL1Form.value.committee_rating !== '' ? Number(classL1Form.value.committee_rating) : null,
+        feedback_notes: classL1Form.value.feedback_notes || null
+      })
+    }
+
+    if (modalParticipants.value.length > 0) {
+      const scoresPayload = Object.values(scoreRecords.value).map(r => ({
+        enrollment_id: r.enrollment_id,
+        pre_test_score: r.pre_test_score === '' || r.pre_test_score === null ? null : Number(r.pre_test_score),
+        post_test_score: r.post_test_score === '' || r.post_test_score === null ? null : Number(r.post_test_score),
+        task_score: r.task_score === '' || r.task_score === null ? null : Number(r.task_score),
+        eval_notes: r.eval_notes || null
+      }))
+      await apiClient.post(`/classes/${modalClassId.value}/evaluation/scores`, {
+        scores: scoresPayload
+      })
+    }
+
+    flashSuccess.value = l('Class L1 evaluation and participant scores have been saved.', 'Evaluasi L1 kelas dan nilai peserta berhasil disimpan.')
     showEvalModal.value = false
     await fetchEvaluations()
   } catch (err) {
@@ -283,7 +310,7 @@ onMounted(() => {
 </script>
 
 <template>
-  <div class="flex flex-col gap-5">
+  <div v-if="!showEvalModal" class="flex flex-col gap-5">
     
     <!-- Top Summary Statistics Cards (Standard BWS Strip) -->
     <div class="grid grid-cols-2 md:grid-cols-5 gap-4">
@@ -435,6 +462,59 @@ onMounted(() => {
       </div>
     </div>
 
+    <!-- Class-Level L1 Evaluation Summary (DB Evaluasi) -->
+    <div v-if="classL1Summaries.length > 0" class="bg-white p-5 rounded-3xl border border-gray-100 shadow-2xs space-y-3">
+      <div class="flex items-center justify-between">
+        <div>
+          <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 uppercase tracking-wider">
+            DB Evaluasi • {{ $l('Class-Level L1', 'Evaluasi L1 Kelas') }}
+          </span>
+          <h3 class="text-sm font-extrabold text-[#002855] mt-1">
+            {{ $l('Class Delivery Rating Summary (Trainer, Material, Committee — Scale 1–4)', 'Rekap Evaluasi Penyelenggaraan per Kelas (Pengajar, Materi, Panitia — Skala 1–4)') }}
+          </h3>
+        </div>
+      </div>
+
+      <div class="overflow-x-auto border border-gray-100 rounded-2xl">
+        <table class="w-full text-left text-xs">
+          <thead class="bg-gray-50/80 text-gray-600 font-bold border-b border-gray-100">
+            <tr>
+              <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('Class Batch', 'Angkatan Kelas') }}</th>
+              <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Trainer (1–4)', 'Pengajar (1–4)') }}</th>
+              <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Material (1–4)', 'Materi (1–4)') }}</th>
+              <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Committee (1–4)', 'Panitia (1–4)') }}</th>
+              <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Overall', 'Rata-rata') }}</th>
+              <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Responses', 'Responden') }}</th>
+              <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Action', 'Aksi') }}</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-100">
+            <tr v-for="c in classL1Summaries" :key="c.class_id" class="hover:bg-gray-50/50">
+              <td class="py-2.5 px-3">
+                <p class="font-bold text-gray-900">{{ c.program_title }}</p>
+                <p class="font-mono text-[10px] text-[#0067AC]">{{ c.class_code }} • {{ c.batch_name }}</p>
+              </td>
+              <td class="py-2.5 px-3 text-center font-mono font-bold text-amber-600">{{ c.instructor_rating ?? '-' }}</td>
+              <td class="py-2.5 px-3 text-center font-mono font-bold text-amber-600">{{ c.material_rating ?? '-' }}</td>
+              <td class="py-2.5 px-3 text-center font-mono font-bold text-amber-600">{{ c.committee_rating ?? '-' }}</td>
+              <td class="py-2.5 px-3 text-center font-mono font-extrabold text-purple-700">{{ c.overall_rating ?? '-' }}</td>
+              <td class="py-2.5 px-3 text-center font-mono text-gray-500">{{ c.response_count }}</td>
+              <td class="py-2.5 px-3 text-center">
+                <button
+                  type="button"
+                  @click="openAddEvalModal(c.class_id)"
+                  class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-purple-50 hover:bg-purple-600 text-purple-700 hover:text-white text-[11px] font-bold transition cursor-pointer"
+                >
+                  <Edit2 class="w-3 h-3" />
+                  <span>{{ $l('Edit', 'Ubah') }}</span>
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
     <!-- Data Table -->
     <DataTable
       :data="evaluationRecords"
@@ -491,21 +571,6 @@ onMounted(() => {
         </span>
       </template>
 
-      <!-- Custom Cell: L1 Rating (1-4) -->
-      <template #cell-instructor_rating="{ row }">
-        <div v-if="row.instructor_rating !== null || row.material_rating !== null || row.committee_rating !== null" class="flex flex-col items-center">
-          <div class="flex items-center justify-center gap-1 text-amber-500 font-bold text-xs">
-            <span>{{ row.instructor_rating ?? '-' }}</span>
-            <Star class="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-            <span class="text-[10px] text-gray-400 font-normal">/ 4</span>
-          </div>
-          <p class="text-[10px] font-mono text-gray-400">
-            M:{{ row.material_rating ?? '-' }} &bull; KP:{{ row.committee_rating ?? '-' }}
-          </p>
-        </div>
-        <span v-else class="text-[11px] text-gray-300">-</span>
-      </template>
-
       <!-- Custom Cell: E-Sertifikat -->
       <template #cell-certificate_number="{ row }">
         <div v-if="row.certificate_number" class="flex items-center gap-1.5 text-[11px] font-mono text-emerald-700 font-bold">
@@ -537,209 +602,6 @@ onMounted(() => {
         </div>
       </template>
     </DataTable>
-
-    <!-- Modal: Input / Tambah Evaluasi Peserta -->
-    <div
-      v-if="showEvalModal"
-      class="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4"
-    >
-      <div class="fixed inset-0 bg-slate-950/60 backdrop-blur-xs" @click="showEvalModal = false"></div>
-
-      <div class="relative bg-white rounded-3xl max-w-6xl w-full p-6 shadow-2xl border border-gray-100 flex flex-col gap-4 z-10 max-h-[90vh]">
-        <!-- Modal Header -->
-        <div class="flex items-center justify-between pb-3 border-b border-gray-100 shrink-0">
-          <div class="flex items-center gap-3">
-            <div class="w-9 h-9 rounded-xl bg-[#EBF4FC] text-[#0067AC] flex items-center justify-center font-bold">
-              <Star class="w-4 h-4" />
-            </div>
-            <div>
-              <h3 class="font-extrabold text-sm text-[#002855]">{{ $l('Enter & Update Training Evaluation Scores', 'Pengisian & Pembaruan Nilai Evaluasi Pelatihan') }}</h3>
-              <p class="text-[11px] text-gray-500">{{ $l('Select a class batch then enter Pre-Test, Post-Test, Assignment scores, and Evaluation Ratings (1–4 scale).', 'Pilih angkatan kelas lalu isi nilai Tes Awal, Tes Akhir, Tugas, dan Penilaian Evaluasi (Skala 1–4).') }}</p>
-            </div>
-          </div>
-          <button
-            @click="showEvalModal = false"
-            class="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center transition cursor-pointer"
-          >
-            <X class="w-4 h-4" />
-          </button>
-        </div>
-
-        <!-- Class Selector & Search Bar -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 bg-[#f8fafc] p-3.5 rounded-2xl border border-gray-200 text-xs shrink-0">
-          <div>
-            <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Select Class Batch *', 'Pilih Angkatan Kelas *') }}</label>
-            <AppSearchableSelect
-              v-model="modalClassId"
-              :options="modalClassOptions"
-              :placeholder="$l('-- Select Class Batch --', '-- Pilih Angkatan Kelas --')"
-              :search-placeholder="$l('Search class code, batch, or program...', 'Cari kode kelas, angkatan, atau program...')"
-              input-class="bg-white border-gray-200 text-gray-800 font-semibold"
-              @change="loadClassEvaluation"
-            />
-          </div>
-
-          <div>
-            <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Search Participant in This Class', 'Cari Peserta di Kelas Ini') }}</label>
-            <div class="relative">
-              <Search class="w-3.5 h-3.5 text-gray-400 absolute left-3 top-2.5 pointer-events-none" />
-              <input
-                v-model="modalSearchParticipant"
-                type="text"
-                :placeholder="$l('Type participant name, NIK, or division...', 'Ketik nama, NIK, atau divisi peserta...')"
-                class="w-full bg-white border border-gray-200 rounded-xl pl-8 pr-3 py-2 text-xs text-gray-800 focus:outline-none focus:border-[#0067AC]"
-              />
-            </div>
-          </div>
-        </div>
-
-        <!-- Passing Grade Info -->
-        <div v-if="modalClassInfo" class="flex flex-wrap items-center justify-between gap-2 px-1 text-xs shrink-0">
-          <div class="flex items-center gap-2">
-            <span class="font-bold text-[#002855]">{{ modalClassInfo.program_title }}</span>
-            <span class="text-gray-300">•</span>
-            <span class="font-mono text-[#0067AC] font-bold">{{ modalClassInfo.class_code }}</span>
-          </div>
-          <div class="flex items-center gap-2">
-            <span class="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">
-              {{ $l('Passing Grade:', 'Nilai Minimum Lulus:') }} {{ modalClassInfo.passing_grade }}
-            </span>
-            <span class="text-[11px] text-gray-500 font-medium">
-              {{ modalParticipants.length }} {{ $l('Registered Participants', 'Peserta Terdaftar') }}
-            </span>
-          </div>
-        </div>
-
-        <!-- Error Alert -->
-        <div v-if="modalError" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2 shrink-0">
-          <AlertCircle class="w-4 h-4 shrink-0" />
-          <span>{{ modalError }}</span>
-        </div>
-
-        <!-- Participants Evaluation Table -->
-        <div class="overflow-auto flex-1 border border-gray-200 rounded-2xl">
-          <div v-if="modalLoading" class="py-12 text-center text-xs text-gray-400">
-            {{ $l('Loading class participants...', 'Memuat daftar peserta kelas...') }}
-          </div>
-          <div v-else-if="!modalClassId" class="py-12 text-center text-xs text-gray-400">
-            {{ $l('Please select a class batch first.', 'Silakan pilih angkatan kelas terlebih dahulu.') }}
-          </div>
-          <div v-else-if="filteredModalParticipants.length === 0" class="py-12 text-center text-xs text-gray-400">
-            {{ $l('No participants enrolled in this class batch yet (enroll participants via Class Schedule / Participants menu).', 'Belum ada peserta terdaftar di angkatan kelas ini (tambahkan peserta melalui menu Jadwal Kelas / Peserta).') }}
-          </div>
-          <table v-else class="w-full text-left text-xs border-collapse">
-            <thead class="bg-[#f8fafc] text-gray-600 font-bold border-b border-gray-200 sticky top-0 z-10">
-              <tr>
-                <th class="py-2.5 px-3">{{ $l('Participant & NIK', 'Peserta & NIK') }}</th>
-                <th class="py-2.5 px-2 text-center w-22">{{ $l('Pre-Test', 'Tes Awal') }}</th>
-                <th class="py-2.5 px-2 text-center w-22">{{ $l('Post-Test', 'Tes Akhir') }}</th>
-                <th class="py-2.5 px-2 text-center w-22">{{ $l('Assignment', 'Tugas') }}</th>
-                <th class="py-2.5 px-2 text-center w-32">{{ $l('Trainer (1–4)', 'Pengajar (1–4)') }}</th>
-                <th class="py-2.5 px-2 text-center w-32">{{ $l('Material (1–4)', 'Materi (1–4)') }}</th>
-                <th class="py-2.5 px-2 text-center w-32">{{ $l('Committee (1–4)', 'Panitia (1–4)') }}</th>
-                <th class="py-2.5 px-3 min-w-[160px]">{{ $l('Evaluation Notes', 'Catatan Evaluasi') }}</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-              <tr v-for="p in filteredModalParticipants" :key="p.id" class="hover:bg-blue-50/30">
-                <td class="py-2 px-3">
-                  <p class="font-bold text-gray-900 leading-tight">{{ p.name }}</p>
-                  <p class="font-mono text-[10px] text-gray-400">{{ p.nik }} • {{ p.department || '-' }}</p>
-                </td>
-                <td class="py-2 px-2">
-                  <input
-                    v-model="scoreRecords[p.id].pre_test_score"
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.5"
-                    placeholder="0-100"
-                    class="w-full bg-white border border-gray-200 rounded-lg px-2 py-1.5 text-center font-mono focus:border-[#0067AC] focus:outline-none"
-                  />
-                </td>
-                <td class="py-2 px-2">
-                  <input
-                    v-model="scoreRecords[p.id].post_test_score"
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.5"
-                    placeholder="0-100"
-                    class="w-full bg-white border border-gray-200 rounded-lg px-2 py-1.5 text-center font-mono font-bold text-[#0067AC] focus:border-[#0067AC] focus:outline-none"
-                  />
-                </td>
-                <td class="py-2 px-2">
-                  <input
-                    v-model="scoreRecords[p.id].task_score"
-                    type="number"
-                    min="0"
-                    max="100"
-                    step="0.5"
-                    placeholder="0-100"
-                    class="w-full bg-white border border-gray-200 rounded-lg px-2 py-1.5 text-center font-mono focus:border-[#0067AC] focus:outline-none"
-                  />
-                </td>
-                <td class="py-2 px-2">
-                  <AppSearchableSelect
-                    v-model="scoreRecords[p.id].eval_instructor_rating"
-                    :options="ratingSelectOptions"
-                    placeholder="-"
-                    :search-placeholder="$t('common.search')"
-                    input-class="bg-white border-gray-200 rounded-lg px-2 py-1.5 text-amber-600 font-bold"
-                  />
-                </td>
-                <td class="py-2 px-2">
-                  <AppSearchableSelect
-                    v-model="scoreRecords[p.id].eval_material_rating"
-                    :options="ratingSelectOptions"
-                    placeholder="-"
-                    :search-placeholder="$t('common.search')"
-                    input-class="bg-white border-gray-200 rounded-lg px-2 py-1.5 text-amber-600 font-bold"
-                  />
-                </td>
-                <td class="py-2 px-2">
-                  <AppSearchableSelect
-                    v-model="scoreRecords[p.id].eval_committee_rating"
-                    :options="ratingSelectOptions"
-                    placeholder="-"
-                    :search-placeholder="$t('common.search')"
-                    input-class="bg-white border-gray-200 rounded-lg px-2 py-1.5 text-amber-600 font-bold"
-                  />
-                </td>
-                <td class="py-2 px-3">
-                  <input
-                    v-model="scoreRecords[p.id].eval_notes"
-                    type="text"
-                    :placeholder="$l('Brief notes...', 'Catatan singkat...')"
-                    class="w-full bg-white border border-gray-200 rounded-lg px-2.5 py-1.5 focus:border-[#0067AC] focus:outline-none"
-                  />
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-
-        <!-- Modal Footer -->
-        <div class="flex items-center justify-end gap-2 pt-3 border-t border-gray-100 shrink-0">
-          <button
-            type="button"
-            @click="showEvalModal = false"
-            class="px-4 py-2 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold transition cursor-pointer"
-          >
-            {{ $t('common.cancel') }}
-          </button>
-          <button
-            type="button"
-            :disabled="modalSaving || modalParticipants.length === 0"
-            @click="saveEvaluationScores"
-            class="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[#0067AC] hover:bg-[#00558F] text-white text-xs font-bold shadow-xs transition disabled:opacity-50 cursor-pointer"
-          >
-            <Save class="w-3.5 h-3.5" />
-            <span>{{ modalSaving ? $l('Saving...', 'Menyimpan...') : $l('Save Evaluation', 'Simpan Evaluasi') }}</span>
-          </button>
-        </div>
-      </div>
-    </div>
 
     <!-- Modal: Structured List Evl Breakdown (1-4 Scale) -->
     <div
@@ -823,5 +685,283 @@ onMounted(() => {
       </div>
     </div>
 
+  </div>
+
+  <!-- Full-Page Form: Input / Update Evaluation Scores -->
+  <div v-else class="flex flex-col gap-5">
+    <!-- Top Form Header -->
+    <div class="bg-white rounded-3xl p-5 border border-gray-100 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div class="flex items-start gap-3">
+        <button
+          type="button"
+          @click="showEvalModal = false"
+          class="mt-0.5 w-9 h-9 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-600 flex items-center justify-center transition cursor-pointer shrink-0"
+          :title="$l('Back to Evaluation Summary', 'Kembali ke Rekap Evaluasi')"
+        >
+          <ArrowLeft class="w-4 h-4" />
+        </button>
+        <div>
+          <div class="flex items-center gap-2">
+            <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EBF4FC] text-[#0067AC] uppercase tracking-wider">
+              {{ $l('Evaluation Form', 'Formulir Evaluasi') }}
+            </span>
+            <span class="text-xs text-gray-400">• {{ $l('Kirkpatrick Level 1 & Level 2', 'Kirkpatrick Tingkat 1 & 2') }}</span>
+          </div>
+          <h2 class="text-lg font-extrabold text-[#002855] mt-1">
+            {{ $l('Enter & Update Training Evaluation Scores', 'Pengisian & Pembaruan Nilai Evaluasi Pelatihan') }}
+          </h2>
+          <p class="text-xs text-gray-500 mt-0.5">
+            {{ $l('Select a class batch then enter Pre-Test, Post-Test, Assignment scores, and Evaluation Ratings (1–4 scale).', 'Pilih angkatan kelas lalu isi nilai Tes Awal, Tes Akhir, Tugas, dan Penilaian Evaluasi (Skala 1–4).') }}
+          </p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
+          @click="showEvalModal = false"
+          class="px-4 py-2 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold transition cursor-pointer"
+        >
+          {{ $t('common.cancel') }}
+        </button>
+        <button
+          type="button"
+          :disabled="modalSaving || modalParticipants.length === 0"
+          @click="saveEvaluationScores"
+          class="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[#0067AC] hover:bg-[#00558F] text-white text-xs font-bold shadow-xs transition disabled:opacity-50 cursor-pointer"
+        >
+          <Save class="w-3.5 h-3.5" />
+          <span>{{ modalSaving ? $l('Saving...', 'Menyimpan...') : $l('Save Evaluation', 'Simpan Evaluasi') }}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Section 1: Class Batch & Participant Filter -->
+    <div class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs space-y-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+        <div>
+          <label class="block text-[11px] font-bold text-gray-600 mb-1.5">{{ $l('Select Class Batch *', 'Pilih Angkatan Kelas *') }}</label>
+          <AppSearchableSelect
+            v-model="modalClassId"
+            :options="modalClassOptions"
+            :placeholder="$l('-- Select Class Batch --', '-- Pilih Angkatan Kelas --')"
+            :search-placeholder="$l('Search class code, batch, or program...', 'Cari kode kelas, angkatan, atau program...')"
+            input-class="bg-[#f8fafc] border-gray-200 text-gray-800 font-semibold"
+            @change="loadClassEvaluation"
+          />
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-bold text-gray-600 mb-1.5">{{ $l('Search Participant in This Class', 'Cari Peserta di Kelas Ini') }}</label>
+          <div class="relative">
+            <Search class="w-3.5 h-3.5 text-gray-400 absolute left-3.5 top-2.5 pointer-events-none" />
+            <input
+              v-model="modalSearchParticipant"
+              type="text"
+              :placeholder="$l('Type participant name, NIK, or division...', 'Ketik nama, NIK, atau divisi peserta...')"
+              class="w-full bg-[#f8fafc] focus:bg-white border border-gray-200 rounded-xl pl-9 pr-3 py-2 text-xs text-gray-800 focus:outline-none focus:border-[#0067AC]"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div v-if="modalClassInfo" class="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-gray-100 text-xs">
+        <div class="flex items-center gap-2">
+          <span class="font-bold text-[#002855]">{{ modalClassInfo.program_title }}</span>
+          <span class="text-gray-300">•</span>
+          <span class="font-mono text-[#0067AC] font-bold">{{ modalClassInfo.class_code }}</span>
+        </div>
+        <div class="flex items-center gap-2">
+          <span class="px-2.5 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold">
+            {{ $l('Passing Grade:', 'Nilai Minimum Lulus:') }} {{ modalClassInfo.passing_grade }}
+          </span>
+          <span class="text-[11px] text-gray-500 font-medium">
+            {{ modalParticipants.length }} {{ $l('Registered Participants', 'Peserta Terdaftar') }}
+          </span>
+        </div>
+      </div>
+    </div>
+
+    <!-- Error Alert -->
+    <div v-if="modalError" class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+      <AlertCircle class="w-4 h-4 shrink-0" />
+      <span>{{ modalError }}</span>
+    </div>
+
+    <!-- Section 1B: Class-Level L1 Evaluation (DB Evaluasi) -->
+    <div v-if="modalClassId" class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-gray-100">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-2xl bg-purple-50 text-purple-700 flex items-center justify-center">
+            <Star class="w-5 h-5" />
+          </div>
+          <div>
+            <h3 class="text-sm font-extrabold text-[#002855]">{{ $l('Class-Level L1 Evaluation (DB Evaluasi)', 'Evaluasi L1 Tingkat Kelas (DB Evaluasi)') }}</h3>
+            <p class="text-[11px] text-gray-500">{{ $l('Rate Trainer, Material, and Committee (scale 1–4) for the selected class batch.', 'Nilai Pengajar, Materi, dan Panitia (skala 1–4) untuk angkatan kelas yang dipilih.') }}</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <div>
+          <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Trainer (1–4)', 'Pengajar (1–4)') }}</label>
+          <AppSearchableSelect
+            v-model="classL1Form.instructor_rating"
+            :options="ratingSelectOptions"
+            placeholder="-"
+            :search-placeholder="$t('common.search')"
+            input-class="bg-[#f8fafc] border-gray-200 rounded-xl px-2.5 py-2 text-amber-600 font-bold"
+          />
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Material (1–4)', 'Materi (1–4)') }}</label>
+          <AppSearchableSelect
+            v-model="classL1Form.material_rating"
+            :options="ratingSelectOptions"
+            placeholder="-"
+            :search-placeholder="$t('common.search')"
+            input-class="bg-[#f8fafc] border-gray-200 rounded-xl px-2.5 py-2 text-amber-600 font-bold"
+          />
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Committee (1–4)', 'Panitia (1–4)') }}</label>
+          <AppSearchableSelect
+            v-model="classL1Form.committee_rating"
+            :options="ratingSelectOptions"
+            placeholder="-"
+            :search-placeholder="$t('common.search')"
+            input-class="bg-[#f8fafc] border-gray-200 rounded-xl px-2.5 py-2 text-amber-600 font-bold"
+          />
+        </div>
+      </div>
+
+      <div class="text-xs">
+        <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Class Evaluation Notes', 'Catatan Evaluasi Kelas') }}</label>
+        <input
+          v-model="classL1Form.feedback_notes"
+          type="text"
+          :placeholder="$l('Brief class delivery notes...', 'Catatan singkat penyelenggaraan kelas...')"
+          class="w-full bg-[#f8fafc] focus:bg-white border border-gray-200 rounded-xl px-3 py-2 focus:border-[#0067AC] focus:outline-none"
+        />
+      </div>
+    </div>
+
+    <!-- Section 2: Participant Evaluation Form Cards -->
+    <div class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-gray-100">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-2xl bg-blue-50 text-[#0067AC] flex items-center justify-center">
+            <Users class="w-5 h-5" />
+          </div>
+          <div>
+            <h3 class="text-sm font-extrabold text-[#002855]">{{ $l('Participant Evaluation Scores', 'Formulir Nilai & Evaluasi Peserta') }}</h3>
+            <p class="text-[11px] text-gray-500">{{ $l('Enter assessment scores (0–100) and Kirkpatrick L1 ratings (1–4) for each participant.', 'Isi nilai ujian (0–100) dan penilaian Kirkpatrick L1 (skala 1–4) untuk setiap peserta.') }}</p>
+          </div>
+        </div>
+      </div>
+
+      <div v-if="modalLoading" class="py-12 text-center text-xs text-gray-400">
+        {{ $l('Loading class participants...', 'Memuat daftar peserta kelas...') }}
+      </div>
+      <div v-else-if="!modalClassId" class="py-12 text-center text-xs text-gray-400">
+        {{ $l('Please select a class batch first.', 'Silakan pilih angkatan kelas terlebih dahulu.') }}
+      </div>
+      <div v-else-if="filteredModalParticipants.length === 0" class="py-12 text-center text-xs text-gray-400">
+        {{ $l('No participants enrolled in this class batch yet (enroll participants via Class Schedule / Participants menu).', 'Belum ada peserta terdaftar di angkatan kelas ini (tambahkan peserta melalui menu Jadwal Kelas / Peserta).') }}
+      </div>
+
+      <div v-else class="space-y-4">
+        <div
+          v-for="(p, idx) in filteredModalParticipants"
+          :key="p.id"
+          class="p-4 rounded-2xl bg-[#f8fafc] border border-gray-200/80 space-y-3"
+        >
+          <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-gray-200/70">
+            <div class="flex items-center gap-2.5">
+              <span class="w-6 h-6 rounded-full bg-[#0067AC] text-white text-[11px] font-bold flex items-center justify-center">
+                {{ idx + 1 }}
+              </span>
+              <div>
+                <p class="text-xs font-extrabold text-gray-900">{{ p.name }}</p>
+                <p class="font-mono text-[10px] text-gray-500">{{ p.nik }} • {{ p.department || '-' }}</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+            <div>
+              <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Pre-Test', 'Tes Awal') }}</label>
+              <input
+                v-model="scoreRecords[p.id].pre_test_score"
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                placeholder="0-100"
+                class="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 font-mono focus:border-[#0067AC] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Post-Test', 'Tes Akhir') }}</label>
+              <input
+                v-model="scoreRecords[p.id].post_test_score"
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                placeholder="0-100"
+                class="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 font-mono font-bold text-[#0067AC] focus:border-[#0067AC] focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Assignment', 'Tugas') }}</label>
+              <input
+                v-model="scoreRecords[p.id].task_score"
+                type="number"
+                min="0"
+                max="100"
+                step="0.5"
+                placeholder="0-100"
+                class="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 font-mono focus:border-[#0067AC] focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div class="text-xs">
+            <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Evaluation Notes', 'Catatan Evaluasi') }}</label>
+            <input
+              v-model="scoreRecords[p.id].eval_notes"
+              type="text"
+              :placeholder="$l('Brief evaluation notes...', 'Catatan singkat evaluasi...')"
+              class="w-full bg-white border border-gray-200 rounded-xl px-3 py-2 focus:border-[#0067AC] focus:outline-none"
+            />
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Form Footer -->
+      <div class="flex items-center justify-end gap-2 pt-3 border-t border-gray-100">
+        <button
+          type="button"
+          @click="showEvalModal = false"
+          class="px-4 py-2 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-semibold transition cursor-pointer"
+        >
+          {{ $t('common.cancel') }}
+        </button>
+        <button
+          type="button"
+          :disabled="modalSaving || modalParticipants.length === 0"
+          @click="saveEvaluationScores"
+          class="inline-flex items-center gap-1.5 px-5 py-2 rounded-full bg-[#0067AC] hover:bg-[#00558F] text-white text-xs font-bold shadow-xs transition disabled:opacity-50 cursor-pointer"
+        >
+          <Save class="w-3.5 h-3.5" />
+          <span>{{ modalSaving ? $l('Saving...', 'Menyimpan...') : $l('Save Evaluation', 'Simpan Evaluasi') }}</span>
+        </button>
+      </div>
+    </div>
   </div>
 </template>

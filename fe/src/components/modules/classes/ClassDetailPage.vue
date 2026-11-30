@@ -5,6 +5,7 @@ import {
   Calendar,
   Building2,
   Users,
+  UserPlus,
   Send,
   Save,
   Plus,
@@ -198,6 +199,12 @@ async function fetchClassDetail() {
     trainingClass.value = data.class
     classStats.value = data.stats || {}
     availableNominations.value = data.available_program_participants || []
+    classL1Form.value = {
+      instructor_rating: data.class_l1_evaluation?.instructor_rating ?? '',
+      material_rating: data.class_l1_evaluation?.material_rating ?? '',
+      committee_rating: data.class_l1_evaluation?.committee_rating ?? '',
+      feedback_notes: data.class_l1_evaluation?.feedback_notes ?? ''
+    }
 
     // Select first session by default
     if (data.class?.sessions?.length && !selectedSessionId.value) {
@@ -364,6 +371,37 @@ async function handleSaveAttendance() {
   }
 }
 
+// Class-Level Kirkpatrick L1 Evaluation (DB Evaluasi: per Class ID)
+const isSavingClassL1 = ref(false)
+const classL1Form = ref({
+  instructor_rating: '',
+  material_rating: '',
+  committee_rating: '',
+  feedback_notes: ''
+})
+
+async function handleSaveClassL1() {
+  isSavingClassL1.value = true
+  actionFeedback.value = { type: '', message: '' }
+  try {
+    await apiClient.post(`/classes/${props.classId}/evaluation/class-l1`, {
+      instructor_rating: classL1Form.value.instructor_rating !== '' ? Number(classL1Form.value.instructor_rating) : null,
+      material_rating: classL1Form.value.material_rating !== '' ? Number(classL1Form.value.material_rating) : null,
+      committee_rating: classL1Form.value.committee_rating !== '' ? Number(classL1Form.value.committee_rating) : null,
+      feedback_notes: classL1Form.value.feedback_notes || null
+    })
+    actionFeedback.value = { type: 'success', message: l('Class-level L1 evaluation (DB Evaluasi) has been saved.', 'Evaluasi L1 tingkat kelas (DB Evaluasi) berhasil disimpan.') }
+    await fetchClassDetail()
+  } catch (err) {
+    actionFeedback.value = {
+      type: 'error',
+      message: err.response?.data?.message || l('Failed to save class L1 evaluation.', 'Gagal menyimpan evaluasi L1 kelas.')
+    }
+  } finally {
+    isSavingClassL1.value = false
+  }
+}
+
 // Save Exam Scores & Evaluation
 async function handleSaveScores() {
   isSavingScores.value = true
@@ -392,6 +430,184 @@ async function handleSaveScores() {
   } finally {
     isSavingScores.value = false
   }
+}
+
+// Attendance CSV / Excel Import Modal (Download Template -> Upload & Parse -> Preview -> Apply & Save)
+const showAttendanceImportModal = ref(false)
+const attendanceImportFileName = ref('')
+const attendanceImportError = ref('')
+const attendanceImportPreview = ref([])
+const attendanceImportUnmatched = ref([])
+
+function openAttendanceImportModal() {
+  attendanceImportFileName.value = ''
+  attendanceImportError.value = ''
+  attendanceImportPreview.value = []
+  attendanceImportUnmatched.value = []
+  showAttendanceImportModal.value = true
+}
+
+function normalizeAttendanceStatus(raw) {
+  const s = String(raw || '').trim().toUpperCase()
+  if (['HADIR', 'PRESENT', 'PRS', 'H', 'ATTEND', 'ATTENDED'].includes(s)) return 'HADIR'
+  if (['IZIN', 'EXCUSED', 'EXC', 'I', 'DISPENSASI', 'PERMIT'].includes(s)) return 'IZIN'
+  if (['SAKIT', 'SICK', 'SCK', 'S'].includes(s)) return 'SAKIT'
+  if (['ALPA', 'ALPHA', 'ABSENT', 'ABS', 'A', 'TIDAK HADIR'].includes(s)) return 'ALPA'
+  return ''
+}
+
+function downloadAttendanceTemplate(format = 'xlsx') {
+  const c = trainingClass.value
+  const classCode = c?.class_code || 'CLS-2026-001'
+  const sessionNum = currentSession.value?.session_number || 1
+  const defaultTime = currentSession.value?.start_time ? `${currentSession.value.start_time} WIB` : '08:30 WIB'
+  const enrollments = c?.enrollments || []
+
+  const header = ['NIK', 'Participant Name', 'Status', 'Check-In Time', 'Notes']
+  const rows = enrollments.length > 0
+    ? enrollments.map(e => [
+        e.nik || e.user?.nik || '',
+        e.participant_name || e.user?.name || '',
+        attendanceRecords.value[e.id]?.status || 'HADIR',
+        attendanceRecords.value[e.id]?.check_in_time || defaultTime,
+        attendanceRecords.value[e.id]?.notes || ''
+      ])
+    : [
+        ['BWS-001', 'Contoh Peserta 1', 'HADIR', defaultTime, ''],
+        ['BWS-002', 'Contoh Peserta 2', 'IZIN', '', 'Surat Tugas Cabang']
+      ]
+
+  const wb = XLSX.utils.book_new()
+  const ws = XLSX.utils.aoa_to_sheet([header, ...rows])
+  ws['!cols'] = [{ wch: 16 }, { wch: 30 }, { wch: 14 }, { wch: 16 }, { wch: 30 }]
+  XLSX.utils.book_append_sheet(wb, ws, 'Attendance')
+
+  const fileName = `Template_Presensi_${classCode}_Sesi${sessionNum}`
+  if (format === 'csv') {
+    const csv = XLSX.utils.sheet_to_csv(ws)
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${fileName}.csv`
+    a.click()
+    URL.revokeObjectURL(url)
+    return
+  }
+
+  const wsRef = XLSX.utils.aoa_to_sheet([
+    ['Status', 'Keterangan'],
+    ['HADIR', 'Peserta hadir mengikuti sesi'],
+    ['IZIN', 'Peserta izin / dispensasi tugas'],
+    ['SAKIT', 'Peserta sakit'],
+    ['ALPA', 'Peserta tidak hadir tanpa keterangan']
+  ])
+  wsRef['!cols'] = [{ wch: 14 }, { wch: 40 }]
+  XLSX.utils.book_append_sheet(wb, wsRef, 'Allowed Status')
+  XLSX.writeFile(wb, `${fileName}.xlsx`)
+}
+
+function handleAttendanceFileChange(event) {
+  const file = event.target.files?.[0]
+  if (!file) return
+  attendanceImportFileName.value = file.name
+  attendanceImportError.value = ''
+  attendanceImportPreview.value = []
+  attendanceImportUnmatched.value = []
+
+  const reader = new FileReader()
+  reader.onload = (e) => {
+    try {
+      const data = new Uint8Array(e.target.result)
+      const wb = XLSX.read(data, { type: 'array' })
+      const sheetName = wb.SheetNames.find(n => n.toLowerCase().includes('attendance')) || wb.SheetNames[0]
+      const ws = wb.Sheets[sheetName]
+      const raw = XLSX.utils.sheet_to_json(ws, { defval: '' })
+
+      if (!raw || raw.length === 0) {
+        attendanceImportError.value = l('File is empty or has no attendance rows.', 'File kosong atau tidak memiliki baris presensi.')
+        return
+      }
+
+      const enrollments = trainingClass.value?.enrollments || []
+      const byNik = new Map()
+      const byName = new Map()
+      enrollments.forEach(enr => {
+        const nik = String(enr.nik || enr.user?.nik || '').trim().toUpperCase()
+        const name = String(enr.participant_name || enr.user?.name || '').trim().toUpperCase()
+        if (nik) byNik.set(nik, enr)
+        if (name) byName.set(name, enr)
+      })
+
+      const matched = []
+      const unmatched = []
+
+      raw.forEach((row, idx) => {
+        const norm = {}
+        Object.entries(row).forEach(([k, v]) => {
+          norm[String(k).trim().toLowerCase().replace(/[^a-z0-9]/g, '')] = v
+        })
+
+        const nikVal = String(norm.nik || '').trim()
+        const nameVal = String(norm.participantname || norm.nama || norm.name || '').trim()
+        const rawStatus = norm.status || norm.statuspresensi || norm.kehadiran || ''
+        const status = normalizeAttendanceStatus(rawStatus)
+        const checkIn = String(norm.checkintime || norm.jammasuk || norm.checkin || '').trim()
+        const notes = String(norm.notes || norm.catatan || norm.dispensasi || '').trim()
+
+        if (!nikVal && !nameVal) return
+
+        const enrollment = byNik.get(nikVal.toUpperCase()) || byName.get(nameVal.toUpperCase())
+        if (!enrollment) {
+          unmatched.push({ row: idx + 2, nik: nikVal || '-', name: nameVal || '-' })
+          return
+        }
+
+        if (!status) {
+          unmatched.push({
+            row: idx + 2,
+            nik: nikVal || enrollment.nik || '-',
+            name: `${enrollment.participant_name || enrollment.user?.name} (${l('Invalid status', 'Status tidak valid')}: "${rawStatus}")`
+          })
+          return
+        }
+
+        matched.push({
+          enrollment_id: enrollment.id,
+          nik: enrollment.nik || enrollment.user?.nik || '-',
+          name: enrollment.participant_name || enrollment.user?.name || '-',
+          status,
+          check_in_time: checkIn || (status === 'HADIR' ? (attendanceRecords.value[enrollment.id]?.check_in_time || '08:30 WIB') : ''),
+          notes
+        })
+      })
+
+      if (matched.length === 0 && unmatched.length === 0) {
+        attendanceImportError.value = l('No valid attendance columns found (expected NIK, Status).', 'Kolom presensi tidak ditemukan (pastikan ada kolom NIK dan Status).')
+        return
+      }
+
+      attendanceImportPreview.value = matched
+      attendanceImportUnmatched.value = unmatched
+    } catch (err) {
+      attendanceImportError.value = err.message || l('Failed to parse attendance file.', 'Gagal membaca file presensi.')
+    }
+  }
+  reader.readAsArrayBuffer(file)
+}
+
+async function applyAttendanceImport() {
+  if (attendanceImportPreview.value.length === 0) return
+  attendanceImportPreview.value.forEach(item => {
+    if (!attendanceRecords.value[item.enrollment_id]) {
+      attendanceRecords.value[item.enrollment_id] = { status: 'HADIR', check_in_time: '08:30 WIB', notes: '' }
+    }
+    attendanceRecords.value[item.enrollment_id].status = item.status
+    attendanceRecords.value[item.enrollment_id].check_in_time = item.check_in_time
+    attendanceRecords.value[item.enrollment_id].notes = item.notes
+  })
+  showAttendanceImportModal.value = false
+  await handleSaveAttendance()
 }
 
 // Excel LD Part Import (Download Template -> Parse -> Dry-Run Preview -> Submit)
@@ -883,7 +1099,17 @@ onMounted(() => {
           </div>
 
           <!-- Session Quick Actions -->
-          <div class="flex items-center gap-2 shrink-0 w-full md:w-auto justify-end">
+          <div class="flex items-center gap-2 shrink-0 w-full md:w-auto justify-end flex-wrap">
+            <button
+              type="button"
+              :disabled="isSavingAttendance || !selectedSessionId"
+              @click="openAttendanceImportModal"
+              class="px-3.5 py-2 rounded-full bg-white hover:bg-blue-50 border border-[#0067AC]/30 text-[#0067AC] text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
+            >
+              <FileSpreadsheet class="w-3.5 h-3.5" />
+              <span>{{ $l('Import CSV / Excel', 'Impor CSV / Excel') }}</span>
+            </button>
+
             <button
               type="button"
               :disabled="isSavingAttendance"
@@ -1063,41 +1289,41 @@ onMounted(() => {
             <table class="w-full text-left text-xs">
               <thead class="bg-gray-50/80 text-gray-600 font-bold border-b border-gray-100">
                 <tr>
-                  <th class="py-2 px-3 w-10 text-center">No</th>
-                  <th class="py-2 px-3">{{ $l('Employee Name', 'Nama Pegawai') }}</th>
+                  <th class="py-2.5 px-3 w-10 text-center whitespace-nowrap">No</th>
+                  <th class="py-2.5 px-3 min-w-[220px] whitespace-nowrap">{{ $l('Employee Name', 'Nama Pegawai') }}</th>
                   <th
                     v-for="s in trainingClass.sessions"
                     :key="s.id"
-                    class="py-2 px-2 text-center w-16"
+                    class="py-2.5 px-3 text-center whitespace-nowrap"
                   >
                     {{ $l('Session', 'Sesi') }} {{ s.session_number }}
                   </th>
-                  <th class="py-2 px-3 text-center w-24">{{ $l('Attendance', 'Kehadiran') }}</th>
-                  <th class="py-2 px-3 text-center w-28">{{ $l('Eligibility Status', 'Status Kelayakan') }}</th>
+                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Attendance', 'Kehadiran') }}</th>
+                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Eligibility Status', 'Status Kelayakan') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100 text-gray-700">
-                <tr v-for="(e, idx) in trainingClass.enrollments" :key="e.id">
-                  <td class="py-2 px-3 text-center text-gray-400">{{ idx + 1 }}</td>
-                  <td class="py-2 px-3 font-bold text-gray-900">{{ e.participant_name || e.user?.name }}</td>
+                <tr v-for="(e, idx) in trainingClass.enrollments" :key="e.id" class="hover:bg-gray-50/50">
+                  <td class="py-2.5 px-3 text-center text-gray-400">{{ idx + 1 }}</td>
+                  <td class="py-2.5 px-3 font-bold text-gray-900 whitespace-nowrap">{{ e.participant_name || e.user?.name }}</td>
                   <td
                     v-for="s in trainingClass.sessions"
                     :key="s.id"
-                    class="py-2 px-2 text-center"
+                    class="py-2.5 px-3 text-center whitespace-nowrap"
                   >
                     <span
-                      class="px-2 py-0.5 rounded text-[10px] font-bold"
+                      class="inline-block px-2 py-0.5 rounded text-[10px] font-bold"
                       :class="e.attendances?.find(a => a.class_session_id === s.id)?.status === 'HADIR' ? 'bg-emerald-100 text-emerald-800' : e.attendances?.find(a => a.class_session_id === s.id)?.status === 'IZIN' ? 'bg-amber-100 text-amber-800' : e.attendances?.find(a => a.class_session_id === s.id)?.status === 'SAKIT' ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-500'"
                     >
                       {{ formatAttendanceShort(e.attendances?.find(a => a.class_session_id === s.id)?.status) }}
                     </span>
                   </td>
-                  <td class="py-2 px-3 text-center font-mono font-black text-[#0067AC]">
+                  <td class="py-2.5 px-3 text-center font-mono font-black text-[#0067AC] whitespace-nowrap">
                     {{ e.attendance_percentage || 0 }}%
                   </td>
-                  <td class="py-2 px-3 text-center">
+                  <td class="py-2.5 px-3 text-center whitespace-nowrap">
                     <span
-                      class="px-2.5 py-0.5 rounded-full text-[10px] font-bold"
+                      class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap"
                       :class="e.attendance_percentage >= 80 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'"
                     >
                       {{ e.attendance_percentage >= 80 ? $l('Eligible', 'Memenuhi Syarat') : $l('Not Eligible', 'Belum Memenuhi') }}
@@ -1216,6 +1442,90 @@ onMounted(() => {
           </div>
         </div>
 
+        <!-- Class-Level L1 Evaluation (DB Evaluasi - Scale 1-4) -->
+        <div class="bg-white rounded-3xl p-5 border border-gray-100 shadow-2xs space-y-4">
+          <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
+            <div>
+              <div class="flex items-center gap-2">
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 uppercase tracking-wider">
+                  DB Evaluasi • {{ $l('Class-Level L1', 'Evaluasi L1 Kelas') }}
+                </span>
+                <span class="font-mono text-[11px] font-bold text-[#0067AC]">{{ trainingClass.class_code }}</span>
+              </div>
+              <h4 class="text-sm font-extrabold text-[#002855] mt-1">
+                {{ $l('Class Delivery Evaluation (Trainer, Material & Committee — Scale 1–4)', 'Evaluasi Penyelenggaraan Kelas (Pengajar, Materi & Panitia — Skala 1–4)') }}
+              </h4>
+              <p class="text-[11px] text-gray-500">
+                {{ $l('Evaluated at Class Batch level in accordance with DB Evaluasi (averages combine admin entry and learner PWA responses).', 'Dinilai pada level Angkatan Kelas sesuai sheet DB Evaluasi (rata-rata menggabungkan input admin dan responden peserta PWA).') }}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              :disabled="isSavingClassL1"
+              @click="handleSaveClassL1"
+              class="px-4 py-2 rounded-full bg-purple-600 hover:bg-purple-700 text-white text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50 shrink-0"
+            >
+              <Save class="w-3.5 h-3.5" />
+              <span>{{ isSavingClassL1 ? $l('Saving...', 'Menyimpan...') : $l('Save Class L1 Evaluation', 'Simpan Evaluasi L1 Kelas') }}</span>
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
+            <div>
+              <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Trainer (1–4)', 'Pengajar (1–4)') }}</label>
+              <select
+                v-model="classL1Form.instructor_rating"
+                class="w-full bg-[#f8fafc] border border-gray-200 rounded-xl px-3 py-2 text-xs text-amber-600 font-bold focus:outline-none focus:border-[#0067AC]"
+              >
+                <option value="">-</option>
+                <option :value="4">4 &starf; {{ $l('(Excellent)', '(Sangat Baik)') }}</option>
+                <option :value="3">3 &starf; {{ $l('(Good)', '(Baik)') }}</option>
+                <option :value="2">2 &starf; {{ $l('(Fair)', '(Cukup)') }}</option>
+                <option :value="1">1 &starf; {{ $l('(Poor)', '(Kurang)') }}</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Material (1–4)', 'Materi (1–4)') }}</label>
+              <select
+                v-model="classL1Form.material_rating"
+                class="w-full bg-[#f8fafc] border border-gray-200 rounded-xl px-3 py-2 text-xs text-amber-600 font-bold focus:outline-none focus:border-[#0067AC]"
+              >
+                <option value="">-</option>
+                <option :value="4">4 &starf; {{ $l('(Excellent)', '(Sangat Baik)') }}</option>
+                <option :value="3">3 &starf; {{ $l('(Good)', '(Baik)') }}</option>
+                <option :value="2">2 &starf; {{ $l('(Fair)', '(Cukup)') }}</option>
+                <option :value="1">1 &starf; {{ $l('(Poor)', '(Kurang)') }}</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Committee (1–4)', 'Panitia (1–4)') }}</label>
+              <select
+                v-model="classL1Form.committee_rating"
+                class="w-full bg-[#f8fafc] border border-gray-200 rounded-xl px-3 py-2 text-xs text-amber-600 font-bold focus:outline-none focus:border-[#0067AC]"
+              >
+                <option value="">-</option>
+                <option :value="4">4 &starf; {{ $l('(Excellent)', '(Sangat Baik)') }}</option>
+                <option :value="3">3 &starf; {{ $l('(Good)', '(Baik)') }}</option>
+                <option :value="2">2 &starf; {{ $l('(Fair)', '(Cukup)') }}</option>
+                <option :value="1">1 &starf; {{ $l('(Poor)', '(Kurang)') }}</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Class Evaluation Notes', 'Catatan Evaluasi Kelas') }}</label>
+              <input
+                v-model="classL1Form.feedback_notes"
+                type="text"
+                :placeholder="$l('Brief class delivery notes...', 'Catatan penyelenggaraan kelas...')"
+                class="w-full bg-[#f8fafc] focus:bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-800 focus:outline-none focus:border-[#0067AC]"
+              />
+            </div>
+          </div>
+        </div>
+
         <!-- Participant Score Input Table -->
         <div class="bg-white rounded-3xl p-5 border border-gray-100 shadow-2xs space-y-4">
           <div class="flex items-center justify-between pb-2 border-b border-gray-100">
@@ -1232,26 +1542,23 @@ onMounted(() => {
             <table class="w-full text-left text-xs">
               <thead class="bg-gray-50/80 text-gray-600 font-bold border-b border-gray-100">
                 <tr>
-                  <th class="py-2.5 px-3 w-10 text-center">No</th>
-                  <th class="py-2.5 px-3">{{ $l('Employee Name & NIK', 'Nama Pegawai & NIK') }}</th>
-                  <th class="py-2.5 px-3 w-20 text-center">{{ $l('Present (%)', 'Hadir (%)') }}</th>
-                  <th class="py-2.5 px-3 w-24 text-center">{{ $l('Pre-Test', 'Tes Awal') }}</th>
-                  <th class="py-2.5 px-3 w-24 text-center">{{ $l('Post-Test', 'Tes Akhir') }}</th>
-                  <th class="py-2.5 px-3 w-24 text-center">{{ $l('Final Score', 'Nilai Akhir') }}</th>
-                  <th class="py-2.5 px-3 w-24 text-center">{{ $l('Delta (Δ%)', 'Selisih (Δ%)') }}</th>
-                  <th class="py-2.5 px-3 w-28 text-center">{{ $l('Completion Status', 'Status Kelulusan') }}</th>
-                  <th class="py-2.5 px-3 w-24 text-center">{{ $l('Trainer (1-4)', 'Pengajar (1-4)') }}</th>
-                  <th class="py-2.5 px-3 w-24 text-center">{{ $l('Material (1-4)', 'Materi (1-4)') }}</th>
-                  <th class="py-2.5 px-3 w-24 text-center">{{ $l('Committee (1-4)', 'Panitia (1-4)') }}</th>
-                  <th class="py-2.5 px-3">{{ $l('E-Certificate & L1', 'E-Sertifikat & L1') }}</th>
+                  <th class="py-2.5 px-3 w-10 text-center whitespace-nowrap">No</th>
+                  <th class="py-2.5 px-3 min-w-[220px] whitespace-nowrap">{{ $l('Employee Name & NIK', 'Nama Pegawai & NIK') }}</th>
+                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Present (%)', 'Hadir (%)') }}</th>
+                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Pre-Test', 'Tes Awal') }}</th>
+                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Post-Test', 'Tes Akhir') }}</th>
+                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Final Score', 'Nilai Akhir') }}</th>
+                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Delta (Δ%)', 'Selisih (Δ%)') }}</th>
+                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Completion Status', 'Status Kelulusan') }}</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('E-Certificate', 'E-Sertifikat') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100 text-gray-700">
                 <tr v-for="(e, idx) in trainingClass.enrollments" :key="e.id" class="hover:bg-gray-50/50">
-                  <td class="py-2 px-3 text-center text-gray-400">{{ idx + 1 }}</td>
-                  <td class="py-2 px-3">
-                    <p class="font-bold text-gray-900">{{ e.participant_name || e.user?.name }}</p>
-                    <p class="font-mono text-[10px] text-gray-400">
+                  <td class="py-2.5 px-3 text-center text-gray-400">{{ idx + 1 }}</td>
+                  <td class="py-2.5 px-3 min-w-[220px]">
+                    <p class="font-bold text-gray-900 whitespace-nowrap">{{ e.participant_name || e.user?.name }}</p>
+                    <p class="font-mono text-[10px] text-gray-400 whitespace-nowrap">
                       {{ e.nik || e.user?.nik || '-' }}<span v-if="e.participant_code"> • {{ e.participant_code }}</span>
                     </p>
                   </td>
@@ -1308,48 +1615,6 @@ onMounted(() => {
                     </span>
                   </td>
 
-                  <!-- Instructor Rating Input (1-4) -->
-                  <td class="py-2 px-3 text-center">
-                    <select
-                      v-model="scoreRecords[e.id].eval_instructor_rating"
-                      class="bg-white border border-gray-200 rounded-xl px-2 py-1 text-xs text-amber-600 font-bold focus:outline-none"
-                    >
-                      <option value="">-</option>
-                      <option :value="4">4 &starf;</option>
-                      <option :value="3">3 &starf;</option>
-                      <option :value="2">2 &starf;</option>
-                      <option :value="1">1 &starf;</option>
-                    </select>
-                  </td>
-
-                  <!-- Material Rating Input (1-4) -->
-                  <td class="py-2 px-3 text-center">
-                    <select
-                      v-model="scoreRecords[e.id].eval_material_rating"
-                      class="bg-white border border-gray-200 rounded-xl px-2 py-1 text-xs text-amber-600 font-bold focus:outline-none"
-                    >
-                      <option value="">-</option>
-                      <option :value="4">4 &starf;</option>
-                      <option :value="3">3 &starf;</option>
-                      <option :value="2">2 &starf;</option>
-                      <option :value="1">1 &starf;</option>
-                    </select>
-                  </td>
-
-                  <!-- Committee Rating Input (1-4) -->
-                  <td class="py-2 px-3 text-center">
-                    <select
-                      v-model="scoreRecords[e.id].eval_committee_rating"
-                      class="bg-white border border-gray-200 rounded-xl px-2 py-1 text-xs text-amber-600 font-bold focus:outline-none"
-                    >
-                      <option value="">-</option>
-                      <option :value="4">4 &starf;</option>
-                      <option :value="3">3 &starf;</option>
-                      <option :value="2">2 &starf;</option>
-                      <option :value="1">1 &starf;</option>
-                    </select>
-                  </td>
-
                   <!-- Certificate Number & Evaluation Breakdown -->
                   <td class="py-2 px-3">
                     <div class="flex items-center justify-between gap-1.5">
@@ -1357,7 +1622,7 @@ onMounted(() => {
                         <FileCheck2 class="w-3.5 h-3.5 shrink-0" />
                         <span class="truncate">{{ e.certificate_number }}</span>
                       </div>
-                      <span v-else class="text-[10px] text-gray-400 italic">{{ $l('Not issued yet', 'Belum terbit') }}</span>
+                      <span v-else class="text-[10px] text-gray-400 italic whitespace-nowrap">{{ $l('Not issued yet', 'Belum terbit') }}</span>
 
                       <button
                         v-if="e.evaluation"
@@ -1536,8 +1801,8 @@ onMounted(() => {
               @click="showPegawaiModal = true"
               class="px-4 py-2 bg-[#0067AC] hover:bg-[#00528c] text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
             >
-              <Users class="w-3.5 h-3.5" />
-              <span>+ {{ $l('Add from Employee Master', 'Tambah dari Master Pegawai') }}</span>
+              <UserPlus class="w-3.5 h-3.5" />
+              <span>{{ $l('Add Participant', 'Tambah Peserta') }}</span>
             </button>
             <AppButton
               v-if="availableNominations.length"
@@ -1547,7 +1812,7 @@ onMounted(() => {
               icon="plus"
               @click="showAddParticipantModal = true"
             >
-              {{ $l('Add from Program Nominations', 'Tambah dari Nominasi Program') }} ({{ availableNominations.length }})
+              {{ $l('Add Nomination', 'Tambah Nominasi') }} ({{ availableNominations.length }})
             </AppButton>
           </div>
         </div>
@@ -1556,15 +1821,15 @@ onMounted(() => {
           <table class="w-full text-left text-xs">
             <thead class="bg-gray-50/80 text-gray-600 font-bold border-b border-gray-100">
               <tr>
-                <th class="py-2.5 px-3 w-10 text-center">No</th>
-                <th class="py-2.5 px-3">{{ $l('NIK & Code', 'NIK & Kode') }}</th>
-                <th class="py-2.5 px-3">{{ $l('Full Name & Position', 'Nama Lengkap & Jabatan') }}</th>
-                <th class="py-2.5 px-3">{{ $l('Division / Work Unit', 'Divisi / Unit Kerja') }}</th>
-                <th class="py-2.5 px-3 text-center">{{ $l('Attendance & Points', 'Kehadiran & Poin') }}</th>
-                <th class="py-2.5 px-3 text-center">{{ $l('E-Commitment', 'E-Komitmen') }}</th>
-                <th class="py-2.5 px-3 text-center">{{ $l('Final Score', 'Nilai Akhir') }}</th>
-                <th class="py-2.5 px-3 text-center">{{ $l('Completion Status', 'Status Kelulusan') }}</th>
-                <th class="py-2.5 px-3 w-16 text-center">{{ $l('Action', 'Aksi') }}</th>
+                <th class="py-2.5 px-3 w-10 text-center whitespace-nowrap">No</th>
+                <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('NIK & Code', 'NIK & Kode') }}</th>
+                <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('Full Name & Position', 'Nama Lengkap & Jabatan') }}</th>
+                <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('Division / Work Unit', 'Divisi / Unit Kerja') }}</th>
+                <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Attendance & Points', 'Kehadiran & Poin') }}</th>
+                <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('E-Commitment', 'E-Komitmen') }}</th>
+                <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Final Score', 'Nilai Akhir') }}</th>
+                <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Completion Status', 'Status Kelulusan') }}</th>
+                <th class="py-2.5 px-3 w-16 text-center whitespace-nowrap">{{ $l('Action', 'Aksi') }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100 text-gray-700">
@@ -1631,6 +1896,147 @@ onMounted(() => {
               </tr>
             </tbody>
           </table>
+        </div>
+      </div>
+
+      <!-- Modal: Import Presensi Kehadiran (CSV / Excel) -->
+      <div v-if="showAttendanceImportModal" class="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4">
+        <div class="fixed inset-0 bg-slate-950/70 backdrop-blur-xs transition-opacity" @click="showAttendanceImportModal = false"></div>
+        <div class="relative bg-white rounded-3xl max-w-3xl w-full p-6 shadow-2xl border border-gray-100 flex flex-col gap-4 z-10 max-h-[90vh]">
+          <div class="flex items-center justify-between pb-3 border-b border-gray-100 shrink-0">
+            <div class="flex items-center gap-3">
+              <div class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
+                <FileSpreadsheet class="w-4 h-4" />
+              </div>
+              <div>
+                <h3 class="font-extrabold text-sm text-[#002855]">
+                  {{ $l('Import Session Attendance (CSV / Excel)', 'Impor Presensi Kehadiran Sesi (CSV / Excel)') }}
+                </h3>
+                <p class="text-[11px] text-gray-500">
+                  {{ currentSession ? `${$l('Active Session:', 'Sesi Aktif:')} ${$l('Session', 'Sesi')} ${currentSession.session_number} — ${currentSession.session_name}` : '' }}
+                </p>
+              </div>
+            </div>
+            <button @click="showAttendanceImportModal = false" class="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center cursor-pointer">
+              <X class="w-4 h-4" />
+            </button>
+          </div>
+
+          <!-- Step 1: Download Template -->
+          <div class="bg-[#f8fafc] rounded-2xl p-4 border border-gray-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+            <div>
+              <p class="text-xs font-extrabold text-[#002855]">
+                {{ $l('Step 1: Download Attendance Template', 'Langkah 1: Unduh Templat Presensi') }}
+              </p>
+              <p class="text-[11px] text-gray-500">
+                {{ $l('Template is pre-filled with enrolled participants. Allowed Status: HADIR, IZIN, SAKIT, ALPA.', 'Templat sudah berisi daftar peserta terdaftar. Status valid: HADIR, IZIN, SAKIT, ALPA.') }}
+              </p>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                @click="downloadAttendanceTemplate('xlsx')"
+                class="px-3.5 py-2 rounded-xl bg-white border border-gray-300 hover:border-[#0067AC] text-[#0067AC] text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+              >
+                <Download class="w-3.5 h-3.5" />
+                <span>{{ $l('Template .xlsx', 'Templat .xlsx') }}</span>
+              </button>
+              <button
+                type="button"
+                @click="downloadAttendanceTemplate('csv')"
+                class="px-3.5 py-2 rounded-xl bg-white border border-gray-300 hover:border-[#0067AC] text-gray-700 hover:text-[#0067AC] text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+              >
+                <Download class="w-3.5 h-3.5" />
+                <span>{{ $l('Template .csv', 'Templat .csv') }}</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Step 2: Upload File -->
+          <label class="border-2 border-dashed border-gray-300 hover:border-[#0067AC] rounded-2xl p-5 flex flex-col items-center justify-center gap-2 cursor-pointer transition bg-gray-50/50">
+            <Upload class="w-6 h-6 text-[#0067AC]" />
+            <span class="text-xs font-bold text-gray-800">
+              {{ attendanceImportFileName || $l('Step 2: Select .xlsx, .xls, or .csv attendance file', 'Langkah 2: Pilih file presensi .xlsx, .xls, atau .csv') }}
+            </span>
+            <span class="text-[10px] text-gray-400">
+              {{ $l('Columns: NIK, Participant Name, Status (HADIR/IZIN/SAKIT/ALPA), Check-In Time, Notes', 'Kolom: NIK, Participant Name, Status (HADIR/IZIN/SAKIT/ALPA), Check-In Time, Notes') }}
+            </span>
+            <input type="file" accept=".xlsx,.xls,.csv" class="hidden" @change="handleAttendanceFileChange" />
+          </label>
+
+          <div v-if="attendanceImportError" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
+            <AlertCircle class="w-4 h-4 shrink-0" />
+            <span>{{ attendanceImportError }}</span>
+          </div>
+
+          <div v-if="attendanceImportPreview.length > 0 || attendanceImportUnmatched.length > 0" class="flex-1 overflow-auto space-y-3">
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+              <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
+                {{ attendanceImportPreview.length }} {{ $l('Matched Participants', 'Peserta Cocok') }}
+              </span>
+              <span v-if="attendanceImportUnmatched.length > 0" class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 font-bold border border-amber-200">
+                {{ attendanceImportUnmatched.length }} {{ $l('Skipped / Unmatched', 'Dilewati / Tidak Cocok') }}
+              </span>
+            </div>
+
+            <div v-if="attendanceImportPreview.length > 0" class="border border-gray-200 rounded-2xl overflow-auto max-h-56">
+              <table class="w-full text-left text-xs">
+                <thead class="bg-gray-50 text-gray-600 font-bold border-b border-gray-200 sticky top-0">
+                  <tr>
+                    <th class="py-2 px-3 whitespace-nowrap">NIK</th>
+                    <th class="py-2 px-3 whitespace-nowrap">{{ $l('Participant Name', 'Nama Peserta') }}</th>
+                    <th class="py-2 px-3 text-center whitespace-nowrap">Status</th>
+                    <th class="py-2 px-3 whitespace-nowrap">{{ $l('Check-In', 'Jam Masuk') }}</th>
+                    <th class="py-2 px-3 whitespace-nowrap">{{ $l('Notes', 'Catatan') }}</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-100">
+                  <tr v-for="item in attendanceImportPreview" :key="item.enrollment_id">
+                    <td class="py-2 px-3 font-mono text-[#0067AC] whitespace-nowrap">{{ item.nik }}</td>
+                    <td class="py-2 px-3 font-bold text-gray-900 whitespace-nowrap">{{ item.name }}</td>
+                    <td class="py-2 px-3 text-center whitespace-nowrap">
+                      <span
+                        class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                        :class="item.status === 'HADIR' ? 'bg-emerald-100 text-emerald-800' : item.status === 'IZIN' ? 'bg-amber-100 text-amber-800' : item.status === 'SAKIT' ? 'bg-blue-100 text-blue-800' : 'bg-rose-100 text-rose-800'"
+                      >
+                        {{ item.status }}
+                      </span>
+                    </td>
+                    <td class="py-2 px-3 font-mono text-gray-600 whitespace-nowrap">{{ item.check_in_time || '-' }}</td>
+                    <td class="py-2 px-3 text-gray-600">{{ item.notes || '-' }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <div v-if="attendanceImportUnmatched.length > 0" class="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-[11px] text-amber-900 space-y-1">
+              <p class="font-bold">{{ $l('Unmatched / Invalid Rows (will be skipped):', 'Baris Tidak Cocok / Tidak Valid (akan dilewati):') }}</p>
+              <ul class="list-disc pl-4 space-y-0.5">
+                <li v-for="(u, i) in attendanceImportUnmatched.slice(0, 5)" :key="i">
+                  {{ $l('Row', 'Baris') }} {{ u.row }}: {{ u.nik }} — {{ u.name }}
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-end gap-2 pt-3 border-t border-gray-100 shrink-0">
+            <button
+              type="button"
+              @click="showAttendanceImportModal = false"
+              class="px-4 py-2 rounded-full border border-gray-200 text-xs font-bold text-gray-600 hover:bg-gray-50 cursor-pointer"
+            >
+              {{ $t('common.cancel') }}
+            </button>
+            <button
+              type="button"
+              :disabled="attendanceImportPreview.length === 0 || isSavingAttendance"
+              @click="applyAttendanceImport"
+              class="px-5 py-2 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-bold transition cursor-pointer disabled:opacity-40 flex items-center gap-1.5"
+            >
+              <Save class="w-3.5 h-3.5" />
+              <span>{{ isSavingAttendance ? $l('Saving...', 'Menyimpan...') : $l('Apply & Save Attendance', 'Terapkan & Simpan Presensi') }}</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -1935,7 +2341,7 @@ onMounted(() => {
                 <Users class="w-5 h-5" />
               </div>
               <div>
-                <h3 class="font-extrabold text-base text-gray-900">{{ $l('Add Participants from Employee Master', 'Tambah Peserta dari Master Pegawai') }}</h3>
+                <h3 class="font-extrabold text-base text-gray-900">{{ $l('Add Participants', 'Tambah Peserta') }}</h3>
                 <p class="text-xs text-gray-500">
                   {{ $l('Select Bank Woori Saudara employees to enroll directly into this class batch', 'Pilih pegawai Bank Woori Saudara untuk didaftarkan langsung ke angkatan kelas ini') }}
                 </p>
