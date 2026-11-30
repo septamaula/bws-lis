@@ -89,7 +89,7 @@ Write-Host "============================================================" -Foreg
 
 $bePort    = Get-AvailablePort -StartPort 8000 -ServiceName "Backend (Laravel REST API)"
 $fePort    = Get-AvailablePort -StartPort 5173 -ServiceName "Frontend (Vue 3 Admin)"
-$pwaPort   = Get-AvailablePort -StartPort 5174 -ServiceName "PWA Portal (React 19 Mobile)"
+$pwaPort   = Get-AvailablePort -StartPort 5174 -ServiceName "PWA Portal (Vue 3 Mobile)"
 $mysqlPort = Get-AvailablePort -StartPort 3307 -ServiceName "MySQL 8.4 Database"
 
 # 4. Update file .env

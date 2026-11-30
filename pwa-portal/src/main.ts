@@ -1,7 +1,6 @@
-import React from 'react';
-import { createRoot } from 'react-dom/client';
+import { createApp } from 'vue';
 import { registerSW } from 'virtual:pwa-register';
-import App from './App';
+import App from './App.vue';
 import './index.css';
 
 registerSW({
@@ -13,9 +12,4 @@ registerSW({
   },
 });
 
-createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    <App />
-  </React.StrictMode>
-);
-
+createApp(App).mount('#app');

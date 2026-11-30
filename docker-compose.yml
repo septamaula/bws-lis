@@ -6,7 +6,7 @@
 #   1. mysql      - MySQL 8.4 LTS Relational Database (Internal 3306, External 3307)
 #   2. backend    - Laravel 13 REST API & Security Engine (PHP 8.5 LTS, Port 8000)
 #   3. frontend   - Vue 3.5 LTS Admin Portal with Live Hot Reload (Port 5173)
-#   4. pwa-portal - React 19 TS Mobile PWA with Live Hot Reload (Port 5174)
+#   4. pwa-portal - Vue 3.5 TS Mobile PWA with Live Hot Reload (Port 5174)
 # ==============================================================================
 
 name: bws-lis

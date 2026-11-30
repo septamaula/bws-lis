@@ -1,5 +1,5 @@
 # ==============================================================================
-# BWS LIS - REACT 19 TS PWA MOBILE PORTAL DOCKERFILE
+# BWS LIS - VUE 3 TS PWA MOBILE PORTAL DOCKERFILE
 # ==============================================================================
 
 # --- STAGE 1: Development with Vite Hot Reloading ---
