@@ -64,7 +64,7 @@ const form = ref({
   tna_status: 'Aktif',
   minimum_regulator_investment: 1100000000,
   investment_projection: 0,
-  strategic_objective: 'Akselerasi kapabilitas digital perbankan, kepatuhan regulasi OJK & BI, serta mitigasi risiko operasional.',
+  strategic_objective: 'Akselerasi kapabilitas digital perbankan, kepatuhan regulasi BI, serta mitigasi risiko operasional.',
   department: 'Human Capital & Corporate Academy (Bank-Wide Plan)',
   items: []
 })
@@ -725,7 +725,7 @@ async function submitForm() {
               placeholder="1.000.000.000"
             />
             <p class="text-[10px] text-gray-400 mt-1 font-mono">
-              {{ $l('OJK Allocation Rules & Banking Regulations', 'Ketentuan Alokasi OJK & Regulasi Perbankan') }}
+              {{ $l('Banking Regulatory Allocation Rules', 'Ketentuan Alokasi & Regulasi Perbankan') }}
             </p>
           </div>
 

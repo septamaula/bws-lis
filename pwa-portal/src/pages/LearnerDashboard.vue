@@ -116,7 +116,7 @@ const certifiedClasses = computed(() =>
   enrolledClasses.value.filter((c) => c.completion_status === 'PASSED' && c.certificate_number)
 );
 
-const opsPortalUrl = import.meta.env.VITE_OPS_URL || 'http://localhost:5173';
+const opsPortalUrl = import.meta.env.VITE_OPS_URL || 'http://localhost:5174';
 
 function notifySuccess(msg: string) {
   toastError.value = '';
@@ -406,7 +406,7 @@ function printPage() {
             </span>
             <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#EBF4FC] text-[#0067AC]">
               <ShieldCheck class="w-3.5 h-3.5" />
-              <span>{{ l('OJK 20-Hour Target', 'Target OJK 20 Jam') }}</span>
+              <span>{{ l('20-Hour Annual Target', 'Target 20 Jam / Tahun') }}</span>
             </span>
           </div>
         </div>

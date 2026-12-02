@@ -282,7 +282,7 @@ const currentTabTitle = computed(() => {
       return l('TNA Directory', 'Daftar TNA')
     case 'program':
       if (programViewMode.value === 'facilitator') return l('Institutions & Facilitators', 'Lembaga & Fasilitator')
-      if (programViewMode.value === 'bi_categories') return l('BI / OJK Regulatory Categories', 'Kategori Regulasi BI / OJK')
+      if (programViewMode.value === 'bi_categories') return l('BI Regulatory Categories', 'Kategori Regulasi BI')
       return l('Program Directory', 'Daftar Program')
     case 'class':
       if (classViewMode.value === 'locations') return l('Training Rooms & Locations', 'Ruangan & Lokasi Pelatihan')
@@ -310,16 +310,16 @@ const currentTabSubtitle = computed(() => {
       return l('Division Competency Needs Analysis & Annual Training Budget Proposals — Bank Woori Saudara', 'Perencanaan Kebutuhan Pelatihan & Usulan Anggaran Kompetensi Divisi — Bank Woori Saudara')
     case 'program':
       if (programViewMode.value === 'facilitator') return l('Manage training partner institutions, external vendors, and internal instructors', 'Kelola basis data mitra lembaga pelatihan, vendor eksternal, institusi, dan instruktur')
-      if (programViewMode.value === 'bi_categories') return l('Manage Bank Indonesia & OJK regulatory compliance classifications', 'Kelola klasifikasi kepatuhan regulasi Bank Indonesia & Otoritas Jasa Keuangan')
-      return l('Work Plan Catalog, Training Curriculum, and OJK / BI Mandatory Certifications', 'Katalog Program Kerja, Kurikulum Pelatihan, dan Sertifikasi Wajib Regulasi OJK / BI')
+      if (programViewMode.value === 'bi_categories') return l('Manage Bank Indonesia regulatory compliance classifications', 'Kelola klasifikasi kepatuhan regulasi Bank Indonesia')
+      return l('Work Plan Catalog, Training Curriculum, and BI Mandatory Certifications', 'Katalog Program Kerja, Kurikulum Pelatihan, dan Sertifikasi Wajib Regulasi BI')
     case 'class': return l('Training batch execution catalog, facilitators, schedules, and operational monitoring', 'Katalog pelaksanaan angkatan kelas pelatihan BWS, fasilitator, jadwal, dan pemantauan kelas')
     case 'participants': return l('Training participant roster, attendance records, and learning progress tracking', 'Basis data peserta pelatihan, kehadiran, dan pemantauan progres pembelajaran LIS')
     case 'eval': return l('Pre-test & post-test score summary and employee competency improvement analytics', 'Rekapitulasi nilai pra-tes & pasca-tes serta analisis peningkatan kompetensi pegawai')
     case 'task': return l('Action learning project submissions and independent assignment grading', 'Pemantauan pengumpulan proyek pembelajaran aksi & penilaian tugas mandiri peserta')
     case 'memo': return l('Internal assignment letters and external L&D correspondence numbering log', 'Pencatatan nomor surat kedinasan, penugasan internal, dan korespondensi eksternal Divisi L&D')
     case 'transaction': return l('Budget realization ledger, expense claims, and Dual-Control Maker-Checker authorizations', 'Buku transaksi realisasi anggaran, klaim biaya pelatihan, dan otorisasi kendali ganda')
-    case 'certification': return l('OJK & Bank Indonesia banking license compliance (Risk Management, Payment Systems, Treasury)', 'Kepatuhan lisensi perbankan OJK & Bank Indonesia (Manajemen Risiko, Sistem Pembayaran, Tresuri)')
-    case 'reporting': return l('Training realization report center, tiered sign-off, and OJK audit trail logs', 'Pusat unduh laporan realisasi pelatihan, pengesahan berjenjang, dan rekam jejak audit OJK')
+    case 'certification': return l('Bank Indonesia & banking license compliance (Risk Management, Payment Systems, Treasury)', 'Kepatuhan lisensi perbankan & Bank Indonesia (Manajemen Risiko, Sistem Pembayaran, Tresuri)')
+    case 'reporting': return l('Training realization report center, tiered sign-off, and audit trail logs', 'Pusat unduh laporan realisasi pelatihan, pengesahan berjenjang, dan rekam jejak audit')
     case 'rbac':
       if (rbacSubTab.value === 'flowchart') return l('End-to-end business process documentation: TNA, Classes, Evaluations, Realization & Reporting', 'Dokumentasi alur proses bisnis menyeluruh: TNA & Anggaran, Kelas, Evaluasi, Realisasi & Laporan')
       return l('Employee account configuration, role hierarchy levels, and access permission matrix', 'Konfigurasi akun pegawai, tingkat peran jabatan, dan matriks kendali hak akses')
@@ -428,8 +428,8 @@ function handleNotificationClick() {
     )
   } else {
     flashSuccess.value = l(
-      'All operational queues are currently synchronized and OJK compliant.',
-      'Semua antrean operasional saat ini dalam status sinkron dan sesuai ketentuan OJK.'
+      'All operational queues are currently synchronized and compliant.',
+      'Semua antrean operasional saat ini dalam status sinkron dan sesuai ketentuan.'
     )
   }
 }

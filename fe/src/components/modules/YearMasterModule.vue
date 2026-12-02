@@ -442,7 +442,7 @@ async function executeDelete() {
               </span>
             </div>
             <p class="text-xs text-blue-100/90 mt-0.5 max-w-xl">
-              {{ activeYearData.theme || l('Accelerating Digital Transformation, POJK 29/2022 Cybersecurity Strengthening & NPL Mitigation.', 'Akselerasi Transformasi Digital, Penguatan Keamanan Siber POJK 29/2022 & Mitigasi NPL.') }}
+              {{ activeYearData.theme || l('Accelerating Digital Transformation, Cybersecurity Strengthening & NPL Mitigation.', 'Akselerasi Transformasi Digital, Penguatan Keamanan Siber & Mitigasi NPL.') }}
             </p>
           </div>
         </div>
@@ -462,7 +462,7 @@ async function executeDelete() {
         <div class="flex items-center justify-between border-b border-gray-100 pb-3">
           <div>
             <h3 class="font-bold text-sm text-gray-900">{{ l('Fiscal Year Cycles & Training Periods', 'Daftar Siklus Tahun Anggaran & Periode Pelatihan') }}</h3>
-            <p class="text-xs text-gray-400">{{ l('Fiscal year management governs TNA proposal windows, training budgeting, and OJK regulatory reporting.', 'Pengelolaan tahun buku menentukan periode usulan TNA, penganggaran diklat, dan pelaporan OJK.') }}</p>
+            <p class="text-xs text-gray-400">{{ l('Fiscal year management governs TNA proposal windows, training budgeting, and regulatory reporting.', 'Pengelolaan tahun buku menentukan periode usulan TNA, penganggaran diklat, dan pelaporan regulasi.') }}</p>
           </div>
           <AppButton
             variant="primary"

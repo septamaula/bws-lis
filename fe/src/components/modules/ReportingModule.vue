@@ -69,7 +69,7 @@ const auditColumns = computed(() => [
           <Lock class="w-5 h-5" />
         </div>
         <div>
-          <p class="text-[11px] text-gray-400 font-medium">POJK No. 11/2022</p>
+          <p class="text-[11px] text-gray-400 font-medium">{{ $l('Regulatory Standard', 'Standar Regulasi') }}</p>
           <p class="text-xl font-extrabold text-gray-900">{{ $l('Compliant', 'Patuh Regulasi') }}</p>
         </div>
       </div>

@@ -459,7 +459,7 @@ onMounted(() => {
             class="text-[11px] font-bold px-2.5 py-0.5 rounded-full"
             :class="program.is_mandatory ? 'bg-amber-100 text-amber-900 border border-amber-300' : 'bg-blue-100 text-[#0067AC]'"
           >
-            {{ program.is_mandatory ? $l('Mandatory (OJK / BI Regulation)', 'Wajib Regulasi OJK / BI') : $l('Elective / Development', 'Pilihan / Pengembangan') }}
+            {{ program.is_mandatory ? $l('Mandatory (BI / Banking Regulation)', 'Wajib Regulasi BI / Perbankan') : $l('Elective / Development', 'Pilihan / Pengembangan') }}
           </span>
         </div>
 
@@ -813,7 +813,7 @@ onMounted(() => {
         <div class="flex items-center justify-between border-b border-gray-100 pb-3">
           <div class="flex items-center gap-2">
             <ShieldCheck class="w-4 h-4 text-[#0067AC]" />
-            <h2 class="text-sm font-bold text-gray-900">{{ $l('Hierarchical Multi-Approval Workflow (OJK & BWS LIS Standard)', 'Alur Multi-Persetujuan Berjenjang (Standar OJK & BWS LIS)') }}</h2>
+            <h2 class="text-sm font-bold text-gray-900">{{ $l('Hierarchical Multi-Approval Workflow (BWS LIS Standard)', 'Alur Multi-Persetujuan Berjenjang (Standar BWS LIS)') }}</h2>
           </div>
           <span class="text-[11px] font-semibold text-gray-400">{{ $l(`Total: ${flowSteps.length} Approval Stages`, `Total: ${flowSteps.length} Tahapan Pengesahan`) }}</span>
         </div>

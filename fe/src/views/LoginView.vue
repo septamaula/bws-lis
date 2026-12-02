@@ -237,7 +237,7 @@ async function submit() {
               {{ $l('Accelerating Banking Competency & Integrity Across BWS.', 'Akselerasi Kompetensi & Integritas Perbankan Insan BWS.') }}
             </h2>
             <p class="text-xs sm:text-sm text-slate-200/90 leading-relaxed">
-              {{ $l('An integrated corporate learning platform powered by Dual-Control (Four-Eyes Principle) authorization, end-to-end learning tracking, and OJK & Bank Indonesia compliant audit trails.', 'Platform pelatihan terintegrasi dengan validasi kendali ganda (prinsip empat mata), pemantauan progres pembelajaran menyeluruh, serta rekam jejak audit sesuai ketentuan OJK & Bank Indonesia.') }}
+              {{ $l('An integrated corporate learning platform powered by Dual-Control (Four-Eyes Principle) authorization, end-to-end learning tracking, and Bank Indonesia compliant audit trails.', 'Platform pelatihan terintegrasi dengan validasi kendali ganda (prinsip empat mata), pemantauan progres pembelajaran menyeluruh, serta rekam jejak audit sesuai ketentuan Bank Indonesia.') }}
             </p>
           </div>
 
@@ -249,7 +249,7 @@ async function submit() {
               </div>
               <div>
                 <p class="text-xs font-extrabold text-white">Bank Woori Saudara</p>
-                <p class="text-[11px] text-slate-300">{{ $l('OJK & Bank Indonesia Regulatory Compliance', 'Standar Kepatuhan OJK & Bank Indonesia') }}</p>
+                <p class="text-[11px] text-slate-300">{{ $l('Bank Indonesia Regulatory Compliance', 'Standar Kepatuhan Bank Indonesia') }}</p>
               </div>
             </div>
             <div class="border-l border-white/20 pl-4 text-right">

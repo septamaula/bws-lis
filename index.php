@@ -137,7 +137,7 @@
             </div>
             <div class="flex items-center gap-2 bg-[#EBF4FC] px-3.5 py-1.5 rounded-full border border-bws-sky/30">
               <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span class="font-mono text-xs font-bold text-bws-blue">PORT 5173</span>
+              <span class="font-mono text-xs font-bold text-bws-blue">PORT 5174</span>
             </div>
           </div>
 
@@ -155,7 +155,7 @@
 
         <!-- Launch Button & Caption -->
         <div class="pt-8">
-          <a href="http://localhost:5173" target="_blank" class="w-full inline-flex items-center justify-center gap-2.5 py-4 px-6 rounded-2xl bg-gradient-to-r from-bws-navy via-bws-deep to-bws-blue hover:from-bws-dark hover:to-bws-deep text-white font-bold text-sm shadow-lg shadow-bws-navy/25 hover:shadow-bws-sky/30 transition transform active:scale-95 group/btn">
+          <a href="http://localhost:5174" target="_blank" class="w-full inline-flex items-center justify-center gap-2.5 py-4 px-6 rounded-2xl bg-gradient-to-r from-bws-navy via-bws-deep to-bws-blue hover:from-bws-dark hover:to-bws-deep text-white font-bold text-sm shadow-lg shadow-bws-navy/25 hover:shadow-bws-sky/30 transition transform active:scale-95 group/btn">
             <span>Masuk ke Portal Operasional</span>
             <i data-lucide="arrow-right" class="w-4 h-4 transition transform group-hover/btn:translate-x-1"></i>
           </a>
@@ -177,7 +177,7 @@
             </div>
             <div class="flex items-center gap-2 bg-[#EBF4FC] px-3.5 py-1.5 rounded-full border border-bws-sky/30">
               <span class="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
-              <span class="font-mono text-xs font-bold text-bws-blue">PORT 5174</span>
+              <span class="font-mono text-xs font-bold text-bws-blue">PORT 5175</span>
             </div>
           </div>
 
@@ -195,7 +195,7 @@
 
         <!-- Launch Button & Caption -->
         <div class="pt-8">
-          <a href="http://localhost:5174" target="_blank" class="w-full inline-flex items-center justify-center gap-2.5 py-4 px-6 rounded-2xl bg-gradient-to-r from-bws-blue to-bws-sky hover:from-bws-deep hover:to-bws-blue text-white font-bold text-sm shadow-lg shadow-bws-sky/25 hover:shadow-cyan-500/30 transition transform active:scale-95 group/btn">
+          <a href="http://localhost:5175" target="_blank" class="w-full inline-flex items-center justify-center gap-2.5 py-4 px-6 rounded-2xl bg-gradient-to-r from-bws-blue to-bws-sky hover:from-bws-deep hover:to-bws-blue text-white font-bold text-sm shadow-lg shadow-bws-sky/25 hover:shadow-cyan-500/30 transition transform active:scale-95 group/btn">
             <span>Buka Portal Belajar Pegawai</span>
             <i data-lucide="arrow-right" class="w-4 h-4 transition transform group-hover/btn:translate-x-1"></i>
           </a>

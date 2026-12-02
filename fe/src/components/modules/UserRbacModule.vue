@@ -624,7 +624,7 @@ onMounted(async () => {
           <Clock class="w-5 h-5" />
         </div>
         <div>
-          <p class="text-[11px] text-gray-400 font-medium">{{ l('OJK Training Target', 'Target Diklat OJK') }}</p>
+          <p class="text-[11px] text-gray-400 font-medium">{{ l('Annual Training Target', 'Target Jam Diklat') }}</p>
           <p class="text-xl font-extrabold text-gray-900">{{ karyawanStats.target_jam_avg }} {{ l('Hrs / Yr', 'Jam / Thn') }}</p>
         </div>
       </div>
@@ -1537,7 +1537,7 @@ onMounted(async () => {
               />
             </div>
             <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('OJK Training Hour Target', 'Target Jam Pelatihan (OJK)') }}</label>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Annual Training Hour Target', 'Target Jam Pelatihan Tahunan') }}</label>
               <input
                 v-model.number="karyawanForm.target_jam_pelatihan"
                 type="number"

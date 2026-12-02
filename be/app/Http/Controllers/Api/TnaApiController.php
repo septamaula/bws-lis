@@ -258,7 +258,7 @@ class TnaApiController extends Controller
                     'estimated_cost' => $budget,
                     'execution_quarter' => $execQ,
                     'urgency' => $item['urgency'] ?? $priority,
-                    'impact_kpi' => $item['impact_kpi'] ?? 'Mendukung target kinerja divisi & audit regulasi OJK',
+                    'impact_kpi' => $item['impact_kpi'] ?? 'Mendukung target kinerja divisi & audit regulasi',
                 ]);
             }
 
@@ -614,7 +614,7 @@ class TnaApiController extends Controller
                     'estimated_cost' => $budget,
                     'execution_quarter' => $execQ,
                     'urgency' => $item['urgency'] ?? $proposal->priority,
-                    'impact_kpi' => $item['impact_kpi'] ?? 'Mendukung target kinerja divisi & audit regulasi OJK',
+                    'impact_kpi' => $item['impact_kpi'] ?? 'Mendukung target kinerja divisi & audit regulasi',
                 ]);
             }
 

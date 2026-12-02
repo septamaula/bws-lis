@@ -260,7 +260,7 @@ function getDemoLabel(roleName: string) {
               </div>
             </div>
             <span class="text-[10px] font-extrabold uppercase tracking-wider bg-white/20 text-white px-2.5 py-1 rounded-full shrink-0">
-              {{ l('OJK & BI Compliant', 'Kepatuhan OJK & BI') }}
+              {{ l('BI & Banking Compliant', 'Kepatuhan Regulasi BI') }}
             </span>
           </div>
         </div>
