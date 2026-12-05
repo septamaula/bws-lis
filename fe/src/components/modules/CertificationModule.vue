@@ -86,7 +86,7 @@ const certColumns = computed(() => [
           <ShieldCheck class="w-5 h-5" />
         </div>
         <div>
-          <p class="text-[11px] text-gray-400 font-medium">{{ $l('OJK SMR Compliance', 'Kepatuhan OJK SMR') }}</p>
+          <p class="text-[11px] text-gray-400 font-medium">{{ $l('SMR License Compliance', 'Kepatuhan Lisensi SMR') }}</p>
           <p class="text-xl font-extrabold text-[#0067AC]">98.2% {{ $l('Compliant', 'Sesuai') }}</p>
         </div>
       </div>

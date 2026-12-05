@@ -325,11 +325,11 @@ const activityTypeSelectOptions = computed(() => [
 ])
 
 const biCategorySelectOptions = computed(() => [
-  { value: '', label: l('-- Select BI / OJK Regulatory Category --', '-- Pilih Kategori Regulasi BI / OJK --') },
+  { value: '', label: l('-- Select BI Regulatory Category --', '-- Pilih Kategori Regulasi BI --') },
   ...masterBiCategories.value.map(bi => ({
     value: bi.name,
     label: bi.name,
-    subLabel: `[${bi.code}] ${bi.regulation_reference || l('OJK/BI Regulation', 'Regulasi OJK/BI')}`
+    subLabel: `[${bi.code}] ${bi.regulation_reference || l('BI Regulation', 'Regulasi BI')}`
   }))
 ])
 
@@ -902,17 +902,17 @@ async function submitProgram() {
                 />
               </div>
 
-              <!-- BI Category (Bank Indonesia / OJK Regulatory Category) -->
+              <!-- BI Category (Bank Indonesia Regulatory Category) -->
               <div>
                 <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1 flex items-center justify-between">
                   <span>{{ $l('BI Category', 'Kategori BI') }}</span>
-                  <span class="text-[10px] text-[#0067AC] font-bold">{{ $l('BI / OJK Regulation', 'Regulasi BI / OJK') }}</span>
+                  <span class="text-[10px] text-[#0067AC] font-bold">{{ $l('BI Regulation', 'Regulasi BI') }}</span>
                 </label>
                 <AppSearchableSelect
                   v-model="form.bi_category"
                   :options="biCategorySelectOptions"
-                  :placeholder="$l('-- Select BI / OJK Regulatory Category --', '-- Pilih Kategori Regulasi BI / OJK --')"
-                  :search-placeholder="$l('Search BI/OJK regulation code or category...', 'Cari kode atau kategori regulasi BI/OJK...')"
+                  :placeholder="$l('-- Select BI Regulatory Category --', '-- Pilih Kategori Regulasi BI --')"
+                  :search-placeholder="$l('Search BI regulation code or category...', 'Cari kode atau kategori regulasi BI...')"
                   input-class="bg-white text-xs font-semibold text-gray-900 py-2.5 border-gray-300 shadow-2xs"
                 />
               </div>

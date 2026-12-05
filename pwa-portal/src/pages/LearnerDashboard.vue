@@ -213,7 +213,7 @@ const certifiedClasses = computed(() =>
   enrolledClasses.value.filter((c) => c.completion_status === 'PASSED' && c.certificate_number)
 );
 
-const opsPortalUrl = import.meta.env.VITE_OPS_URL || 'http://localhost:5173';
+const opsPortalUrl = import.meta.env.VITE_OPS_URL || 'http://localhost:5174';
 
 function notifySuccess(msg: string) {
   toastError.value = '';

@@ -246,8 +246,8 @@ function openStandalone() {
           <!-- Process 1.3: RBAC Mapping -->
           <div class="bg-indigo-50/70 border-2 border-indigo-600 rounded-xl p-1.5 text-center">
             <span class="text-[7.5px] font-bold text-indigo-700 block">{{ l('STEP 1.3', 'TAHAP 1.3') }}</span>
-            <p class="text-[10px] font-black text-indigo-950 leading-tight">{{ l('Role-Based Access Mapping (RBAC)', 'Pemetaan Peran (RBAC)') }}</p>
-            <p class="text-[8px] text-gray-500 mt-0.5">{{ l('Session Token & Access Permissions', 'Token Sesi & Otorisasi Hak Akses') }}</p>
+            <p class="text-[10px] font-black text-indigo-950 leading-tight">{{ l('Role-Based Access (RBAC)', 'Hak Akses Sesuai Peran (RBAC)') }}</p>
+            <p class="text-[8px] text-gray-500 mt-0.5">{{ l('Menu & Feature Access by Job Role', 'Akses Menu & Fitur Sesuai Jabatan') }}</p>
           </div>
         </div>
 
@@ -271,7 +271,7 @@ function openStandalone() {
           <div class="bg-blue-50/70 border-2 border-[#0067AC] rounded-xl p-1.5 text-center">
             <span class="text-[7.5px] font-bold text-[#0067AC] block">{{ l('STEP 2.1', 'TAHAP 2.1') }}</span>
             <p class="text-[10px] font-black text-[#002855] leading-tight">{{ l('Input Bank-Wide Annual TNA', 'Input Usulan TNA Bank-Wide') }}</p>
-            <p class="text-[8px] text-gray-500 mt-0.5">{{ l('1 Doc / Year & OJK Target', '1 Dokumen / Tahun & Target Regulasi OJK') }}</p>
+            <p class="text-[8px] text-gray-500 mt-0.5">{{ l('1 Doc / Year & Annual Target', '1 Dokumen / Tahun & Target Tahunan') }}</p>
           </div>
 
           <div class="w-0.5 h-2.5 bg-[#0067AC] mx-auto"></div>

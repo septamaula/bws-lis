@@ -68,7 +68,7 @@ async function fetchData() {
     }
   } catch (err) {
     feedbackType.value = 'error'
-    feedbackMsg.value = l('Failed to load BI/OJK Category master data.', err.response?.data?.message || 'Gagal memuat data master Kategori BI/OJK.')
+    feedbackMsg.value = l('Failed to load BI Category master data.', err.response?.data?.message || 'Gagal memuat data master Kategori BI.')
   } finally {
     loading.value = false
   }
@@ -184,9 +184,9 @@ async function executeDelete() {
     <!-- Subpage Header -->
     <SubpageHeader
       :back-label="l('Back to Program List', 'Kembali ke Daftar Program')"
-      :title="l('BI / OJK Regulatory Categories', 'Kategori Regulasi BI / OJK')"
-      :subtitle="l('Bank Indonesia & OJK compliance curriculum classifications referenced during training workplan preparation', 'Klasifikasi kurikulum kepatuhan Bank Indonesia & OJK yang dirujuk saat penyusunan program kerja diklat')"
-      :badge="l('Bank Indonesia & OJK Regulations', 'Regulasi Bank Indonesia & OJK')"
+      :title="l('BI Regulatory Categories', 'Kategori Regulasi BI')"
+      :subtitle="l('Bank Indonesia compliance curriculum classifications referenced during training workplan preparation', 'Klasifikasi kurikulum kepatuhan Bank Indonesia yang dirujuk saat penyusunan program kerja diklat')"
+      :badge="l('Bank Indonesia Regulations', 'Regulasi Bank Indonesia')"
       @back="emit('back')"
     />
 
@@ -223,7 +223,7 @@ async function executeDelete() {
         <div class="flex flex-col gap-1">
           <span class="text-[11px] font-bold tracking-wider uppercase text-amber-500">{{ l('Regulatory Mandatory', 'Wajib Regulasi (Mandatori)') }}</span>
           <span class="text-2xl font-black text-amber-600">{{ stats.mandatory }}</span>
-          <span class="text-[10px] text-gray-500 font-semibold">POJK / PBI / PADG BI</span>
+          <span class="text-[10px] text-gray-500 font-semibold">PBI / PADG BI</span>
         </div>
         <div class="w-12 h-12 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center font-bold">
           <ShieldCheck class="w-6 h-6" />
@@ -421,7 +421,7 @@ async function executeDelete() {
             </div>
             <div>
               <h3 class="text-sm font-extrabold text-gray-900">
-                {{ editingItem ? l('Edit BI / OJK Category', 'Ubah Kategori BI / OJK') : l('Add New BI Category', 'Tambah Kategori BI Baru') }}
+                {{ editingItem ? l('Edit BI Category', 'Ubah Kategori BI') : l('Add New BI Category', 'Tambah Kategori BI Baru') }}
               </h3>
               <p class="text-[11px] text-gray-500">{{ l('Configure training regulatory compliance classification', 'Konfigurasi klasifikasi kepatuhan regulasi diklat') }}</p>
             </div>
@@ -464,7 +464,7 @@ async function executeDelete() {
 
           <div>
             <label class="block font-bold text-gray-700 uppercase tracking-wider mb-1">
-              {{ l('Reference Regulation Basis (POJK / PADG / Law)', 'Dasar Regulasi Acuan (POJK / PADG / UU)') }}
+              {{ l('Reference Regulation Basis (PBI / PADG / Law)', 'Dasar Regulasi Acuan (PBI / PADG / UU)') }}
             </label>
             <input
               v-model="form.regulation_reference"
@@ -495,7 +495,7 @@ async function executeDelete() {
                 class="w-4 h-4 rounded text-amber-600 border-gray-300 focus:ring-amber-500 cursor-pointer"
               />
               <label for="cat-mandatory" class="font-bold text-gray-700 cursor-pointer">
-                {{ l('Mandatory under BI / OJK Regulation (Compliance Mandatory)', 'Wajib Regulasi BI / OJK (Mandatori Kepatuhan)') }}
+                {{ l('Mandatory under BI Regulation (Compliance Mandatory)', 'Wajib Regulasi BI (Mandatori Kepatuhan)') }}
               </label>
             </div>
 

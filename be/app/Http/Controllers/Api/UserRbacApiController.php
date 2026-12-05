@@ -67,7 +67,7 @@ class UserRbacApiController extends Controller
             [
                 'code' => 'participants',
                 'name' => 'Peserta Diklat & ELAPSE',
-                'description' => 'Manajemen kehadiran dan tracking jam belajar OJK',
+                'description' => 'Manajemen kehadiran dan tracking jam belajar pegawai',
                 'permissions' => [
                     ['key' => 'participants/view', 'name' => 'Lihat Data Peserta', 'desc' => 'Melihat daftar peserta dan progres pembelajaran'],
                     ['key' => 'participants/enroll', 'name' => 'Daftarkan Peserta', 'desc' => 'Menambahkan karyawan ke dalam batch diklat'],
@@ -110,7 +110,7 @@ class UserRbacApiController extends Controller
             [
                 'code' => 'certification',
                 'name' => 'Sertifikasi Wajib Perbankan',
-                'description' => 'Kepatuhan sertifikasi OJK (Manajemen Risiko, SKSP, Tresuri)',
+                'description' => 'Kepatuhan sertifikasi perbankan (Manajemen Risiko, SKSP, Tresuri)',
                 'permissions' => [
                     ['key' => 'certification/view', 'name' => 'Monitoring Target Sertifikasi', 'desc' => 'Melihat persentase kelulusan sertifikasi wajib'],
                     ['key' => 'certification/input_target', 'name' => 'Update Target & Realisasi', 'desc' => 'Menginput kuota kelulusan per divisi'],
@@ -121,7 +121,7 @@ class UserRbacApiController extends Controller
             [
                 'code' => 'reporting',
                 'name' => 'Laporan & Audit Trail',
-                'description' => 'Laporan realisasi diklat, sign-off berjenjang, dan audit OJK',
+                'description' => 'Laporan realisasi diklat, sign-off berjenjang, dan jejak audit',
                 'permissions' => [
                     ['key' => 'reporting/view', 'name' => 'Lihat Laporan Pelatihan', 'desc' => 'Akses All Training Information (Class & Yearly)'],
                     ['key' => 'reporting/export', 'name' => 'Export Excel & PDF', 'desc' => 'Mengunduh laporan rekapitulasi diklat'],

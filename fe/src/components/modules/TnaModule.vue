@@ -265,7 +265,7 @@ async function executeDelete() {
       export-filename="rencana_tna_tahunan_bws"
       :show-date-range="false"
       :default-per-page="10"
-      :footer-note="$l('Note: Each fiscal year has only 1 bank-wide Master TNA proposal under OJK regulations and BWS standards.', 'Catatan: Setiap tahun anggaran hanya memiliki 1 usulan TNA Induk bank-wide sesuai regulasi OJK dan standar BWS.')"
+      :footer-note="$l('Note: Each fiscal year has only 1 bank-wide Master TNA proposal under banking regulations and BWS standards.', 'Catatan: Setiap tahun anggaran hanya memiliki 1 usulan TNA Induk bank-wide sesuai ketentuan perbankan dan standar BWS.')"
     >
       <!-- Custom Cell: Tahun -->
       <template #cell-year="{ row }">

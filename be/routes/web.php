@@ -10,8 +10,8 @@ Route::get('/', function () {
         'status' => 'running',
         'endpoints' => [
             'api_health' => url('/api/health'),
-            'fe_ops_portal' => 'http://localhost:5173',
-            'pwa_learner_portal' => 'http://localhost:5174',
+            'fe_ops_portal' => 'http://localhost:5174',
+            'pwa_learner_portal' => 'http://localhost:5175',
         ],
     ]);
 });
