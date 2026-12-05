@@ -22,6 +22,7 @@ import {
 } from 'lucide-vue-next'
 import { useI18n } from '@/i18n'
 import apiClient from '@/api/client'
+import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 import ProgramCreatePage from './programs/ProgramCreatePage.vue'
 import ProgramDetailPage from './programs/ProgramDetailPage.vue'
 
@@ -445,6 +446,8 @@ defineExpose({
         </div>
       </div>
     </div>
+
+    <AuditTrailPanel entity-types="TrainingProgram" />
 
   </div>
 </template>

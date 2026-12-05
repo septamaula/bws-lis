@@ -66,11 +66,7 @@ class FiscalYearApiController extends Controller
                 'description' => $validated['description'] ?? null,
             ]);
 
-            AuditLog::record('FISCAL_YEAR_CREATED', 'fiscal_years', $fiscalYear->id, [
-                'year' => $fiscalYear->year,
-                'name' => $fiscalYear->name,
-                'status' => $fiscalYear->status,
-            ]);
+            AuditLog::record('FISCAL_YEAR_CREATED', $fiscalYear, null, $fiscalYear->toArray());
 
             return response()->json([
                 'message' => "Master Tahun '{$fiscalYear->name}' berhasil ditambahkan.",
@@ -117,6 +113,7 @@ class FiscalYearApiController extends Controller
                 FiscalYear::where('id', '!=', $fiscalYear->id)->update(['is_active' => false]);
             }
 
+            $old = $fiscalYear->toArray();
             $fiscalYear->update([
                 'year' => $validated['year'],
                 'name' => $validated['name'],
@@ -129,11 +126,7 @@ class FiscalYearApiController extends Controller
                 'description' => $validated['description'] ?? $fiscalYear->description,
             ]);
 
-            AuditLog::record('FISCAL_YEAR_UPDATED', 'fiscal_years', $fiscalYear->id, [
-                'year' => $fiscalYear->year,
-                'name' => $fiscalYear->name,
-                'status' => $fiscalYear->status,
-            ]);
+            AuditLog::record('FISCAL_YEAR_UPDATED', $fiscalYear, $old, $fiscalYear->fresh()->toArray());
 
             return response()->json([
                 'message' => "Master Tahun '{$fiscalYear->name}' berhasil diperbarui.",
@@ -151,14 +144,13 @@ class FiscalYearApiController extends Controller
             FiscalYear::query()->update(['is_active' => false]);
 
             $fiscalYear = FiscalYear::findOrFail($id);
+            $old = $fiscalYear->toArray();
             $fiscalYear->update([
                 'is_active' => true,
                 'status' => 'AKTIF',
             ]);
 
-            AuditLog::record('FISCAL_YEAR_SET_ACTIVE', 'fiscal_years', $fiscalYear->id, [
-                'year' => $fiscalYear->year,
-            ]);
+            AuditLog::record('FISCAL_YEAR_SET_ACTIVE', $fiscalYear, $old, $fiscalYear->fresh()->toArray());
 
             return response()->json([
                 'message' => "Tahun {$fiscalYear->year} ({$fiscalYear->name}) kini aktif sebagai Tahun Buku berjalan BWS.",
@@ -180,12 +172,11 @@ class FiscalYearApiController extends Controller
             ], 422);
         }
 
+        $old = $fiscalYear->toArray();
         $year = $fiscalYear->year;
         $fiscalYear->delete();
 
-        AuditLog::record('FISCAL_YEAR_DELETED', 'fiscal_years', $id, [
-            'year' => $year,
-        ]);
+        AuditLog::record('FISCAL_YEAR_DELETED', $fiscalYear, $old, null);
 
         return response()->json([
             'message' => "Master Tahun {$year} berhasil dihapus.",

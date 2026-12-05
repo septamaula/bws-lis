@@ -166,6 +166,12 @@ class ProgramApiController extends Controller
             'realization_amount' => 'nullable|numeric|min:0',
             'budget_items' => 'nullable|array',
             'participants' => 'nullable|array',
+            'materials' => 'nullable|array',
+            'materials.*.training_material_id' => 'nullable|integer',
+            'materials.*.material_code' => 'nullable|string|max:50',
+            'materials.*.material_name' => 'nullable|string|max:255',
+            'materials.*.day' => 'nullable|integer|min:1',
+            'materials.*.trainer_name' => 'nullable|string|max:150',
         ]);
 
         $user = $request->user();
@@ -293,6 +299,7 @@ class ProgramApiController extends Controller
                 'passing_grade' => $validated['passing_grade'] ?? 70,
                 'is_mandatory' => $request->boolean('is_mandatory', false),
                 'description' => $validated['description'] ?? null,
+                'materials' => $this->sanitizeProgramMaterials($validated['materials'] ?? []),
                 'notes' => $validated['notes'] ?? null,
                 'approval_scenario' => $approvalScenario,
                 'approval_type' => $approvalType,
@@ -395,14 +402,7 @@ class ProgramApiController extends Controller
                 }
             }
 
-            AuditLog::create([
-                'user_id' => $user->id,
-                'action' => 'CREATE_TRAINING_PROGRAM',
-                'entity_type' => 'TrainingProgram',
-                'entity_id' => $program->id,
-                'ip_address' => $request->ip(),
-                'details' => json_encode(['code' => $programCode, 'title' => $program->title, 'budget' => $totalBudget, 'approval_type' => $approvalType]),
-            ]);
+            AuditLog::record('CREATE_TRAINING_PROGRAM', $program, null, $program->toArray());
 
             DB::commit();
 
@@ -430,6 +430,8 @@ class ProgramApiController extends Controller
     public function update(Request $request, int $id): JsonResponse
     {
         $program = TrainingProgram::findOrFail($id);
+        $oldStatus = $program->status;
+        $oldStep = $program->current_step_order;
         $user = $request->user();
 
         $validated = $request->validate([
@@ -488,10 +490,17 @@ class ProgramApiController extends Controller
             'participants.*.branch' => 'nullable|string|max:100',
             'participants.*.position' => 'nullable|string|max:100',
             'participants.*.email' => 'nullable|email|max:150',
+            'materials' => 'nullable|array',
+            'materials.*.training_material_id' => 'nullable|integer',
+            'materials.*.material_code' => 'nullable|string|max:50',
+            'materials.*.material_name' => 'nullable|string|max:255',
+            'materials.*.day' => 'nullable|integer|min:1',
+            'materials.*.trainer_name' => 'nullable|string|max:150',
         ]);
 
         try {
             DB::beginTransaction();
+            $oldProgram = $program->toArray();
 
             if (isset($validated['title'])) {
                 $program->title = $validated['title'];
@@ -603,6 +612,10 @@ class ProgramApiController extends Controller
                 $file = $request->file('doc2');
                 $program->doc2_name = $file->getClientOriginalName();
                 $program->doc2_path = $file->store('attachments/programs', 'public');
+            }
+
+            if ($request->has('materials')) {
+                $program->materials = $this->sanitizeProgramMaterials($validated['materials'] ?? []);
             }
 
             // Handle 10 budget fields if provided
@@ -726,6 +739,8 @@ class ProgramApiController extends Controller
 
             $program->save();
 
+            AuditLog::record('UPDATE_TRAINING_PROGRAM', $program, $oldProgram, $program->fresh()->toArray());
+
             DB::commit();
 
             return response()->json([
@@ -753,6 +768,8 @@ class ProgramApiController extends Controller
         ]);
 
         $program = TrainingProgram::findOrFail($id);
+        $oldStatus = $program->status;
+        $oldStep = $program->current_step_order;
         $user = $request->user();
         $userRole = $user?->role_name ?? '';
         $isSuperAdmin = ($userRole === 'Super Admin' || ($user?->level && $user->level->is_admin));
@@ -769,6 +786,7 @@ class ProgramApiController extends Controller
 
         try {
             DB::beginTransaction();
+            $oldProgram = $program->toArray();
 
             $decision = $validated['decision'];
             $notes = $validated['notes'];
@@ -852,13 +870,15 @@ class ProgramApiController extends Controller
 
             $program->save();
 
-            AuditLog::create([
-                'user_id' => $user->id,
-                'action' => 'WORKFLOW_'.$decision.'_PROGRAM',
-                'entity_type' => 'TrainingProgram',
-                'entity_id' => $program->id,
-                'ip_address' => $request->ip(),
-                'details' => json_encode(['code' => $program->program_code, 'decision' => $decision]),
+            AuditLog::record('WORKFLOW_'.$decision.'_PROGRAM', $program, [
+                'status' => $oldStatus,
+                'current_step_order' => $oldStep,
+            ], [
+                'program_code' => $program->program_code,
+                'decision' => $decision,
+                'status' => $program->status,
+                'current_step_order' => $program->current_step_order,
+                'notes' => $notes,
             ]);
 
             DB::commit();
@@ -883,6 +903,8 @@ class ProgramApiController extends Controller
     public function downloadDocument(int $id): BinaryFileResponse|JsonResponse
     {
         $program = TrainingProgram::findOrFail($id);
+        $oldStatus = $program->status;
+        $oldStep = $program->current_step_order;
 
         if (! $program->approval_doc_path) {
             return response()->json(['message' => 'Program ini tidak memiliki dokumen lampiran fisik.'], 404);
@@ -902,7 +924,7 @@ class ProgramApiController extends Controller
         }
         $fallbackPath = $dummyDir.'/'.$safeName;
         if (! file_exists($fallbackPath)) {
-            $content = "%PDF-1.4\n%BWS Learning Integrated System (LIS) - Official Approval Document\nProgram: {$program->program_code}\nTitle: {$program->title}\nBudget: Rp ".number_format($program->total_budget, 0, ',', '.')."\nSigner: {$program->approval_doc_signer}\nStatus: {$program->status}\n%%EOF";
+            $content = "%PDF-1.4\n%BWS Learning Integrated System (LIS) - Official Approval Document\nProgram: {$program->program_code}\nTitle: {$program->title}\nBudget: Rp ".number_format((float) $program->total_budget, 0, ',', '.')."\nSigner: {$program->approval_doc_signer}\nStatus: {$program->status}\n%%EOF";
             file_put_contents($fallbackPath, $content);
         }
 
@@ -916,6 +938,8 @@ class ProgramApiController extends Controller
     public function destroy(Request $request, int $id): JsonResponse
     {
         $program = TrainingProgram::findOrFail($id);
+        $oldStatus = $program->status;
+        $oldStep = $program->current_step_order;
         $user = $request->user();
         $isSuperAdmin = ($user?->role_name === 'Super Admin' || ($user?->level && $user->level->is_admin));
 
@@ -926,12 +950,36 @@ class ProgramApiController extends Controller
         }
 
         $code = $program->program_code;
+        $oldProgram = $program->toArray();
         $program->budgetItems()->delete();
         $program->participants()->delete();
         $program->delete();
 
+        AuditLog::record('DELETE_TRAINING_PROGRAM', $program, $oldProgram, null);
+
         return response()->json([
             'message' => "Program kerja {$code} berhasil dihapus.",
         ]);
+    }
+
+    /**
+     * Normalize program materials array with integer day values.
+     *
+     * @param  array<int, array<string, mixed>>  $materials
+     * @return array<int, array<string, mixed>>
+     */
+    private function sanitizeProgramMaterials(array $materials): array
+    {
+        return collect($materials)
+            ->filter(fn ($m) => ! empty($m['material_name']) || ! empty($m['material_code']))
+            ->values()
+            ->map(fn ($m, $idx) => [
+                'training_material_id' => ! empty($m['training_material_id']) ? (int) $m['training_material_id'] : null,
+                'material_code' => trim((string) ($m['material_code'] ?? ('MAT-'.str_pad((string) ($idx + 1), 3, '0', STR_PAD_LEFT)))),
+                'material_name' => trim((string) ($m['material_name'] ?? '')),
+                'day' => max(1, (int) ($m['day'] ?? 1)),
+                'trainer_name' => ! empty($m['trainer_name']) ? trim((string) $m['trainer_name']) : null,
+            ])
+            ->all();
     }
 }

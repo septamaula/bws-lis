@@ -4,7 +4,9 @@ namespace App\Services;
 
 use App\Models\ClassEnrollment;
 use App\Models\ClassEvaluation;
+use App\Models\EvaluationQuestion;
 use App\Models\TrainingClass;
+use Illuminate\Support\Facades\Schema;
 
 class ParticipantScoringService
 {
@@ -270,6 +272,48 @@ class ParticipantScoringService
      */
     public function evaluationQuestionCatalog(): array
     {
+        if (Schema::hasTable('evaluation_categories') && Schema::hasTable('evaluation_questions')) {
+            $questions = EvaluationQuestion::with('category')
+                ->where('is_active', true)
+                ->whereHas('category', fn ($q) => $q->where('is_active', true))
+                ->orderBy('sort_order')
+                ->orderBy('id')
+                ->get();
+
+            if ($questions->isNotEmpty()) {
+                $grouped = [
+                    'material' => [],
+                    'instructor' => [],
+                    'committee' => [],
+                ];
+
+                foreach ($questions as $q) {
+                    $catCode = strtoupper((string) ($q->category?->code ?? ''));
+                    $bucket = match ($catCode) {
+                        'MATERI', 'MATERIAL' => 'material',
+                        'PENGAJAR', 'INSTRUCTOR', 'TRAINER' => 'instructor',
+                        'KEPANITIAAN', 'COMMITTEE', 'PANITIA' => 'committee',
+                        default => null,
+                    };
+                    if ($bucket !== null) {
+                        $grouped[$bucket][] = [
+                            'code' => $q->code,
+                            'label_en' => $q->question_en,
+                            'label_id' => $q->question_id,
+                        ];
+                    }
+                }
+
+                if ($grouped['material'] !== [] || $grouped['instructor'] !== [] || $grouped['committee'] !== []) {
+                    return [
+                        'scale_min' => 1,
+                        'scale_max' => 4,
+                        ...$grouped,
+                    ];
+                }
+            }
+        }
+
         return [
             'scale_min' => 1,
             'scale_max' => 4,

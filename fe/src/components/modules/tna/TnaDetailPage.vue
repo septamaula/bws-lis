@@ -20,6 +20,7 @@ import {
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
+import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const { l } = useI18n()
 
@@ -375,6 +376,8 @@ async function downloadDocument() {
         </div>
       </template>
     </DetailTable>
+
+    <AuditTrailPanel entity-types="TnaProposal" :entity-id="proposalId" :default-expanded="true" />
 
   </div>
 </template>

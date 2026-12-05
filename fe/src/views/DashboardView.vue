@@ -61,6 +61,7 @@ import ProgramModule from '@/components/modules/ProgramModule.vue'
 import ClassModule from '@/components/modules/ClassModule.vue'
 import ParticipantsModule from '@/components/modules/ParticipantsModule.vue'
 import EvalModule from '@/components/modules/EvalModule.vue'
+import EvaluationMasterModule from '@/components/modules/EvaluationMasterModule.vue'
 import TaskModule from '@/components/modules/TaskModule.vue'
 import MemoModule from '@/components/modules/MemoModule.vue'
 import TransactionModule from '@/components/modules/TransactionModule.vue'
@@ -72,6 +73,7 @@ import TnaDetailPage from '@/components/modules/tna/TnaDetailPage.vue'
 import MultiApprovalSettingModule from '@/components/modules/settings/MultiApprovalSettingModule.vue'
 import CategoryMasterModule from '@/components/modules/CategoryMasterModule.vue'
 import YearMasterModule from '@/components/modules/YearMasterModule.vue'
+import MaterialMasterModule from '@/components/modules/MaterialMasterModule.vue'
 import FacilitatorMasterModule from '@/components/modules/FacilitatorMasterModule.vue'
 import BiCategoryMasterModule from '@/components/modules/BiCategoryMasterModule.vue'
 import LocationMasterModule from '@/components/modules/LocationMasterModule.vue'
@@ -114,6 +116,7 @@ const tnaViewMode = ref('list')
 const programViewMode = ref('list')
 const classViewMode = ref('list')
 const selectedTnaProposalId = ref(null)
+const selectedClassId = ref(null)
 const programModuleRef = ref(null)
 const classModuleRef = ref(null)
 const memoModuleRef = ref(null)
@@ -145,7 +148,13 @@ function syncStateFromRoute() {
     const viewParam = route.params.view
     programViewMode.value = viewParam === 'bi-categories' ? 'bi_categories' : (viewParam || 'list')
   } else if (tab === 'class') {
-    classViewMode.value = route.params.view || 'list'
+    const view = route.meta?.view || 'list'
+    classViewMode.value = view
+    if ((view === 'detail' || view === 'edit') && route.params.id) {
+      selectedClassId.value = Number(route.params.id)
+    } else if (view === 'list' || view === 'create' || view === 'locations' || view === 'materials') {
+      selectedClassId.value = null
+    }
   } else if (tab === 'rbac') {
     const sub = route.params.subTab || 'users'
     rbacSubTab.value = sub === 'approval-settings' ? 'approval_settings' : sub
@@ -178,8 +187,9 @@ function buildUrlFromState() {
   if (tab === 'class') {
     if (classViewMode.value === 'create') return '/class/create'
     if (classViewMode.value === 'locations') return '/class/locations'
-    if (classViewMode.value === 'detail') return '/class/detail'
-    if (classViewMode.value === 'edit') return '/class/edit'
+    if (classViewMode.value === 'materials') return '/class/materials'
+    if (classViewMode.value === 'detail' && selectedClassId.value) return `/class/${selectedClassId.value}`
+    if (classViewMode.value === 'edit' && selectedClassId.value) return `/class/${selectedClassId.value}/edit`
     return '/class'
   }
   if (tab === 'rbac') {
@@ -215,7 +225,7 @@ watch(rbacSubTab, (val) => {
   }
 })
 
-watch([activeTab, tnaViewMode, programViewMode, classViewMode, rbacSubTab, selectedTnaProposalId], () => {
+watch([activeTab, tnaViewMode, programViewMode, classViewMode, rbacSubTab, selectedTnaProposalId, selectedClassId], () => {
   if (isSyncingFromRoute) return
   const targetPath = buildUrlFromState()
   if (route.path !== targetPath) {
@@ -286,6 +296,7 @@ const currentTabTitle = computed(() => {
       return l('Program Directory', 'Daftar Program')
     case 'class':
       if (classViewMode.value === 'locations') return l('Training Rooms & Locations', 'Ruangan & Lokasi Pelatihan')
+      if (classViewMode.value === 'materials') return l('Training Material Master Data', 'Master Data Materi Pelatihan')
       return l('Class Directory', 'Daftar Kelas')
     case 'participants': return l('Participants & Activity Tracking', 'Peserta & Pelacakan Aktivitas')
     case 'eval': return l('Participant Evaluation & Scores', 'Evaluasi & Nilai Peserta')
@@ -977,6 +988,32 @@ const totalPendingApprovalsForUser = computed(() => {
                           <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
                         </button>
                       </li>
+                      <li>
+                        <button
+                          @click="activeTab = 'class'; classViewMode = 'materials'"
+                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition"
+                          :class="activeTab === 'class' && classViewMode === 'materials' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <span class="flex items-center gap-2">
+                            <BookOpen class="w-3.5 h-3.5" />
+                            {{ $l('Material Master', 'Master Materi') }}
+                          </span>
+                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          @click="activeTab = 'eval-master'"
+                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition cursor-pointer"
+                          :class="activeTab === 'eval-master' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <span class="flex items-center gap-2">
+                            <Award class="w-3.5 h-3.5" />
+                            {{ $l('Evaluation & Categories', 'Master Evaluasi & Kategori') }}
+                          </span>
+                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
+                        </button>
+                      </li>
                     </ul>
                   </div>
                 </div>
@@ -988,7 +1025,7 @@ const totalPendingApprovalsForUser = computed(() => {
                   @click="activeTab = 'participants'"
                   id="side-participants"
                   class="side-btn w-10 h-10 rounded-full flex items-center justify-center transition"
-                  :class="(activeTab === 'participants' || activeTab === 'eval') ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
+                  :class="(activeTab === 'participants' || activeTab === 'eval' || activeTab === 'eval-master') ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
                   :title="$l('Participants & Evaluation', 'Peserta & Evaluasi')"
                 >
                   <Users class="w-4 h-4" />
@@ -1017,6 +1054,16 @@ const totalPendingApprovalsForUser = computed(() => {
                         >
                           <Activity class="w-3.5 h-3.5 text-gray-400" />
                           {{ $l('Evaluation & Score Analytics', 'Evaluasi & Rekap Nilai') }}
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          @click="activeTab = 'eval-master'"
+                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl transition"
+                          :class="activeTab === 'eval-master' ? 'bg-[#0067AC]/10 text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <Award class="w-3.5 h-3.5 text-gray-400" />
+                          {{ $l('Evaluation Master & Categories', 'Master Evaluasi & Kategori') }}
                         </button>
                       </li>
                     </ul>
@@ -1647,10 +1694,15 @@ const totalPendingApprovalsForUser = computed(() => {
                 v-if="classViewMode === 'locations'"
                 @back="classViewMode = 'list'"
               />
+              <MaterialMasterModule
+                v-else-if="classViewMode === 'materials'"
+                @back="classViewMode = 'list'"
+              />
               <ClassModule
                 v-else
                 ref="classModuleRef"
                 v-model:view-mode="classViewMode"
+                v-model:selected-class-id="selectedClassId"
                 :training-classes="trainingClasses"
                 :is-checker-role="isCheckerRole"
                 :can-create-class="canCreateClass"
@@ -1668,6 +1720,11 @@ const totalPendingApprovalsForUser = computed(() => {
             <EvalModule
               v-else-if="activeTab === 'eval'"
               :enrollments="enrollments"
+            />
+
+            <EvaluationMasterModule
+              v-else-if="activeTab === 'eval-master'"
+              @back="activeTab = 'eval'"
             />
 
             <TaskModule

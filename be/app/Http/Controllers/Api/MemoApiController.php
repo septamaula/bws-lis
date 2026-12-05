@@ -90,13 +90,7 @@ class MemoApiController extends Controller
 
         $memo = Memo::create($data);
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id,
-            'action' => 'CREATE_MEMO',
-            'module' => 'MEMO',
-            'details' => "Membuat Memo {$memo->category}: {$memo->memo_number} - {$memo->subject}",
-            'ip_address' => $request->ip(),
-        ]);
+        AuditLog::record('CREATE_MEMO', $memo, null, $memo->toArray());
 
         return response()->json([
             'success' => true,
@@ -124,6 +118,7 @@ class MemoApiController extends Controller
     public function update(Request $request, int $id): JsonResponse
     {
         $memo = Memo::findOrFail($id);
+        $old = $memo->toArray();
 
         $validated = $request->validate([
             'category' => 'sometimes|required|in:INTERNAL,EKSTERNAL,internal,eksternal',
@@ -168,13 +163,7 @@ class MemoApiController extends Controller
         $memo->updated_by = $request->user()?->id;
         $memo->save();
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id,
-            'action' => 'UPDATE_MEMO',
-            'module' => 'MEMO',
-            'details' => "Memperbarui Memo {$memo->category}: {$memo->memo_number}",
-            'ip_address' => $request->ip(),
-        ]);
+        AuditLog::record('UPDATE_MEMO', $memo, $old, $memo->fresh()->toArray());
 
         return response()->json([
             'success' => true,
@@ -189,18 +178,11 @@ class MemoApiController extends Controller
     public function destroy(Request $request, int $id): JsonResponse
     {
         $memo = Memo::findOrFail($id);
-        $memoNumber = $memo->memo_number;
-        $category = $memo->category;
+        $old = $memo->toArray();
 
         $memo->delete();
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id,
-            'action' => 'DELETE_MEMO',
-            'module' => 'MEMO',
-            'details' => "Menghapus Memo {$category}: {$memoNumber}",
-            'ip_address' => $request->ip(),
-        ]);
+        AuditLog::record('DELETE_MEMO', $memo, $old, null);
 
         return response()->json([
             'success' => true,
@@ -215,7 +197,7 @@ class MemoApiController extends Controller
     {
         $memo = Memo::findOrFail($id);
 
-        if (!$memo->document_path || !Storage::disk('public')->exists($memo->document_path)) {
+        if (! $memo->document_path || ! Storage::disk('public')->exists($memo->document_path)) {
             return response()->json(['message' => 'Berkas dokumen memo tidak ditemukan.'], 404);
         }
 

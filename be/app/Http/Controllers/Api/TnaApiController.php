@@ -280,14 +280,7 @@ class TnaApiController extends Controller
                 ]);
             }
 
-            AuditLog::create([
-                'user_id' => $user->id,
-                'action' => $isSubmit ? 'SUBMIT_TNA_PROPOSAL' : 'DRAFT_TNA_PROPOSAL',
-                'entity_type' => 'TnaProposal',
-                'entity_id' => $proposal->id,
-                'ip_address' => $request->ip(),
-                'details' => json_encode(['code' => $proposalCode, 'department' => $proposal->department, 'total' => $totalRequested]),
-            ]);
+            AuditLog::record($isSubmit ? 'SUBMIT_TNA_PROPOSAL' : 'DRAFT_TNA_PROPOSAL', $proposal, null, $proposal->toArray());
 
             DB::commit();
 
@@ -337,6 +330,8 @@ class TnaApiController extends Controller
         try {
             DB::beginTransaction();
 
+            $oldStatus = $proposal->status;
+            $oldStep = $proposal->current_step_order;
             $decision = $validated['decision'];
             $notes = $validated['notes'];
             $stepOrder = $proposal->current_step_order;
@@ -429,13 +424,16 @@ class TnaApiController extends Controller
 
             $proposal->save();
 
-            AuditLog::create([
-                'user_id' => $user->id,
-                'action' => 'WORKFLOW_'.$decision.'_TNA',
-                'entity_type' => 'TnaProposal',
-                'entity_id' => $proposal->id,
-                'ip_address' => $request->ip(),
-                'details' => json_encode(['code' => $proposal->proposal_code, 'step' => $stepName, 'decision' => $decision]),
+            AuditLog::record('WORKFLOW_'.$decision.'_TNA', $proposal, [
+                'status' => $oldStatus,
+                'current_step_order' => $oldStep,
+            ], [
+                'proposal_code' => $proposal->proposal_code,
+                'step' => $stepName,
+                'decision' => $decision,
+                'status' => $proposal->status,
+                'current_step_order' => $proposal->current_step_order,
+                'notes' => $notes,
             ]);
 
             DB::commit();
@@ -504,6 +502,7 @@ class TnaApiController extends Controller
         try {
             DB::beginTransaction();
 
+            $oldProposal = $proposal->toArray();
             $isSubmit = $request->boolean('is_submit', false);
 
             if (isset($validated['department'])) {
@@ -636,14 +635,7 @@ class TnaApiController extends Controller
                 ]);
             }
 
-            AuditLog::create([
-                'user_id' => $user->id,
-                'action' => $isSubmit ? 'RESUBMIT_TNA_PROPOSAL' : 'UPDATE_TNA_PROPOSAL',
-                'entity_type' => 'TnaProposal',
-                'entity_id' => $proposal->id,
-                'ip_address' => $request->ip(),
-                'details' => json_encode(['code' => $proposal->proposal_code, 'department' => $proposal->department, 'total' => $totalRequested, 'is_submit' => $isSubmit]),
-            ]);
+            AuditLog::record($isSubmit ? 'RESUBMIT_TNA_PROPOSAL' : 'UPDATE_TNA_PROPOSAL', $proposal, $oldProposal, $proposal->fresh()->toArray());
 
             DB::commit();
 
@@ -673,6 +665,7 @@ class TnaApiController extends Controller
         try {
             DB::beginTransaction();
 
+            $oldProposal = $proposal->toArray();
             $code = $proposal->proposal_code;
             $year = $proposal->year;
 
@@ -680,14 +673,7 @@ class TnaApiController extends Controller
             $proposal->items()->forceDelete();
             $proposal->forceDelete();
 
-            AuditLog::create([
-                'user_id' => $request->user()?->id ?? 1,
-                'action' => 'DELETE_TNA_PROPOSAL',
-                'entity_type' => 'TnaProposal',
-                'entity_id' => $id,
-                'ip_address' => $request->ip(),
-                'details' => json_encode(['proposal_code' => $code, 'year' => $year]),
-            ]);
+            AuditLog::record('DELETE_TNA_PROPOSAL', $proposal, $oldProposal, null);
 
             DB::commit();
 
@@ -758,16 +744,13 @@ class TnaApiController extends Controller
             'tna_status' => 'required|in:Aktif,Closed',
         ]);
 
+        $oldStatus = $proposal->tna_status;
         $proposal->tna_status = $validated['tna_status'];
         $proposal->save();
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'UPDATE_TNA_STATUS',
-            'entity_type' => 'TnaProposal',
-            'entity_id' => $proposal->id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['tna_status' => $proposal->tna_status, 'code' => $proposal->proposal_code]),
+        AuditLog::record('UPDATE_TNA_STATUS', $proposal, ['tna_status' => $oldStatus], [
+            'proposal_code' => $proposal->proposal_code,
+            'tna_status' => $proposal->tna_status,
         ]);
 
         return response()->json([

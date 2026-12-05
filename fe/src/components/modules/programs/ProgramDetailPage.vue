@@ -31,6 +31,7 @@ import {
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
+import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const { l, locale } = useI18n()
 
@@ -502,6 +503,44 @@ onMounted(() => {
         </div>
       </div>
 
+      <!-- PROGRAM MATERIALS -->
+      <div class="bg-white rounded-3xl p-6 sm:p-7 border border-gray-100 shadow-2xs space-y-4">
+        <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+          <div class="flex items-center gap-2">
+            <BookOpen class="w-4 h-4 text-[#0067AC]" />
+            <h2 class="text-sm font-bold text-gray-900">{{ $l('Program Materials', 'Materi Program') }}</h2>
+          </div>
+          <span class="text-xs font-semibold text-gray-500 font-mono">{{ program.materials?.length || 0 }} {{ $l('Materials', 'Materi') }}</span>
+        </div>
+
+        <div v-if="!program.materials || program.materials.length === 0" class="py-5 text-center text-xs text-gray-400 font-medium">
+          {{ $l('No materials added to this program yet.', 'Belum ada materi yang ditambahkan pada program ini.') }}
+        </div>
+
+        <div v-else class="overflow-x-auto rounded-2xl border border-gray-100">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-gray-50 text-[11px] font-bold text-gray-500 uppercase tracking-wider border-b border-gray-100">
+                <th class="py-2.5 px-3 w-12 text-center">No</th>
+                <th class="py-2.5 px-3 w-36">{{ $l('Material Code', 'Kode Materi') }}</th>
+                <th class="py-2.5 px-3">{{ $l('Material', 'Materi') }}</th>
+                <th class="py-2.5 px-3 w-24 text-center">{{ $l('Day', 'Hari') }}</th>
+                <th class="py-2.5 px-3 w-56">{{ $l('Facilitator', 'Fasilitator') }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <tr v-for="(m, idx) in program.materials" :key="idx" class="hover:bg-gray-50/60">
+                <td class="py-2.5 px-3 text-center font-mono font-bold text-gray-500">{{ idx + 1 }}</td>
+                <td class="py-2.5 px-3 font-mono font-bold text-[#0067AC]">{{ m.material_code }}</td>
+                <td class="py-2.5 px-3 font-bold text-gray-900">{{ m.material_name }}</td>
+                <td class="py-2.5 px-3 text-center font-mono font-bold text-gray-700">{{ $l(`Day ${m.day}`, `Hari ${m.day}`) }}</td>
+                <td class="py-2.5 px-3 text-gray-700 font-medium">{{ m.trainer_name || program.facilitator || '-' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <!-- BUDGET BREAKDOWN (RAB) -->
       <div v-if="standardBudgetSum > 0 || program.total_budget > 0" class="bg-white rounded-3xl p-6 sm:p-7 border border-gray-100 shadow-2xs space-y-4">
         <div class="flex items-center justify-between border-b border-gray-100 pb-3">
@@ -676,15 +715,6 @@ onMounted(() => {
 
           <div class="flex items-center gap-3">
             <span class="text-xs font-semibold text-gray-500 font-mono">{{ program.classes?.length || 0 }} {{ $l('Scheduled Batches', 'Angkatan Terjadwal') }}</span>
-            <AppButton
-              type="button"
-              variant="primary"
-              pill
-              icon="plus"
-              @click="emit('open-class-create', program.id)"
-            >
-              {{ $l('Open Class Batch', 'Buka Angkatan Kelas') }}
-            </AppButton>
           </div>
         </div>
 
@@ -871,36 +901,36 @@ onMounted(() => {
         <!-- Approval History Logs Table -->
         <div class="mt-4 pt-3 border-t border-gray-100 space-y-2">
           <span class="text-xs font-bold text-gray-700 block">{{ $l('Authorization Audit Trail Log:', 'Rekam Jejak Audit Otorisasi:') }}</span>
-          <div class="overflow-x-auto">
-            <table class="w-full text-xs text-left">
-              <thead class="bg-gray-50 text-gray-500 font-bold border-b border-gray-100">
+          <div class="overflow-x-auto rounded-2xl border border-gray-100">
+            <table class="w-full text-xs text-left border-collapse">
+              <thead class="bg-gray-50 text-[11px] text-gray-500 font-bold uppercase tracking-wider border-b border-gray-100">
                 <tr>
-                  <th class="py-2 px-3">{{ $l('Timestamp', 'Waktu') }}</th>
-                  <th class="py-2 px-3">{{ $l('Stage', 'Tahapan') }}</th>
-                  <th class="py-2 px-3">{{ $l('Authorizing Official', 'Pejabat Otorisator') }}</th>
-                  <th class="py-2 px-3">{{ $l('Role', 'Peran') }}</th>
-                  <th class="py-2 px-3 text-center">{{ $l('Decision', 'Keputusan') }}</th>
-                  <th class="py-2 px-3">{{ $l('Notes / Comments', 'Catatan / Komentar') }}</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('Timestamp', 'Waktu') }}</th>
+                  <th class="py-2.5 px-3">{{ $l('Stage', 'Tahapan') }}</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('Authorizing Official', 'Pejabat Otorisator') }}</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('Role', 'Peran') }}</th>
+                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Decision', 'Keputusan') }}</th>
+                  <th class="py-2.5 px-3">{{ $l('Notes / Comments', 'Catatan / Komentar') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100">
                 <tr v-for="h in program.approval_histories" :key="h.id" class="hover:bg-gray-50/60">
-                  <td class="py-2 px-3 font-mono text-[11px] text-gray-500">{{ h.action_at ? h.action_at.substring(0, 16).replace('T', ' ') : '-' }}</td>
-                  <td class="py-2 px-3 font-semibold text-gray-800">{{ h.step_name }}</td>
-                  <td class="py-2 px-3 font-medium text-gray-900">{{ h.approver_name }}</td>
-                  <td class="py-2 px-3 text-gray-600">{{ h.role_name }}</td>
-                  <td class="py-2 px-3 text-center">
+                  <td class="py-2.5 px-3 font-mono text-[11px] text-gray-500 whitespace-nowrap align-middle">{{ h.action_at ? h.action_at.substring(0, 16).replace('T', ' ') : '-' }}</td>
+                  <td class="py-2.5 px-3 font-semibold text-gray-800 align-middle">{{ h.step_name }}</td>
+                  <td class="py-2.5 px-3 font-medium text-gray-900 whitespace-nowrap align-middle">{{ h.approver_name }}</td>
+                  <td class="py-2.5 px-3 text-gray-600 whitespace-nowrap align-middle">{{ h.role_name }}</td>
+                  <td class="py-2.5 px-3 text-center whitespace-nowrap align-middle">
                     <span
-                      class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                      class="px-2.5 py-0.5 rounded-full text-[10px] font-bold inline-block"
                       :class="h.action === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : h.action === 'REJECTED' ? 'bg-rose-100 text-rose-800' : 'bg-blue-100 text-blue-800'"
                     >
                       {{ h.action }}
                     </span>
                   </td>
-                  <td class="py-2 px-3 text-gray-600 italic">"{{ h.notes || '-' }}"</td>
+                  <td class="py-2.5 px-3 text-gray-600 italic align-middle">"{{ h.notes || '-' }}"</td>
                 </tr>
                 <tr v-if="!program.approval_histories || program.approval_histories.length === 0">
-                  <td colspan="6" class="py-4 text-center text-gray-400">{{ $l('No authorization history recorded for this program yet.', 'Belum ada riwayat otorisasi untuk program ini.') }}</td>
+                  <td colspan="6" class="py-5 text-center text-gray-400">{{ $l('No authorization history recorded for this program yet.', 'Belum ada riwayat otorisasi untuk program ini.') }}</td>
                 </tr>
               </tbody>
             </table>
@@ -980,6 +1010,8 @@ onMounted(() => {
         </div>
 
       </div>
+
+      <AuditTrailPanel entity-types="TrainingProgram" :entity-id="programId" :default-expanded="true" />
 
     </div>
 

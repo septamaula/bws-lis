@@ -71,14 +71,7 @@ class BiCategoryApiController extends Controller
 
         $category = BiCategory::create($validated);
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'CREATE_BI_CATEGORY',
-            'entity_type' => 'BiCategory',
-            'entity_id' => $category->id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['name' => $category->name, 'code' => $category->code]),
-        ]);
+        AuditLog::record('CREATE_BI_CATEGORY', $category, null, $category->toArray());
 
         return response()->json([
             'message' => "Kategori BI/OJK '{$category->name}' berhasil ditambahkan.",
@@ -120,16 +113,10 @@ class BiCategoryApiController extends Controller
             $validated['is_active'] = $request->boolean('is_active');
         }
 
+        $old = $category->toArray();
         $category->update($validated);
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'UPDATE_BI_CATEGORY',
-            'entity_type' => 'BiCategory',
-            'entity_id' => $category->id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['name' => $category->name, 'code' => $category->code]),
-        ]);
+        AuditLog::record('UPDATE_BI_CATEGORY', $category, $old, $category->fresh()->toArray());
 
         return response()->json([
             'message' => "Kategori BI/OJK '{$category->name}' berhasil diperbarui.",
@@ -143,17 +130,11 @@ class BiCategoryApiController extends Controller
     public function destroy(Request $request, int $id): JsonResponse
     {
         $category = BiCategory::findOrFail($id);
+        $old = $category->toArray();
         $name = $category->name;
         $category->delete();
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'DELETE_BI_CATEGORY',
-            'entity_type' => 'BiCategory',
-            'entity_id' => $id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['name' => $name]),
-        ]);
+        AuditLog::record('DELETE_BI_CATEGORY', $category, $old, null);
 
         return response()->json([
             'message' => "Kategori BI/OJK '{$name}' berhasil dihapus.",

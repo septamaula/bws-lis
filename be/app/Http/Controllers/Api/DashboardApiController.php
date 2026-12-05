@@ -15,6 +15,7 @@ use App\Services\ParticipantScoringService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Schema;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class DashboardApiController extends Controller
@@ -168,6 +169,27 @@ class DashboardApiController extends Controller
                 }
             }
 
+            $documentationPhotos = [];
+            if (is_array($class?->documentation_photos)) {
+                foreach ($class->documentation_photos as $pIdx => $photo) {
+                    $filePath = is_array($photo) ? ($photo['url'] ?? $photo['file_path'] ?? '') : (string) $photo;
+                    if ($filePath !== '') {
+                        $normalizedUrl = str_starts_with($filePath, 'http') || str_starts_with($filePath, '/storage/')
+                            ? $filePath
+                            : '/storage/'.ltrim($filePath, '/');
+                        $documentationPhotos[] = [
+                            'title' => (is_array($photo) ? ($photo['file_name'] ?? $photo['caption'] ?? null) : null)
+                                ?? ('Photo '.($pIdx + 1)),
+                            'url' => $normalizedUrl,
+                        ];
+                    }
+                }
+            }
+
+            $endDateStr = $class?->end_date ? substr((string) $class->end_date, 0, 10) : '2026-06-03';
+            $isUpcoming = $endDateStr >= date('Y-m-d')
+                && ! in_array($e->completion_status ?? 'ONGOING', ['PASSED', 'FAILED', 'CANCELLED'], true);
+
             return [
                 'id' => $e->id,
                 'training_class_id' => $e->training_class_id,
@@ -178,11 +200,16 @@ class DashboardApiController extends Controller
                 'batch_name' => $class?->batch_name ?? 'Batch I',
                 'class_code' => $class?->class_code ?? 'CLS-2026-001',
                 'start_date' => $class?->start_date ? substr((string) $class->start_date, 0, 10) : '2026-06-01',
-                'end_date' => $class?->end_date ? substr((string) $class->end_date, 0, 10) : '2026-06-03',
+                'end_date' => $endDateStr,
                 'location' => $class?->location_or_url ?? 'BWS Learning Center',
+                'pic_name' => $class?->pic_name ?? 'HC Training PIC',
+                'description' => $class?->description,
+                'notes' => $class?->notes,
                 'facilitator_name' => $class?->facilitator?->name ?? ($instructors[0]['name'] ?? 'Facilitator BWS'),
                 'instructors' => $instructors,
                 'materials' => $materials,
+                'documentation_photos' => $documentationPhotos,
+                'is_upcoming' => $isUpcoming,
                 'passing_grade' => $class ? $this->scoring->resolvePassingGrade($class) : ParticipantScoringService::DEFAULT_PASSING_GRADE,
                 'elapse_progress_pct' => (int) ($e->elapse_progress_pct ?? 0),
                 'completion_status' => $e->completion_status ?? 'ONGOING',
@@ -231,19 +258,289 @@ class DashboardApiController extends Controller
         $completedHours = (int) $enrollments->where('completion_status', 'PASSED')
             ->sum(fn ($e) => $e->trainingClass?->program?->duration_hours ?? 0);
 
+        $totalClassesCount = count($enrolledClasses);
+        $attendedClassesCount = collect($enrolledClasses)
+            ->filter(fn (array $c) => ($c['attendance_percentage'] ?? 0) >= 80 || ($c['point_add'] ?? 0) > 0 || ($c['attendance_status'] ?? '') === 'PRESENT')
+            ->count();
+        $overallAttendancePct = $totalClassesCount > 0
+            ? (int) round(collect($enrolledClasses)->avg('attendance_percentage') ?? 0)
+            : 0;
+
+        $allDocumentationPhotos = collect($enrolledClasses)
+            ->flatMap(function (array $c) {
+                return collect($c['documentation_photos'] ?? [])->map(fn (array $photo) => [
+                    'class_id' => $c['training_class_id'],
+                    'class_code' => $c['class_code'],
+                    'class_name' => $c['program_title'],
+                    'title' => $photo['title'],
+                    'url' => $photo['url'],
+                ]);
+            })
+            ->values()
+            ->all();
+
+        $trxQuery = FinancialTransaction::with(['trainingClass.program'])
+            ->orderByDesc('id');
+        if (! $isPreviewMode) {
+            $trxQuery->where('maker_id', $user->id);
+        }
+        $transactions = $trxQuery->get()
+            ->map(fn (FinancialTransaction $trx) => $this->formatPortalTransaction($trx))
+            ->values()
+            ->all();
+
+        $availableClasses = TrainingClass::with('program')
+            ->orderByDesc('id')
+            ->get()
+            ->map(fn (TrainingClass $c) => [
+                'id' => $c->id,
+                'class_code' => $c->class_code,
+                'batch_name' => $c->batch_name,
+                'program_title' => $c->program?->title ?? 'Program Pelatihan Bank',
+                'start_date' => $c->start_date ? substr((string) $c->start_date, 0, 10) : null,
+                'end_date' => $c->end_date ? substr((string) $c->end_date, 0, 10) : null,
+                'location' => $c->location_or_url ?? 'BWS Learning Center',
+                'max_quota' => (int) ($c->max_quota ?? 25),
+            ])
+            ->values()
+            ->all();
+
         return response()->json([
             'user' => $user->only(['id', 'nik', 'name', 'email', 'role_name', 'department', 'branch']),
             'is_preview_mode' => $isPreviewMode,
             'kpis' => [
                 'completed_hours' => $completedHours,
                 'target_hours' => 20,
-                'enrolled_classes_count' => count($enrolledClasses),
+                'enrolled_classes_count' => $totalClassesCount,
+                'attendance_classes_present' => $attendedClassesCount,
+                'attendance_overall_pct' => $overallAttendancePct,
                 'active_certificates_count' => collect($enrolledClasses)->where('completion_status', 'PASSED')->whereNotNull('certificate_number')->count(),
                 'pending_tasks_count' => collect($tasks)->where('status', 'PENDING')->count(),
             ],
             'enrolledClasses' => $enrolledClasses,
             'tasks' => $tasks,
+            'documentationPhotos' => $allDocumentationPhotos,
+            'transactions' => $transactions,
+            'availableClasses' => $availableClasses,
             'evaluation_catalog' => $this->scoring->evaluationQuestionCatalog(),
+        ]);
+    }
+
+    /**
+     * Allow employee/participant to self-enroll in a class batch using its Class ID / class_code.
+     */
+    public function learnerJoinClass(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'class_code' => 'required|string|max:100',
+        ]);
+
+        $code = strtoupper(trim($validated['class_code']));
+        $class = TrainingClass::with('program')
+            ->whereRaw('UPPER(class_code) = ?', [$code])
+            ->first();
+
+        if (! $class) {
+            return response()->json([
+                'message' => "Class ID \"{$validated['class_code']}\" tidak ditemukan. Periksa kembali kode kelas Anda.",
+            ], 404);
+        }
+
+        $user = $request->user();
+        $alreadyEnrolled = ClassEnrollment::where('training_class_id', $class->id)
+            ->where(function ($q) use ($user) {
+                $q->where('user_id', $user->id);
+                if (! empty($user->nik)) {
+                    $q->orWhere('nik', $user->nik);
+                }
+            })
+            ->exists();
+
+        if ($alreadyEnrolled) {
+            return response()->json([
+                'message' => "Anda sudah terdaftar pada kelas {$class->class_code} ({$class->batch_name}).",
+            ], 422);
+        }
+
+        $currentCount = ClassEnrollment::where('training_class_id', $class->id)->count();
+        if ($class->max_quota && $currentCount >= $class->max_quota) {
+            return response()->json([
+                'message' => "Kuota kelas {$class->class_code} ({$class->max_quota} peserta) sudah penuh.",
+            ], 422);
+        }
+
+        $enrollment = ClassEnrollment::create([
+            'participant_code' => $this->scoring->generateParticipantCode(),
+            'training_class_id' => $class->id,
+            'user_id' => $user->id,
+            'nik' => $user->nik,
+            'participant_name' => $user->name,
+            'department' => $user->department ?? 'Operations',
+            'branch' => $user->branch ?? 'Kantor Pusat',
+            'position' => $user->role_name ?? 'Employee',
+            'completion_status' => 'ONGOING',
+            'attendance_status' => 'REGISTERED',
+            'attendance_percentage' => 0,
+            'invitation_point' => 1,
+            'point_add' => 0,
+        ]);
+
+        $class->update(['enrolled_count' => $currentCount + 1]);
+
+        AuditLog::record('LEARNER_JOIN_CLASS', $enrollment, null, [
+            'class_code' => $class->class_code,
+            'participant_code' => $enrollment->participant_code,
+        ]);
+
+        return response()->json([
+            'message' => "Berhasil bergabung ke kelas {$class->class_code} ({$class->program?->title}).",
+            'enrollment' => $enrollment,
+        ], 201);
+    }
+
+    /**
+     * Create a participant reimbursement/claim transaction (multi-file items: Meals, Internet, etc.).
+     */
+    public function learnerStoreTransaction(Request $request): JsonResponse
+    {
+        $request->validate([
+            'class_code' => 'required|string|max:100',
+            'items' => 'required|array|min:1',
+            'items.*.remarks' => 'required|string|max:100',
+            'items.*.amount' => 'required|numeric|min:1000',
+            'items.*.file' => 'nullable|file|mimes:pdf,jpg,jpeg,png,doc,docx|max:5120',
+        ]);
+
+        $code = strtoupper(trim($request->input('class_code')));
+        $class = TrainingClass::with('program')
+            ->whereRaw('UPPER(class_code) = ?', [$code])
+            ->first();
+
+        if (! $class) {
+            return response()->json([
+                'message' => "Class ID \"{$request->input('class_code')}\" tidak ditemukan.",
+            ], 404);
+        }
+
+        [$items, $totalAmount, $categorySummary, $descriptionSummary, $primaryReceiptUrl] = $this->extractTransactionItemsFromRequest($request);
+
+        $trxNumber = 'TRX-'.date('Y').'-'.str_pad((string) (FinancialTransaction::count() + 1), 4, '0', STR_PAD_LEFT);
+        $attributes = [
+            'trx_number' => $trxNumber,
+            'training_class_id' => $class->id,
+            'category' => $categorySummary,
+            'description' => $descriptionSummary,
+            'amount' => $totalAmount,
+            'maker_id' => $request->user()->id,
+            'checker_id' => null,
+            'status' => 'PENDING_APPROVAL',
+            'receipt_attachment_url' => $primaryReceiptUrl,
+        ];
+        if (Schema::hasColumn('financial_transactions', 'items')) {
+            $attributes['items'] = $items;
+        }
+
+        $trx = FinancialTransaction::create($attributes);
+
+        AuditLog::record('LEARNER_SUBMIT_TRANSACTION', $trx, null, [
+            'trx_number' => $trxNumber,
+            'class_code' => $class->class_code,
+            'amount' => $totalAmount,
+            'items_count' => count($items),
+        ]);
+
+        return response()->json([
+            'message' => "Pengajuan transaksi {$trxNumber} berhasil dikirim untuk verifikasi.",
+            'transaction' => $this->formatPortalTransaction($trx->load('trainingClass.program')),
+        ], 201);
+    }
+
+    /**
+     * Update a participant's pending or rejected transaction.
+     */
+    public function learnerUpdateTransaction(Request $request, int $id): JsonResponse
+    {
+        $trx = $this->authorizeLearnerTransaction($request, $id);
+
+        if (in_array($trx->status, ['APPROVED', 'DISBURSED'], true)) {
+            return response()->json([
+                'message' => 'Transaksi yang sudah disetujui/dicairkan tidak dapat diubah lagi.',
+            ], 422);
+        }
+
+        $request->validate([
+            'class_code' => 'nullable|string|max:100',
+            'items' => 'required|array|min:1',
+            'items.*.remarks' => 'required|string|max:100',
+            'items.*.amount' => 'required|numeric|min:1000',
+            'items.*.existing_file_url' => 'nullable|string|max:255',
+            'items.*.existing_file_name' => 'nullable|string|max:255',
+            'items.*.file' => 'nullable|file|mimes:pdf,jpg,jpeg,png,doc,docx|max:5120',
+        ]);
+
+        $classId = $trx->training_class_id;
+        if ($request->filled('class_code')) {
+            $code = strtoupper(trim((string) $request->input('class_code')));
+            $foundClass = TrainingClass::whereRaw('UPPER(class_code) = ?', [$code])->first();
+            if (! $foundClass) {
+                return response()->json([
+                    'message' => "Class ID \"{$request->input('class_code')}\" tidak ditemukan.",
+                ], 404);
+            }
+            $classId = $foundClass->id;
+        }
+
+        [$items, $totalAmount, $categorySummary, $descriptionSummary, $primaryReceiptUrl] = $this->extractTransactionItemsFromRequest($request);
+
+        $updateData = [
+            'training_class_id' => $classId,
+            'category' => $categorySummary,
+            'description' => $descriptionSummary,
+            'amount' => $totalAmount,
+            'status' => 'PENDING_APPROVAL',
+            'checker_id' => null,
+            'checker_notes' => null,
+            'approved_at' => null,
+            'receipt_attachment_url' => $primaryReceiptUrl ?? $trx->receipt_attachment_url,
+        ];
+        if (Schema::hasColumn('financial_transactions', 'items')) {
+            $updateData['items'] = $items;
+        }
+
+        $trx->update($updateData);
+
+        AuditLog::record('LEARNER_UPDATE_TRANSACTION', $trx, null, [
+            'trx_number' => $trx->trx_number,
+            'amount' => $totalAmount,
+        ]);
+
+        return response()->json([
+            'message' => "Transaksi {$trx->trx_number} berhasil diperbarui.",
+            'transaction' => $this->formatPortalTransaction($trx->fresh(['trainingClass.program'])),
+        ]);
+    }
+
+    /**
+     * Delete a participant's pending or rejected transaction.
+     */
+    public function learnerDeleteTransaction(Request $request, int $id): JsonResponse
+    {
+        $trx = $this->authorizeLearnerTransaction($request, $id);
+
+        if (in_array($trx->status, ['APPROVED', 'DISBURSED'], true)) {
+            return response()->json([
+                'message' => 'Transaksi yang sudah disetujui/dicairkan tidak dapat dihapus.',
+            ], 422);
+        }
+
+        $trxNumber = $trx->trx_number;
+        AuditLog::record('LEARNER_DELETE_TRANSACTION', $trx, null, [
+            'trx_number' => $trxNumber,
+        ]);
+        $trx->delete();
+
+        return response()->json([
+            'message' => "Transaksi {$trxNumber} berhasil dihapus.",
         ]);
     }
 
@@ -424,6 +721,138 @@ class DashboardApiController extends Controller
         }
 
         return $enrollment;
+    }
+
+    private function authorizeLearnerTransaction(Request $request, int $transactionId): FinancialTransaction
+    {
+        $trx = FinancialTransaction::with(['trainingClass.program'])->findOrFail($transactionId);
+        $user = $request->user();
+
+        $isAdminRole = in_array(
+            $user->role_name ?? '',
+            ['Super Admin', 'HC Learning Head (Checker)', 'Staff HC Training (Maker)'],
+            true
+        );
+
+        if ((int) $trx->maker_id !== (int) $user->id && ! $isAdminRole) {
+            abort(403, 'Anda tidak memiliki akses untuk mengubah transaksi ini.');
+        }
+
+        return $trx;
+    }
+
+    /**
+     * @return array{0: array<int, array{remarks: string, amount: float, file_name: ?string, file_url: ?string}>, 1: float, 2: string, 3: string, 4: ?string}
+     */
+    private function extractTransactionItemsFromRequest(Request $request): array
+    {
+        $savedItems = [];
+        $totalAmount = 0.0;
+        $remarksList = [];
+        $descParts = [];
+        $primaryReceiptUrl = null;
+
+        foreach ($request->input('items', []) as $idx => $itemInput) {
+            $remarks = trim((string) ($itemInput['remarks'] ?? 'Expense'));
+            $amount = (float) ($itemInput['amount'] ?? 0);
+            $fileUrl = $itemInput['existing_file_url'] ?? null;
+            $fileName = $itemInput['existing_file_name'] ?? null;
+
+            if ($request->hasFile("items.{$idx}.file")) {
+                $uploaded = $request->file("items.{$idx}.file");
+                $path = $uploaded->store('attachments/transactions', 'public');
+                $fileUrl = '/storage/'.$path;
+                $fileName = $uploaded->getClientOriginalName();
+            }
+
+            if ($primaryReceiptUrl === null && ! empty($fileUrl)) {
+                $primaryReceiptUrl = substr((string) $fileUrl, 0, 255);
+            }
+
+            $savedItems[] = [
+                'remarks' => $remarks,
+                'amount' => $amount,
+                'file_name' => $fileName ?: ($fileUrl ? basename((string) $fileUrl) : null),
+                'file_url' => $fileUrl,
+            ];
+            $totalAmount += $amount;
+            $remarksList[] = $remarks;
+            $descParts[] = $remarks.' (Rp '.number_format($amount, 0, ',', '.').')';
+        }
+
+        $uniqueRemarks = array_values(array_unique(array_filter($remarksList)));
+        $categorySummary = substr(implode(', ', $uniqueRemarks) ?: 'Participant Claim', 0, 100);
+        $descriptionSummary = implode(' • ', $descParts);
+
+        return [$savedItems, $totalAmount, $categorySummary, $descriptionSummary, $primaryReceiptUrl];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function formatPortalTransaction(FinancialTransaction $trx): array
+    {
+        $items = is_array($trx->items) && $trx->items !== []
+            ? $trx->items
+            : [[
+                'remarks' => $trx->category,
+                'amount' => (float) $trx->amount,
+                'file_name' => $trx->receipt_attachment_url ? basename((string) $trx->receipt_attachment_url) : null,
+                'file_url' => $trx->receipt_attachment_url,
+            ]];
+
+        $statusLabel = match ($trx->status) {
+            'APPROVED' => 'Approved',
+            'DISBURSED' => 'Disbursed',
+            'REJECTED' => 'Rejected',
+            default => 'Processed',
+        };
+
+        return [
+            'id' => $trx->id,
+            'trx_number' => $trx->trx_number,
+            'training_class_id' => $trx->training_class_id,
+            'class_code' => $trx->trainingClass?->class_code ?? '-',
+            'class_name' => $trx->trainingClass?->program?->title ?? $trx->trainingClass?->batch_name ?? 'Training Class',
+            'batch_name' => $trx->trainingClass?->batch_name ?? '-',
+            'remarks' => $trx->category,
+            'description' => $trx->description,
+            'amount' => (float) $trx->amount,
+            'status' => $trx->status,
+            'status_label' => $statusLabel,
+            'checker_notes' => $trx->checker_notes,
+            'receipt_attachment_url' => $trx->receipt_attachment_url,
+            'items' => $items,
+            'created_at' => $trx->created_at?->toIso8601String(),
+        ];
+    }
+
+    public function auditLogs(Request $request): JsonResponse
+    {
+        $query = AuditLog::with('user')->orderByDesc('id');
+
+        if ($request->filled('entity_types')) {
+            $types = array_filter(array_map('trim', explode(',', (string) $request->input('entity_types'))));
+            if (! empty($types)) {
+                $query->where(function ($q) use ($types) {
+                    foreach ($types as $type) {
+                        $fqcn = str_contains($type, '\\') ? $type : 'App\\Models\\'.$type;
+                        $q->orWhere('entity_type', $fqcn)
+                            ->orWhere('entity_type', $type);
+                    }
+                });
+            }
+        }
+
+        if ($request->filled('entity_id')) {
+            $query->where('entity_id', (int) $request->input('entity_id'));
+        }
+
+        $limit = min(max((int) $request->input('limit', 25), 1), 100);
+
+        return response()->json([
+            'logs' => $query->limit($limit)->get(),
+        ]);
     }
 
     public function exportAuditLogs(): StreamedResponse

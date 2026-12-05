@@ -27,6 +27,7 @@ import {
 import { computed as vueComputed } from 'vue'
 import { useI18n } from '@/i18n'
 import apiClient from '@/api/client'
+import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const { l, t } = useI18n()
 
@@ -448,6 +449,8 @@ async function executeDelete() {
         </div>
       </div>
     </div>
+
+    <AuditTrailPanel entity-types="TnaProposal" />
 
   </div>
 </template>

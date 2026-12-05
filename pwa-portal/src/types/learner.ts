@@ -12,6 +12,8 @@ export interface LearnerKpis {
   completed_hours: number;
   target_hours: number;
   enrolled_classes_count: number;
+  attendance_classes_present: number;
+  attendance_overall_pct: number;
   active_certificates_count: number;
   pending_tasks_count: number;
 }
@@ -25,6 +27,14 @@ export interface ClassMaterialItem {
   title: string;
   url: string;
   type: string;
+}
+
+export interface DocumentationPhotoItem {
+  class_id?: number;
+  class_code?: string;
+  class_name?: string;
+  title: string;
+  url: string;
 }
 
 export interface ClassEvaluationDetail {
@@ -70,9 +80,14 @@ export interface EnrolledClass {
   start_date: string;
   end_date: string;
   location: string;
+  pic_name: string;
+  description: string | null;
+  notes: string | null;
   facilitator_name: string;
   instructors: ClassInstructor[];
   materials: ClassMaterialItem[];
+  documentation_photos: DocumentationPhotoItem[];
+  is_upcoming: boolean;
   passing_grade: number;
   elapse_progress_pct: number;
   completion_status: 'NOT_STARTED' | 'ONGOING' | 'IN_PROGRESS' | 'PASSED' | 'FAILED' | 'CANCELLED';
@@ -105,11 +120,50 @@ export interface LearnerTask {
   feedback?: string | null;
 }
 
+export interface PortalTransactionItem {
+  remarks: string;
+  amount: number;
+  file_name: string | null;
+  file_url: string | null;
+}
+
+export interface PortalTransaction {
+  id: number;
+  trx_number: string;
+  training_class_id: number | null;
+  class_code: string;
+  class_name: string;
+  batch_name: string;
+  remarks: string;
+  description: string;
+  amount: number;
+  status: 'PENDING_APPROVAL' | 'APPROVED' | 'REJECTED' | 'DISBURSED';
+  status_label: string;
+  checker_notes: string | null;
+  receipt_attachment_url: string | null;
+  items: PortalTransactionItem[];
+  created_at: string | null;
+}
+
+export interface AvailableClassSummary {
+  id: number;
+  class_code: string;
+  batch_name: string;
+  program_title: string;
+  start_date: string | null;
+  end_date: string | null;
+  location: string;
+  max_quota: number;
+}
+
 export interface LearnerPortalResponse {
   user: LearnerUser;
   is_preview_mode?: boolean;
   kpis: LearnerKpis;
   enrolledClasses: EnrolledClass[];
   tasks: LearnerTask[];
+  documentationPhotos: DocumentationPhotoItem[];
+  transactions: PortalTransaction[];
+  availableClasses: AvailableClassSummary[];
   evaluation_catalog: EvaluationCatalog;
 }

@@ -74,8 +74,9 @@ class TrainingLocationApiController extends Controller
 
         AuditLog::record(
             'CREATE_TRAINING_LOCATION',
-            'Master Data Ruangan Baru: '.$location->name.' ('.$location->code.')',
-            ['location_id' => $location->id, 'data' => $location->toArray()]
+            $location,
+            null,
+            $location->toArray()
         );
 
         return response()->json([
@@ -112,12 +113,14 @@ class TrainingLocationApiController extends Controller
             'is_active' => 'nullable|boolean',
         ]);
 
+        $old = $location->toArray();
         $location->update($validated);
 
         AuditLog::record(
             'UPDATE_TRAINING_LOCATION',
-            'Update Master Data Ruangan: '.$location->name.' ('.$location->code.')',
-            ['location_id' => $location->id, 'changes' => $validated]
+            $location,
+            $old,
+            $location->fresh()->toArray()
         );
 
         return response()->json([
@@ -132,13 +135,14 @@ class TrainingLocationApiController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $location = TrainingLocation::findOrFail($id);
-        $name = $location->name;
+        $old = $location->toArray();
         $location->delete();
 
         AuditLog::record(
             'DELETE_TRAINING_LOCATION',
-            'Hapus Master Data Ruangan: '.$name,
-            ['location_id' => $id]
+            $location,
+            $old,
+            null
         );
 
         return response()->json([

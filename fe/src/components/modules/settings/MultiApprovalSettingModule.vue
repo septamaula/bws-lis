@@ -20,6 +20,7 @@ import {
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
+import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const { l } = useI18n()
 
@@ -460,6 +461,8 @@ onMounted(() => {
         </form>
       </div>
     </div>
+
+    <AuditTrailPanel entity-types="ApprovalFlowStep" />
 
   </div>
 </template>

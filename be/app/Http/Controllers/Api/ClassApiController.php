@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\ClassAttendance;
 use App\Models\ClassEnrollment;
+use App\Models\ClassEvaluation;
 use App\Models\ClassSession;
 use App\Models\Karyawan;
 use App\Models\ProgramParticipant;
@@ -14,7 +15,7 @@ use App\Models\TrainingProgram;
 use App\Models\User;
 use App\Services\ParticipantScoringService;
 use Carbon\Carbon;
-use Carbon\CarbonPeriod;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -48,7 +49,8 @@ class ClassApiController extends Controller
         }
 
         if ($request->filled('method')) {
-            $query->where('method', 'like', "%{$request->method}%");
+            $method = (string) $request->input('method');
+            $query->where('method', 'like', "%{$method}%");
         }
 
         if ($request->filled('search')) {
@@ -154,6 +156,9 @@ class ClassApiController extends Controller
                 'instructor_rating' => $classL1Evaluation->instructor_rating,
                 'material_rating' => $classL1Evaluation->material_rating,
                 'committee_rating' => $classL1Evaluation->committee_rating,
+                'material_scores' => $classL1Evaluation->material_scores,
+                'instructor_scores' => $classL1Evaluation->instructor_scores,
+                'committee_scores' => $classL1Evaluation->committee_scores,
                 'overall_avg' => $classL1Evaluation->overall_avg,
                 'feedback_notes' => $classL1Evaluation->feedback_notes,
             ] : null,
@@ -263,45 +268,24 @@ class ClassApiController extends Controller
             'is_attendance_open' => true,
         ]);
 
-        // Create Sessions
+        // Create Sessions only if explicitly provided
         if (! empty($validated['sessions']) && is_array($validated['sessions'])) {
             foreach ($validated['sessions'] as $idx => $s) {
                 ClassSession::create([
                     'training_class_id' => $class->id,
+                    'training_material_id' => $s['training_material_id'] ?? null,
                     'session_number' => $idx + 1,
                     'session_name' => $s['session_name'] ?? ($s['topic'] ?? 'Sesi '.($idx + 1)),
                     'session_date' => $s['session_date'] ?? $class->start_date,
                     'start_time' => $s['start_time'] ?? '08:30',
                     'end_time' => $s['end_time'] ?? '16:30',
                     'topic' => $s['topic'] ?? null,
+                    'day' => ! empty($s['day']) ? (int) $s['day'] : null,
                     'trainer_name' => $s['trainer_name'] ?? $class->trainer_name,
                     'location_or_url' => $s['location_or_url'] ?? $class->location_or_url,
                 ]);
             }
-        } else {
-            // Auto-generate sessions based on date range
-            $startDate = Carbon::parse($class->start_date);
-            $endDate = Carbon::parse($class->end_date);
-            $period = CarbonPeriod::create($startDate, $endDate);
-
-            $sessNum = 1;
-            foreach ($period as $date) {
-                ClassSession::create([
-                    'training_class_id' => $class->id,
-                    'session_number' => $sessNum,
-                    'session_name' => "Hari ke-{$sessNum}: ".$date->locale('id')->isoFormat('dddd, D MMMM Y'),
-                    'session_date' => $date->format('Y-m-d'),
-                    'start_time' => '08:30',
-                    'end_time' => '16:30',
-                    'topic' => "Materi Sesi {$sessNum} - {$program->title}",
-                    'trainer_name' => $class->trainer_name,
-                    'location_or_url' => $class->location_or_url,
-                ]);
-                $sessNum++;
-                if ($sessNum > 10) {
-                    break;
-                }
-            }
+            $this->syncFacilitatorsToProgram($class, $validated['sessions']);
         }
 
         // Enroll Initial Participants
@@ -345,6 +329,7 @@ class ClassApiController extends Controller
     public function update(Request $request, int $id): JsonResponse
     {
         $class = TrainingClass::findOrFail($id);
+        $oldClass = $class->toArray();
 
         $validated = $request->validate([
             'program_id' => 'sometimes|required|exists:training_programs,id',
@@ -382,16 +367,19 @@ class ClassApiController extends Controller
             foreach ($validated['sessions'] as $idx => $s) {
                 ClassSession::create([
                     'training_class_id' => $class->id,
+                    'training_material_id' => $s['training_material_id'] ?? null,
                     'session_number' => $idx + 1,
                     'session_name' => $s['session_name'] ?? ($s['topic'] ?? 'Sesi '.($idx + 1)),
                     'session_date' => $s['session_date'] ?? $class->start_date,
                     'start_time' => $s['start_time'] ?? '08:30',
                     'end_time' => $s['end_time'] ?? '16:30',
                     'topic' => $s['topic'] ?? null,
+                    'day' => ! empty($s['day']) ? (int) $s['day'] : null,
                     'trainer_name' => $s['trainer_name'] ?? $class->trainer_name,
                     'location_or_url' => $s['location_or_url'] ?? $class->location_or_url,
                 ]);
             }
+            $this->syncFacilitatorsToProgram($class, $validated['sessions']);
         }
 
         // Update enrolled participants if provided
@@ -419,6 +407,8 @@ class ClassApiController extends Controller
             $class->update(['enrolled_count' => $enrolledCount]);
         }
 
+        AuditLog::record('UPDATE_TRAINING_CLASS', $class, $oldClass, $class->fresh()->toArray());
+
         return response()->json([
             'message' => "Data Batch Kelas {$class->class_code} berhasil diperbarui.",
             'class' => $class->fresh(['program.tnaProposal', 'tnaProposal', 'sessions', 'enrollments']),
@@ -431,12 +421,15 @@ class ClassApiController extends Controller
     public function destroy(int $id): JsonResponse
     {
         $class = TrainingClass::findOrFail($id);
+        $oldClass = $class->toArray();
         $classCode = $class->class_code;
         $class->sessions()->delete();
         $class->enrollments()->delete();
         $class->attendances()->delete();
         $class->evaluations()->delete();
         $class->delete();
+
+        AuditLog::record('DELETE_TRAINING_CLASS', $class, $oldClass, null);
 
         return response()->json([
             'message' => "Kelas {$classCode} berhasil dihapus.",
@@ -646,7 +639,7 @@ class ClassApiController extends Controller
         $class = TrainingClass::findOrFail($id);
 
         $validated = $request->validate([
-            'session_id' => 'required|exists:class_sessions,id',
+            'session_id' => 'nullable|exists:class_sessions,id',
             'attendances' => 'required|array|min:1',
             'attendances.*.enrollment_id' => 'required|exists:class_enrollments,id',
             'attendances.*.status' => 'required|in:HADIR,IZIN,SAKIT,ALPA',
@@ -654,7 +647,10 @@ class ClassApiController extends Controller
             'attendances.*.notes' => 'nullable|string',
         ]);
 
-        $session = ClassSession::where('training_class_id', $class->id)->findOrFail($validated['session_id']);
+        $session = ! empty($validated['session_id'])
+            ? ClassSession::where('training_class_id', $class->id)->findOrFail($validated['session_id'])
+            : null;
+        $attendanceDate = $session?->session_date ?? $class->start_date ?? now()->toDateString();
         $user = $request->user();
 
         $savedCount = 0;
@@ -664,12 +660,12 @@ class ClassApiController extends Controller
             ClassAttendance::updateOrCreate(
                 [
                     'training_class_id' => $class->id,
-                    'class_session_id' => $session->id,
+                    'class_session_id' => $session?->id,
                     'class_enrollment_id' => $enrollment->id,
                 ],
                 [
                     'user_id' => $enrollment->user_id,
-                    'attendance_date' => $session->session_date,
+                    'attendance_date' => $attendanceDate,
                     'status' => $att['status'],
                     'check_in_time' => $att['check_in_time'] ?? ($att['status'] === 'HADIR' ? date('H:i').' WIB' : null),
                     'notes' => $att['notes'] ?? null,
@@ -681,38 +677,55 @@ class ClassApiController extends Controller
 
         // Recalculate attendance_percentage for all enrollments in this class
         $totalSessions = $class->sessions()->count();
-        if ($totalSessions > 0) {
-            foreach ($class->enrollments as $enrollment) {
+        foreach ($class->enrollments as $enrollment) {
+            if ($totalSessions > 0) {
                 $hadir = ClassAttendance::where('class_enrollment_id', $enrollment->id)
                     ->where('status', 'HADIR')
                     ->count();
                 $pct = round(($hadir / $totalSessions) * 100, 1);
-                $enrollment->update([
-                    'attendance_percentage' => $pct,
-                    'attendance_status' => $pct >= 80 ? 'PRESENT' : ($hadir > 0 ? 'PERMISSION' : 'ABSENT'),
-                    'attendance_remark' => $pct >= 80 ? 'Present' : ($hadir > 0 ? 'Absent - Busy' : 'Absent'),
-                    'invitation_point' => 1,
-                    'point_add' => $pct >= 80 ? 1 : 0,
-                ]);
+            } else {
+                $latestAtt = ClassAttendance::where('class_enrollment_id', $enrollment->id)
+                    ->latest('id')
+                    ->first();
+                $pct = ($latestAtt && $latestAtt->status === 'HADIR') ? 100.0 : 0.0;
+                $hadir = ($latestAtt && $latestAtt->status === 'HADIR') ? 1 : 0;
             }
+            $enrollment->update([
+                'attendance_percentage' => $pct,
+                'attendance_status' => $pct >= 80 ? 'PRESENT' : ($hadir > 0 ? 'PERMISSION' : 'ABSENT'),
+                'attendance_remark' => $pct >= 80 ? 'Present' : ($hadir > 0 ? 'Absent - Busy' : 'Absent'),
+                'invitation_point' => 1,
+                'point_add' => $pct >= 80 ? 1 : 0,
+            ]);
         }
 
+        $label = $session ? "sesi {$session->session_name}" : "kelas {$class->class_code}";
+
+        AuditLog::record('SAVE_CLASS_ATTENDANCE', $class, null, [
+            'class_code' => $class->class_code,
+            'session_id' => $session?->id,
+            'updated_count' => $savedCount,
+        ]);
+
         return response()->json([
-            'message' => "Presensi sesi {$session->session_name} berhasil disimpan ({$savedCount} peserta diperbarui).",
+            'message' => "Presensi {$label} berhasil disimpan ({$savedCount} peserta diperbarui).",
         ]);
     }
 
     /**
-     * Mark all enrolled participants as HADIR for a session in 1 click.
+     * Mark all enrolled participants as HADIR for a class or session in 1 click.
      */
     public function quickMarkAllPresent(Request $request, int $id): JsonResponse
     {
         $class = TrainingClass::findOrFail($id);
         $request->validate([
-            'session_id' => 'required|exists:class_sessions,id',
+            'session_id' => 'nullable|exists:class_sessions,id',
         ]);
 
-        $session = ClassSession::where('training_class_id', $class->id)->findOrFail($request->session_id);
+        $session = $request->filled('session_id')
+            ? ClassSession::where('training_class_id', $class->id)->findOrFail($request->session_id)
+            : null;
+        $attendanceDate = $session?->session_date ?? $class->start_date ?? now()->toDateString();
         $user = $request->user();
         $nowTime = date('H:i').' WIB';
 
@@ -721,12 +734,12 @@ class ClassApiController extends Controller
             ClassAttendance::updateOrCreate(
                 [
                     'training_class_id' => $class->id,
-                    'class_session_id' => $session->id,
+                    'class_session_id' => $session?->id,
                     'class_enrollment_id' => $e->id,
                 ],
                 [
                     'user_id' => $e->user_id,
-                    'attendance_date' => $session->session_date,
+                    'attendance_date' => $attendanceDate,
                     'status' => 'HADIR',
                     'check_in_time' => $nowTime,
                     'notes' => 'Presensi serentak via sistem',
@@ -738,10 +751,14 @@ class ClassApiController extends Controller
         // Recalculate percentages
         $totalSessions = $class->sessions()->count();
         foreach ($enrollments as $enrollment) {
-            $hadir = ClassAttendance::where('class_enrollment_id', $enrollment->id)
-                ->where('status', 'HADIR')
-                ->count();
-            $pct = $totalSessions > 0 ? round(($hadir / $totalSessions) * 100, 1) : 0;
+            if ($totalSessions > 0) {
+                $hadir = ClassAttendance::where('class_enrollment_id', $enrollment->id)
+                    ->where('status', 'HADIR')
+                    ->count();
+                $pct = round(($hadir / $totalSessions) * 100, 1);
+            } else {
+                $pct = 100.0;
+            }
             $enrollment->update([
                 'attendance_percentage' => $pct,
                 'attendance_status' => 'PRESENT',
@@ -751,8 +768,10 @@ class ClassApiController extends Controller
             ]);
         }
 
+        $label = $session ? "untuk sesi {$session->session_name}" : "untuk kelas {$class->class_code}";
+
         return response()->json([
-            'message' => "Seluruh {$enrollments->count()} peserta berhasil ditandai HADIR untuk sesi {$session->session_name}.",
+            'message' => "Seluruh {$enrollments->count()} peserta berhasil ditandai HADIR {$label}.",
         ]);
     }
 
@@ -978,6 +997,11 @@ class ClassApiController extends Controller
             $updated++;
         }
 
+        AuditLog::record('SAVE_CLASS_SCORES', $class, null, [
+            'class_code' => $class->class_code,
+            'updated_count' => $updated,
+        ]);
+
         return response()->json([
             'message' => "Nilai evaluasi {$updated} peserta berhasil disimpan dan kelulusan diperbarui.",
             'updated_count' => $updated,
@@ -995,6 +1019,9 @@ class ClassApiController extends Controller
             'instructor_rating' => 'nullable|numeric|min:1|max:4',
             'material_rating' => 'nullable|numeric|min:1|max:4',
             'committee_rating' => 'nullable|numeric|min:1|max:4',
+            'material_scores' => 'nullable|array',
+            'instructor_scores' => 'nullable|array',
+            'committee_scores' => 'nullable|array',
             'feedback_notes' => 'nullable|string|max:2000',
         ]);
 
@@ -1011,11 +1038,14 @@ class ClassApiController extends Controller
                 'class_enrollment_id' => null,
             ],
             [
-                'evaluation_code' => 'EVL-CLS-' . $class->id,
+                'evaluation_code' => 'EVL-CLS-'.$class->id,
                 'user_id' => $request->user()?->id,
                 'instructor_rating' => $inst,
                 'material_rating' => $mat,
                 'committee_rating' => $comm,
+                'material_scores' => $validated['material_scores'] ?? null,
+                'instructor_scores' => $validated['instructor_scores'] ?? null,
+                'committee_scores' => $validated['committee_scores'] ?? null,
                 'instructor_avg' => $inst,
                 'material_avg' => $mat,
                 'committee_avg' => $comm,
@@ -1023,6 +1053,8 @@ class ClassApiController extends Controller
                 'feedback_notes' => $validated['feedback_notes'] ?? null,
             ]
         );
+
+        AuditLog::record('SAVE_CLASS_L1_EVALUATION', $evaluation, null, $evaluation->toArray());
 
         return response()->json([
             'message' => 'Evaluasi L1 tingkat kelas berhasil disimpan.',
@@ -1275,15 +1307,15 @@ class ClassApiController extends Controller
     {
         $class = TrainingClass::with('program')->findOrFail($id);
 
-        $eligible = ClassEnrollment::with('trainingClass.program')
+        /** @var Collection<int, ClassEnrollment> $enrollments */
+        $enrollments = ClassEnrollment::with('trainingClass.program')
             ->where('training_class_id', $class->id)
             ->whereNull('certificate_number')
-            ->get()
-            ->filter(fn (ClassEnrollment $e): bool => $this->scoring->isEligibleForCertificate($e));
+            ->get();
 
         $issued = 0;
-        foreach ($eligible as $e) {
-            if ($this->scoring->issueCertificateIfEligible($e) !== null) {
+        foreach ($enrollments as $e) {
+            if ($this->scoring->isEligibleForCertificate($e) && $this->scoring->issueCertificateIfEligible($e) !== null) {
                 $issued++;
             }
         }
@@ -1320,6 +1352,7 @@ class ClassApiController extends Controller
             $query->where('completion_status', $request->completion_status);
         }
 
+        /** @var Collection<int, ClassEnrollment> $enrollments */
         $enrollments = $query->orderByDesc('id')->get();
 
         // Calculate real statistics over filtered set (no fabricated defaults)
@@ -1340,25 +1373,26 @@ class ClassApiController extends Controller
                 $q->where('program_id', $request->program_id);
             });
         }
+        /** @var Collection<int, ClassEvaluation> $classEvaluations */
         $classEvaluations = $evalQuery->get();
 
         $avgMaterialRating = $classEvaluations
-            ->map(fn (ClassEvaluation $ev) => $ev->material_avg ?? $ev->material_rating)
+            ->map(fn ($ev) => $ev->material_avg ?? $ev->material_rating)
             ->filter(fn ($v) => $v !== null)
             ->avg()
-            ?? $enrollments->map(fn (ClassEnrollment $e) => $e->eval_material_rating)->filter(fn ($v) => $v !== null)->avg();
+            ?? $enrollments->map(fn ($e) => $e->eval_material_rating)->filter(fn ($v) => $v !== null)->avg();
         $avgInstructorRating = $classEvaluations
-            ->map(fn (ClassEvaluation $ev) => $ev->instructor_avg ?? $ev->instructor_rating)
+            ->map(fn ($ev) => $ev->instructor_avg ?? $ev->instructor_rating)
             ->filter(fn ($v) => $v !== null)
             ->avg()
-            ?? $enrollments->map(fn (ClassEnrollment $e) => $e->eval_instructor_rating)->filter(fn ($v) => $v !== null)->avg();
+            ?? $enrollments->map(fn ($e) => $e->eval_instructor_rating)->filter(fn ($v) => $v !== null)->avg();
         $avgCommitteeRating = $classEvaluations
-            ->map(fn (ClassEvaluation $ev) => $ev->committee_avg ?? $ev->committee_rating)
+            ->map(fn ($ev) => $ev->committee_avg ?? $ev->committee_rating)
             ->filter(fn ($v) => $v !== null)
             ->avg()
-            ?? $enrollments->map(fn (ClassEnrollment $e) => $e->eval_committee_rating)->filter(fn ($v) => $v !== null)->avg();
+            ?? $enrollments->map(fn ($e) => $e->eval_committee_rating)->filter(fn ($v) => $v !== null)->avg();
         $avgOverallRating = $classEvaluations
-            ->map(fn (ClassEvaluation $ev) => $ev->overall_avg)
+            ->map(fn ($ev) => $ev->overall_avg)
             ->filter(fn ($v) => $v !== null)
             ->avg();
 
@@ -1389,7 +1423,7 @@ class ClassApiController extends Controller
         $programs = TrainingProgram::select('id', 'program_code', 'title')->orderBy('title')->get();
         $classes = TrainingClass::select('id', 'program_id', 'class_code', 'batch_name')->orderByDesc('id')->get();
 
-        $rows = $enrollments->map(function (ClassEnrollment $e) {
+        $rows = $enrollments->map(function ($e) {
             $pre = $e->pre_test_score !== null ? (float) $e->pre_test_score : null;
             $post = $e->post_test_score !== null ? (float) $e->post_test_score : null;
             $delta = ($pre !== null && $post !== null && $pre > 0) ? round((($post - $pre) / $pre) * 100, 1) : null;
@@ -1452,5 +1486,50 @@ class ClassApiController extends Controller
             'class_l1_summaries' => $classL1Summaries,
             'evaluation_records' => $rows,
         ]);
+    }
+
+    /**
+     * Sync edited facilitator names from class materials back to the parent program's materials.
+     *
+     * @param  array<int, array<string, mixed>>  $sessions
+     */
+    private function syncFacilitatorsToProgram(TrainingClass $class, array $sessions): void
+    {
+        $program = $class->program;
+        if (! $program || ! is_array($program->materials) || empty($program->materials)) {
+            return;
+        }
+
+        $materials = $program->materials;
+        $changed = false;
+
+        foreach ($materials as $idx => $pm) {
+            $matchedSession = null;
+            foreach ($sessions as $sIdx => $s) {
+                $sameId = ! empty($pm['training_material_id']) && ! empty($s['training_material_id'])
+                    && (int) $pm['training_material_id'] === (int) $s['training_material_id'];
+                $sameName = ! empty($pm['material_name']) && ! empty($s['topic'])
+                    && strcasecmp((string) $pm['material_name'], (string) $s['topic']) === 0;
+                if ($sameId || $sameName || $idx === $sIdx) {
+                    $matchedSession = $s;
+                    if ($sameId || $sameName) {
+                        break;
+                    }
+                }
+            }
+
+            if ($matchedSession && ! empty($matchedSession['trainer_name'])) {
+                $newTrainer = trim((string) $matchedSession['trainer_name']);
+                if (($pm['trainer_name'] ?? null) !== $newTrainer) {
+                    $materials[$idx]['trainer_name'] = $newTrainer;
+                    $changed = true;
+                }
+            }
+        }
+
+        if ($changed) {
+            $program->materials = $materials;
+            $program->save();
+        }
     }
 }

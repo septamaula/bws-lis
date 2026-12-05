@@ -51,6 +51,117 @@ export function useLearnerPortal(enabled = true) {
   };
 }
 
+export function useJoinClass() {
+  const isPending = ref(false);
+
+  const mutateAsync = async ({ class_code }: { class_code: string }) => {
+    isPending.value = true;
+    try {
+      const { data } = await apiClient.post('/portal/classes/join', { class_code });
+      await fetchLearnerPortal(false);
+      return data;
+    } finally {
+      isPending.value = false;
+    }
+  };
+
+  return { isPending, mutateAsync };
+}
+
+export interface TransactionItemPayload {
+  remarks: string;
+  amount: number;
+  file?: File | null;
+  existing_file_url?: string | null;
+  existing_file_name?: string | null;
+}
+
+function buildTransactionFormData(classCode: string, items: TransactionItemPayload[]): FormData {
+  const formData = new FormData();
+  formData.append('class_code', classCode);
+  items.forEach((item, idx) => {
+    formData.append(`items[${idx}][remarks]`, item.remarks);
+    formData.append(`items[${idx}][amount]`, String(item.amount));
+    if (item.file) {
+      formData.append(`items[${idx}][file]`, item.file);
+    }
+    if (item.existing_file_url) {
+      formData.append(`items[${idx}][existing_file_url]`, item.existing_file_url);
+    }
+    if (item.existing_file_name) {
+      formData.append(`items[${idx}][existing_file_name]`, item.existing_file_name);
+    }
+  });
+  return formData;
+}
+
+export function useCreateTransaction() {
+  const isPending = ref(false);
+
+  const mutateAsync = async ({
+    class_code,
+    items,
+  }: {
+    class_code: string;
+    items: TransactionItemPayload[];
+  }) => {
+    isPending.value = true;
+    try {
+      const formData = buildTransactionFormData(class_code, items);
+      const { data } = await apiClient.post('/portal/transactions', formData);
+      await fetchLearnerPortal(false);
+      return data;
+    } finally {
+      isPending.value = false;
+    }
+  };
+
+  return { isPending, mutateAsync };
+}
+
+export function useUpdateTransaction() {
+  const isPending = ref(false);
+
+  const mutateAsync = async ({
+    id,
+    class_code,
+    items,
+  }: {
+    id: number;
+    class_code: string;
+    items: TransactionItemPayload[];
+  }) => {
+    isPending.value = true;
+    try {
+      const formData = buildTransactionFormData(class_code, items);
+      const { data } = await apiClient.post(`/portal/transactions/${id}/update`, formData);
+      await fetchLearnerPortal(false);
+      return data;
+    } finally {
+      isPending.value = false;
+    }
+  };
+
+  return { isPending, mutateAsync };
+}
+
+export function useDeleteTransaction() {
+  const isPending = ref(false);
+
+  const mutateAsync = async ({ id }: { id: number }) => {
+    isPending.value = true;
+    try {
+      const { data } = await apiClient.delete(`/portal/transactions/${id}`);
+      await fetchLearnerPortal(false);
+      return data;
+    } finally {
+      isPending.value = false;
+    }
+  };
+
+  return { isPending, mutateAsync };
+}
+
 export function useSubmitTask() {
   const isPending = ref(false);
 

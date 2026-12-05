@@ -19,12 +19,14 @@ class FinancialTransaction extends Model
         'status',
         'checker_notes',
         'receipt_attachment_url',
+        'items',
         'approved_at',
         'disbursed_at',
     ];
 
     protected $casts = [
         'amount' => 'decimal:2',
+        'items' => 'array',
         'approved_at' => 'datetime',
         'disbursed_at' => 'datetime',
     ];

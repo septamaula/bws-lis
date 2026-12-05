@@ -19,6 +19,7 @@ import {
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
+import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const { l, formatLocaleDate } = useI18n()
 
@@ -599,6 +600,8 @@ async function executeDelete() {
         </div>
       </div>
     </div>
+
+    <AuditTrailPanel entity-types="FiscalYear" />
 
   </div>
 </template>

@@ -60,14 +60,7 @@ class ApprovalSettingApiController extends Controller
             'is_active' => true,
         ]);
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'CREATE_APPROVAL_STEP',
-            'entity_type' => 'ApprovalFlowStep',
-            'entity_id' => $step->id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['module' => $moduleCode, 'step_name' => $step->step_name, 'role' => $step->role_name]),
-        ]);
+        AuditLog::record('CREATE_APPROVAL_STEP', $step, null, array_merge($step->toArray(), ['module' => $moduleCode]));
 
         return response()->json([
             'message' => "Tahapan approval '{$step->step_name}' berhasil ditambahkan ke modul {$module->module_name}.",
@@ -92,16 +85,10 @@ class ApprovalSettingApiController extends Controller
             'is_active' => 'required|boolean',
         ]);
 
+        $old = $step->toArray();
         $step->update($validated);
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'UPDATE_APPROVAL_STEP',
-            'entity_type' => 'ApprovalFlowStep',
-            'entity_id' => $step->id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['module' => $step->module?->module_code, 'step_name' => $step->step_name]),
-        ]);
+        AuditLog::record('UPDATE_APPROVAL_STEP', $step, $old, $step->fresh()->toArray());
 
         return response()->json([
             'message' => "Konfigurasi tahapan '{$step->step_name}' berhasil diperbarui.",
@@ -116,6 +103,7 @@ class ApprovalSettingApiController extends Controller
     public function destroyStep(Request $request, int $id): JsonResponse
     {
         $step = ApprovalFlowStep::findOrFail($id);
+        $old = $step->toArray();
         $moduleId = $step->module_id;
         $stepName = $step->step_name;
 
@@ -130,14 +118,7 @@ class ApprovalSettingApiController extends Controller
             $s->update(['step_order' => $index + 1]);
         }
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'DELETE_APPROVAL_STEP',
-            'entity_type' => 'ApprovalFlowStep',
-            'entity_id' => $id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['deleted_step' => $stepName]),
-        ]);
+        AuditLog::record('DELETE_APPROVAL_STEP', $step, $old, null);
 
         return response()->json([
             'message' => "Tahapan approval '{$stepName}' berhasil dihapus dan urutan diperbarui.",

@@ -22,6 +22,7 @@ import {
 import apiClient from '@/api/client'
 import SubpageHeader from '@/components/SubpageHeader.vue'
 import { useI18n } from '@/i18n'
+import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const { l } = useI18n()
 
@@ -610,6 +611,8 @@ async function executeDelete() {
         </div>
       </div>
     </div>
+
+    <AuditTrailPanel entity-types="Facilitator" />
 
   </div>
 </template>

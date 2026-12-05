@@ -65,10 +65,40 @@ const router = createRouter({
       meta: { requiresAuth: true, tab: 'program' },
     },
     {
-      path: '/class/:view?',
+      path: '/class',
       name: 'class',
       component: DashboardView,
-      meta: { requiresAuth: true, tab: 'class' },
+      meta: { requiresAuth: true, tab: 'class', view: 'list' },
+    },
+    {
+      path: '/class/create',
+      name: 'class-create',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'class', view: 'create' },
+    },
+    {
+      path: '/class/locations',
+      name: 'class-locations',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'class', view: 'locations' },
+    },
+    {
+      path: '/class/materials',
+      name: 'class-materials',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'class', view: 'materials' },
+    },
+    {
+      path: '/class/:id',
+      name: 'class-detail',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'class', view: 'detail' },
+    },
+    {
+      path: '/class/:id/edit',
+      name: 'class-edit',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'class', view: 'edit' },
     },
     {
       path: '/participants',
@@ -81,6 +111,12 @@ const router = createRouter({
       name: 'eval',
       component: DashboardView,
       meta: { requiresAuth: true, tab: 'eval' },
+    },
+    {
+      path: '/eval-master',
+      name: 'eval-master',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'eval-master' },
     },
     {
       path: '/task',

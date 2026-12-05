@@ -75,14 +75,7 @@ class FacilitatorApiController extends Controller
 
         $facilitator = Facilitator::create($validated);
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'CREATE_FACILITATOR',
-            'entity_type' => 'Facilitator',
-            'entity_id' => $facilitator->id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['name' => $facilitator->name, 'code' => $facilitator->code]),
-        ]);
+        AuditLog::record('CREATE_FACILITATOR', $facilitator, null, $facilitator->toArray());
 
         return response()->json([
             'message' => "Facilitator '{$facilitator->name}' berhasil ditambahkan.",
@@ -123,16 +116,10 @@ class FacilitatorApiController extends Controller
             $validated['is_active'] = $request->boolean('is_active');
         }
 
+        $old = $facilitator->toArray();
         $facilitator->update($validated);
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'UPDATE_FACILITATOR',
-            'entity_type' => 'Facilitator',
-            'entity_id' => $facilitator->id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['name' => $facilitator->name, 'code' => $facilitator->code]),
-        ]);
+        AuditLog::record('UPDATE_FACILITATOR', $facilitator, $old, $facilitator->fresh()->toArray());
 
         return response()->json([
             'message' => "Facilitator '{$facilitator->name}' berhasil diperbarui.",
@@ -146,17 +133,11 @@ class FacilitatorApiController extends Controller
     public function destroy(Request $request, int $id): JsonResponse
     {
         $facilitator = Facilitator::findOrFail($id);
+        $old = $facilitator->toArray();
         $name = $facilitator->name;
         $facilitator->delete();
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'DELETE_FACILITATOR',
-            'entity_type' => 'Facilitator',
-            'entity_id' => $id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['name' => $name]),
-        ]);
+        AuditLog::record('DELETE_FACILITATOR', $facilitator, $old, null);
 
         return response()->json([
             'message' => "Facilitator '{$name}' berhasil dihapus.",

@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
+import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 import {
   Users,
   ShieldCheck,
@@ -1636,6 +1637,8 @@ onMounted(async () => {
 
       </div>
     </div>
+
+    <AuditTrailPanel entity-types="User,UserLevel,Karyawan" />
 
   </div>
 </template>

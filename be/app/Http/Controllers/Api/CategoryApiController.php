@@ -66,10 +66,7 @@ class CategoryApiController extends Controller
             'sort_order' => $validated['sort_order'] ?? (Category::max('sort_order') + 1),
         ]);
 
-        AuditLog::record('CATEGORY_CREATED', 'categories', $category->id, [
-            'code' => $category->code,
-            'name' => $category->name,
-        ]);
+        AuditLog::record('CATEGORY_CREATED', $category, null, $category->toArray());
 
         return response()->json([
             'message' => "Kategori Induk '{$category->name}' berhasil dibuat.",
@@ -108,6 +105,7 @@ class CategoryApiController extends Controller
             'sort_order' => ['nullable', 'integer'],
         ]);
 
+        $old = $category->toArray();
         $category->update([
             'code' => strtoupper($validated['code']),
             'name' => $validated['name'],
@@ -118,10 +116,7 @@ class CategoryApiController extends Controller
             'sort_order' => $validated['sort_order'] ?? $category->sort_order,
         ]);
 
-        AuditLog::record('CATEGORY_UPDATED', 'categories', $category->id, [
-            'code' => $category->code,
-            'name' => $category->name,
-        ]);
+        AuditLog::record('CATEGORY_UPDATED', $category, $old, $category->fresh()->toArray());
 
         return response()->json([
             'message' => "Kategori Induk '{$category->name}' berhasil diperbarui.",
@@ -141,13 +136,10 @@ class CategoryApiController extends Controller
             $category->subCategories()->delete();
         }
 
+        $old = $category->toArray();
         $category->delete();
 
-        AuditLog::record('CATEGORY_DELETED', 'categories', $id, [
-            'code' => $category->code,
-            'name' => $category->name,
-            'subs_deleted' => $subCount,
-        ]);
+        AuditLog::record('CATEGORY_DELETED', $category, $old, ['subs_deleted' => $subCount]);
 
         return response()->json([
             'message' => "Kategori '{$category->name}' dan seluruh sub-kategori terkait berhasil dihapus.",
@@ -214,11 +206,7 @@ class CategoryApiController extends Controller
             'sort_order' => $validated['sort_order'] ?? (SubCategory::where('category_id', $validated['category_id'])->max('sort_order') + 1),
         ]);
 
-        AuditLog::record('SUB_CATEGORY_CREATED', 'sub_categories', $subCategory->id, [
-            'code' => $subCategory->code,
-            'name' => $subCategory->name,
-            'category_id' => $subCategory->category_id,
-        ]);
+        AuditLog::record('SUB_CATEGORY_CREATED', $subCategory, null, $subCategory->toArray());
 
         return response()->json([
             'message' => "Sub-Kategori '{$subCategory->name}' berhasil ditambahkan ke Kategori.",
@@ -255,6 +243,7 @@ class CategoryApiController extends Controller
             'sort_order' => ['nullable', 'integer'],
         ]);
 
+        $old = $subCategory->toArray();
         $subCategory->update([
             'category_id' => $validated['category_id'],
             'code' => strtoupper($validated['code']),
@@ -265,10 +254,7 @@ class CategoryApiController extends Controller
             'sort_order' => $validated['sort_order'] ?? $subCategory->sort_order,
         ]);
 
-        AuditLog::record('SUB_CATEGORY_UPDATED', 'sub_categories', $subCategory->id, [
-            'code' => $subCategory->code,
-            'name' => $subCategory->name,
-        ]);
+        AuditLog::record('SUB_CATEGORY_UPDATED', $subCategory, $old, $subCategory->fresh()->toArray());
 
         return response()->json([
             'message' => "Sub-Kategori '{$subCategory->name}' berhasil diperbarui.",
@@ -282,12 +268,11 @@ class CategoryApiController extends Controller
     public function destroySubCategory(int $id): JsonResponse
     {
         $subCategory = SubCategory::findOrFail($id);
+        $old = $subCategory->toArray();
         $name = $subCategory->name;
         $subCategory->delete();
 
-        AuditLog::record('SUB_CATEGORY_DELETED', 'sub_categories', $id, [
-            'name' => $name,
-        ]);
+        AuditLog::record('SUB_CATEGORY_DELETED', $subCategory, $old, null);
 
         return response()->json([
             'message' => "Sub-Kategori '{$name}' berhasil dihapus.",

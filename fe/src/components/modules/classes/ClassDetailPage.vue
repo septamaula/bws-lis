@@ -41,6 +41,7 @@ import * as XLSX from 'xlsx'
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
+import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const { l, t, locale } = useI18n()
 
@@ -205,6 +206,7 @@ async function fetchClassDetail() {
       committee_rating: data.class_l1_evaluation?.committee_rating ?? '',
       feedback_notes: data.class_l1_evaluation?.feedback_notes ?? ''
     }
+    initClassL1QuestionRatings(data.class_l1_evaluation)
 
     // Select first session by default
     if (data.class?.sessions?.length && !selectedSessionId.value) {
@@ -225,12 +227,14 @@ async function fetchClassDetail() {
 }
 
 function initAttendanceState() {
-  if (!trainingClass.value || !selectedSessionId.value) return
+  if (!trainingClass.value) return
   const currentSessId = selectedSessionId.value
   const records = {}
 
   trainingClass.value.enrollments?.forEach(e => {
-    const existingAtt = e.attendances?.find(a => a.class_session_id === currentSessId)
+    const existingAtt = currentSessId
+      ? e.attendances?.find(a => a.class_session_id === currentSessId)
+      : (e.attendances?.find(a => a.class_session_id === null) || e.attendances?.[0])
     records[e.id] = {
       status: existingAtt?.status || 'HADIR',
       check_in_time: existingAtt?.check_in_time || '08:15 WIB',
@@ -317,16 +321,15 @@ function formatAttendanceShort(status) {
   return status?.substring(0, 3) || '-'
 }
 
-// Quick Mark All Present for Selected Session
+// Quick Mark All Present for Class
 async function handleQuickMarkAllPresent() {
-  if (!selectedSessionId.value) return
   isSavingAttendance.value = true
   actionFeedback.value = { type: '', message: '' }
   try {
     await apiClient.post(`/classes/${props.classId}/attendance/quick-all`, {
-      session_id: selectedSessionId.value
+      session_id: selectedSessionId.value || null
     })
-    actionFeedback.value = { type: 'success', message: l('All participants in this session have been marked as present.', 'Seluruh peserta sesi ini berhasil ditandai hadir.') }
+    actionFeedback.value = { type: 'success', message: l('All participants in this class have been marked as present.', 'Seluruh peserta kelas ini berhasil ditandai hadir.') }
     // Update local state
     Object.keys(attendanceRecords.value).forEach(k => {
       attendanceRecords.value[k].status = 'HADIR'
@@ -343,14 +346,13 @@ async function handleQuickMarkAllPresent() {
   }
 }
 
-// Save Current Session Attendance
+// Save Class Attendance
 async function handleSaveAttendance() {
-  if (!selectedSessionId.value) return
   isSavingAttendance.value = true
   actionFeedback.value = { type: '', message: '' }
   try {
     const payload = {
-      session_id: selectedSessionId.value,
+      session_id: selectedSessionId.value || null,
       attendances: Object.entries(attendanceRecords.value).map(([enrollmentId, att]) => ({
         enrollment_id: parseInt(enrollmentId),
         status: att.status,
@@ -371,7 +373,7 @@ async function handleSaveAttendance() {
   }
 }
 
-// Class-Level Kirkpatrick L1 Evaluation (DB Evaluasi: per Class ID)
+// Class-Level Kirkpatrick L1 Evaluation (DB Evaluasi: per Class ID + Per-Question 1-4 Scale)
 const isSavingClassL1 = ref(false)
 const classL1Form = ref({
   instructor_rating: '',
@@ -379,15 +381,86 @@ const classL1Form = ref({
   committee_rating: '',
   feedback_notes: ''
 })
+const classL1QuestionRatings = ref({})
+
+function normalizeEvalBucket(category) {
+  const c = String(category || '').trim().toLowerCase()
+  if (c.includes('materi') || c.includes('material')) return 'material'
+  if (c.includes('pengajar') || c.includes('trainer') || c.includes('instructor')) return 'instructor'
+  return 'committee'
+}
+
+function initClassL1QuestionRatings(savedEval) {
+  const cfg = trainingClass.value?.evaluation_config || []
+  const ratings = {}
+  const counters = { material: 0, instructor: 0, committee: 0 }
+
+  cfg.forEach((item, idx) => {
+    const key = item.id || idx
+    const bucket = normalizeEvalBucket(item.category)
+    const bIdx = counters[bucket]++
+
+    let savedVal = null
+    if (bucket === 'material' && Array.isArray(savedEval?.material_scores)) {
+      savedVal = savedEval.material_scores[bIdx] ?? null
+    } else if (bucket === 'instructor' && Array.isArray(savedEval?.instructor_scores)) {
+      savedVal = savedEval.instructor_scores[bIdx] ?? null
+    } else if (bucket === 'committee' && Array.isArray(savedEval?.committee_scores)) {
+      savedVal = savedEval.committee_scores[bIdx] ?? null
+    }
+
+    ratings[key] = savedVal !== null && savedVal !== undefined ? Number(savedVal) : ''
+  })
+
+  classL1QuestionRatings.value = ratings
+}
+
+function onClassL1QuestionRated(key, val) {
+  classL1QuestionRatings.value[key] = val
+  const cfg = trainingClass.value?.evaluation_config || []
+  const buckets = { material: [], instructor: [], committee: [] }
+
+  cfg.forEach((item, idx) => {
+    const k = item.id || idx
+    const score = Number(classL1QuestionRatings.value[k])
+    if (score >= 1 && score <= 4) {
+      buckets[normalizeEvalBucket(item.category)].push(score)
+    }
+  })
+
+  const avg = (arr) => arr.length ? Number((arr.reduce((a, b) => a + b, 0) / arr.length).toFixed(2)) : ''
+  if (buckets.material.length) classL1Form.value.material_rating = avg(buckets.material)
+  if (buckets.instructor.length) classL1Form.value.instructor_rating = avg(buckets.instructor)
+  if (buckets.committee.length) classL1Form.value.committee_rating = avg(buckets.committee)
+}
 
 async function handleSaveClassL1() {
   isSavingClassL1.value = true
   actionFeedback.value = { type: '', message: '' }
   try {
+    const cfg = trainingClass.value?.evaluation_config || []
+    const materialScores = []
+    const instructorScores = []
+    const committeeScores = []
+
+    cfg.forEach((item, idx) => {
+      const k = item.id || idx
+      const val = Number(classL1QuestionRatings.value[k])
+      if (val >= 1 && val <= 4) {
+        const bucket = normalizeEvalBucket(item.category)
+        if (bucket === 'material') materialScores.push(val)
+        else if (bucket === 'instructor') instructorScores.push(val)
+        else committeeScores.push(val)
+      }
+    })
+
     await apiClient.post(`/classes/${props.classId}/evaluation/class-l1`, {
       instructor_rating: classL1Form.value.instructor_rating !== '' ? Number(classL1Form.value.instructor_rating) : null,
       material_rating: classL1Form.value.material_rating !== '' ? Number(classL1Form.value.material_rating) : null,
       committee_rating: classL1Form.value.committee_rating !== '' ? Number(classL1Form.value.committee_rating) : null,
+      material_scores: materialScores.length ? materialScores : null,
+      instructor_scores: instructorScores.length ? instructorScores : null,
+      committee_scores: committeeScores.length ? committeeScores : null,
       feedback_notes: classL1Form.value.feedback_notes || null
     })
     actionFeedback.value = { type: 'success', message: l('Class-level L1 evaluation (DB Evaluasi) has been saved.', 'Evaluasi L1 tingkat kelas (DB Evaluasi) berhasil disimpan.') }
@@ -985,9 +1058,9 @@ onMounted(() => {
           </div>
 
           <div class="bg-purple-50/50 p-3 rounded-2xl border border-purple-100/60">
-            <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Training Sessions', 'Sesi Pelatihan') }}</span>
+            <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Delivery Method', 'Metode Pelaksanaan') }}</span>
             <span class="text-base font-extrabold text-purple-800">
-              {{ trainingClass.sessions?.length || 0 }} {{ $l('Daily Sessions', 'Sesi Harian') }}
+              {{ trainingClass.method || 'OFFLINE' }}
             </span>
           </div>
 
@@ -1022,9 +1095,6 @@ onMounted(() => {
           >
             <Clock class="w-3.5 h-3.5" />
             <span>{{ $l('Attendance Module', 'Modul Kehadiran') }}</span>
-            <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="activeSubTab === 'attendance' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'">
-              {{ trainingClass.sessions?.length || 0 }} {{ $l('Sessions', 'Sesi') }}
-            </span>
           </button>
 
           <button
@@ -1045,7 +1115,7 @@ onMounted(() => {
             :class="activeSubTab === 'overview' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'"
           >
             <BookOpen class="w-3.5 h-3.5" />
-            <span>{{ $l('Overview & Session Schedule', 'Ikhtisar & Jadwal Sesi') }}</span>
+            <span>{{ $l('Overview', 'Ikhtisar Kelas') }}</span>
           </button>
 
           <button
@@ -1079,30 +1149,31 @@ onMounted(() => {
       <!-- ============================================================== -->
       <div v-if="activeSubTab === 'attendance'" class="flex flex-col gap-5">
         
-        <!-- Session Selector Dropdown Bar -->
+        <!-- Class Attendance Action Bar & Stats -->
         <div class="bg-white p-4 rounded-3xl border border-gray-100 shadow-2xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
-          <div class="flex flex-col sm:flex-row sm:items-center gap-2.5 flex-1 min-w-0">
-            <span class="text-xs font-bold text-gray-500 uppercase tracking-wider shrink-0 flex items-center gap-1.5">
-              <Clock class="w-3.5 h-3.5 text-[#0067AC]" />
-              <span>{{ $l('Select Session:', 'Pilih Sesi:') }}</span>
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="px-3 py-1 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-extrabold">
+              {{ currentSessionStats.hadir }} {{ $l('Present', 'Hadir') }}
             </span>
-            <div class="w-full sm:max-w-md">
-              <AppSearchableSelect
-                :model-value="selectedSessionId"
-                :options="sessionSelectOptions"
-                :placeholder="$l('-- Select Training Session --', '-- Pilih Sesi Pelatihan --')"
-                :search-placeholder="$l('Search session number, topic, or date...', 'Cari nomor sesi, materi, atau tanggal...')"
-                input-class="bg-[#f8fafc] border-gray-200 rounded-xl text-xs font-bold text-[#002855]"
-                @change="onSessionChange"
-              />
-            </div>
+            <span class="px-3 py-1 rounded-xl bg-amber-50 text-amber-700 text-xs font-extrabold">
+              {{ currentSessionStats.izin }} {{ $l('Excused', 'Izin') }}
+            </span>
+            <span class="px-3 py-1 rounded-xl bg-blue-50 text-blue-700 text-xs font-extrabold">
+              {{ currentSessionStats.sakit }} {{ $l('Sick', 'Sakit') }}
+            </span>
+            <span class="px-3 py-1 rounded-xl bg-rose-50 text-rose-700 text-xs font-extrabold">
+              {{ currentSessionStats.alpa }} {{ $l('Absent', 'Alpa') }}
+            </span>
+            <span class="px-3 py-1 rounded-xl bg-purple-50 text-purple-700 text-xs font-black font-mono">
+              {{ currentSessionStats.pct }}%
+            </span>
           </div>
 
-          <!-- Session Quick Actions -->
+          <!-- Quick Actions -->
           <div class="flex items-center gap-2 shrink-0 w-full md:w-auto justify-end flex-wrap">
             <button
               type="button"
-              :disabled="isSavingAttendance || !selectedSessionId"
+              :disabled="isSavingAttendance"
               @click="openAttendanceImportModal"
               class="px-3.5 py-2 rounded-full bg-white hover:bg-blue-50 border border-[#0067AC]/30 text-[#0067AC] text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
             >
@@ -1273,11 +1344,11 @@ onMounted(() => {
           </div>
         </div>
 
-        <!-- Cumulative Attendance Matrix (All Sessions) -->
+        <!-- Attendance Summary Table -->
         <div class="bg-white rounded-3xl p-5 border border-gray-100 shadow-2xs space-y-3">
           <div class="flex items-center justify-between pb-2 border-b border-gray-100">
             <div>
-              <h4 class="text-sm font-extrabold text-[#002855]">{{ $l('Cumulative Attendance Matrix Across All Sessions', 'Rekapitulasi Kehadiran Kumulatif Seluruh Sesi') }}</h4>
+              <h4 class="text-sm font-extrabold text-[#002855]">{{ $l('Class Attendance Summary', 'Rekapitulasi Kehadiran Peserta') }}</h4>
               <p class="text-[11px] text-gray-500">{{ $l('Minimum attendance requirement for certification is ≥ 80%.', 'Syarat minimal kelulusan sertifikasi adalah kehadiran ≥ 80%.') }}</p>
             </div>
             <span class="text-xs font-bold text-[#0067AC]">
@@ -1291,13 +1362,7 @@ onMounted(() => {
                 <tr>
                   <th class="py-2.5 px-3 w-10 text-center whitespace-nowrap">No</th>
                   <th class="py-2.5 px-3 min-w-[220px] whitespace-nowrap">{{ $l('Employee Name', 'Nama Pegawai') }}</th>
-                  <th
-                    v-for="s in trainingClass.sessions"
-                    :key="s.id"
-                    class="py-2.5 px-3 text-center whitespace-nowrap"
-                  >
-                    {{ $l('Session', 'Sesi') }} {{ s.session_number }}
-                  </th>
+                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Status', 'Status') }}</th>
                   <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Attendance', 'Kehadiran') }}</th>
                   <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Eligibility Status', 'Status Kelayakan') }}</th>
                 </tr>
@@ -1306,16 +1371,12 @@ onMounted(() => {
                 <tr v-for="(e, idx) in trainingClass.enrollments" :key="e.id" class="hover:bg-gray-50/50">
                   <td class="py-2.5 px-3 text-center text-gray-400">{{ idx + 1 }}</td>
                   <td class="py-2.5 px-3 font-bold text-gray-900 whitespace-nowrap">{{ e.participant_name || e.user?.name }}</td>
-                  <td
-                    v-for="s in trainingClass.sessions"
-                    :key="s.id"
-                    class="py-2.5 px-3 text-center whitespace-nowrap"
-                  >
+                  <td class="py-2.5 px-3 text-center whitespace-nowrap">
                     <span
                       class="inline-block px-2 py-0.5 rounded text-[10px] font-bold"
-                      :class="e.attendances?.find(a => a.class_session_id === s.id)?.status === 'HADIR' ? 'bg-emerald-100 text-emerald-800' : e.attendances?.find(a => a.class_session_id === s.id)?.status === 'IZIN' ? 'bg-amber-100 text-amber-800' : e.attendances?.find(a => a.class_session_id === s.id)?.status === 'SAKIT' ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-500'"
+                      :class="e.attendances?.[0]?.status === 'HADIR' ? 'bg-emerald-100 text-emerald-800' : e.attendances?.[0]?.status === 'IZIN' ? 'bg-amber-100 text-amber-800' : e.attendances?.[0]?.status === 'SAKIT' ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-500'"
                     >
-                      {{ formatAttendanceShort(e.attendances?.find(a => a.class_session_id === s.id)?.status) }}
+                      {{ formatAttendanceShort(e.attendances?.[0]?.status) }}
                     </span>
                   </td>
                   <td class="py-2.5 px-3 text-center font-mono font-black text-[#0067AC] whitespace-nowrap">
@@ -1471,57 +1532,48 @@ onMounted(() => {
             </button>
           </div>
 
-          <div class="grid grid-cols-1 md:grid-cols-4 gap-3 text-xs">
-            <div>
-              <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Trainer (1–4)', 'Pengajar (1–4)') }}</label>
-              <select
-                v-model="classL1Form.instructor_rating"
-                class="w-full bg-[#f8fafc] border border-gray-200 rounded-xl px-3 py-2 text-xs text-amber-600 font-bold focus:outline-none focus:border-[#0067AC]"
-              >
-                <option value="">-</option>
-                <option :value="4">4 &starf; {{ $l('(Excellent)', '(Sangat Baik)') }}</option>
-                <option :value="3">3 &starf; {{ $l('(Good)', '(Baik)') }}</option>
-                <option :value="2">2 &starf; {{ $l('(Fair)', '(Cukup)') }}</option>
-                <option :value="1">1 &starf; {{ $l('(Poor)', '(Kurang)') }}</option>
-              </select>
+          <!-- Per-Question 1-4 Rating Scale (from Class Evaluation Config) -->
+          <div v-if="trainingClass.evaluation_config?.length" class="space-y-2.5 pt-1">
+            <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-gray-500">
+              <span>{{ $l('Questionnaire Items (Scale 1–4)', 'Daftar Pertanyaan Evaluasi (Skala 1–4)') }}</span>
+              <span>{{ $l('Rating Scale: 1 (Poor) • 2 (Fair) • 3 (Good) • 4 (Excellent)', 'Skala Penilaian: 1 (Kurang) • 2 (Cukup) • 3 (Baik) • 4 (Sangat Baik)') }}</span>
             </div>
 
-            <div>
-              <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Material (1–4)', 'Materi (1–4)') }}</label>
-              <select
-                v-model="classL1Form.material_rating"
-                class="w-full bg-[#f8fafc] border border-gray-200 rounded-xl px-3 py-2 text-xs text-amber-600 font-bold focus:outline-none focus:border-[#0067AC]"
+            <div class="space-y-2 divide-y divide-gray-100 text-xs border border-gray-100 rounded-2xl p-3 bg-[#f8fafc]/60">
+              <div
+                v-for="(q, idx) in trainingClass.evaluation_config"
+                :key="q.id || idx"
+                class="pt-2.5 first:pt-0 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3"
               >
-                <option value="">-</option>
-                <option :value="4">4 &starf; {{ $l('(Excellent)', '(Sangat Baik)') }}</option>
-                <option :value="3">3 &starf; {{ $l('(Good)', '(Baik)') }}</option>
-                <option :value="2">2 &starf; {{ $l('(Fair)', '(Cukup)') }}</option>
-                <option :value="1">1 &starf; {{ $l('(Poor)', '(Kurang)') }}</option>
-              </select>
-            </div>
+                <div class="flex items-center gap-2.5 flex-1">
+                  <span
+                    class="px-2 py-0.5 rounded-md font-bold text-[10px] uppercase border shrink-0"
+                    :class="normalizeEvalBucket(q.category) === 'material' ? 'bg-blue-50 text-[#0067AC] border-blue-200' : normalizeEvalBucket(q.category) === 'instructor' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-purple-50 text-purple-700 border-purple-200'"
+                  >
+                    {{ q.category }}
+                  </span>
+                  <span class="font-semibold text-gray-800">{{ $l(q.question_en || q.question, q.question_id || q.question) }}</span>
+                </div>
 
-            <div>
-              <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Committee (1–4)', 'Panitia (1–4)') }}</label>
-              <select
-                v-model="classL1Form.committee_rating"
-                class="w-full bg-[#f8fafc] border border-gray-200 rounded-xl px-3 py-2 text-xs text-amber-600 font-bold focus:outline-none focus:border-[#0067AC]"
-              >
-                <option value="">-</option>
-                <option :value="4">4 &starf; {{ $l('(Excellent)', '(Sangat Baik)') }}</option>
-                <option :value="3">3 &starf; {{ $l('(Good)', '(Baik)') }}</option>
-                <option :value="2">2 &starf; {{ $l('(Fair)', '(Cukup)') }}</option>
-                <option :value="1">1 &starf; {{ $l('(Poor)', '(Kurang)') }}</option>
-              </select>
-            </div>
-
-            <div>
-              <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Class Evaluation Notes', 'Catatan Evaluasi Kelas') }}</label>
-              <input
-                v-model="classL1Form.feedback_notes"
-                type="text"
-                :placeholder="$l('Brief class delivery notes...', 'Catatan penyelenggaraan kelas...')"
-                class="w-full bg-[#f8fafc] focus:bg-white border border-gray-200 rounded-xl px-3 py-2 text-xs text-gray-800 focus:outline-none focus:border-[#0067AC]"
-              />
+                <div class="flex items-center gap-3 bg-white px-3 py-1.5 rounded-xl border border-gray-200 shrink-0">
+                  <label
+                    v-for="val in [1, 2, 3, 4]"
+                    :key="val"
+                    class="flex items-center gap-1 font-bold text-xs cursor-pointer"
+                    :class="classL1QuestionRatings[q.id || idx] === val ? 'text-[#0067AC]' : 'text-gray-500'"
+                  >
+                    <input
+                      type="radio"
+                      :name="`class-l1-q-${q.id || idx}`"
+                      :value="val"
+                      :checked="classL1QuestionRatings[q.id || idx] === val"
+                      @change="onClassL1QuestionRated(q.id || idx, val)"
+                      class="w-3.5 h-3.5 text-[#0067AC] focus:ring-[#0067AC] cursor-pointer"
+                    />
+                    <span>{{ val }}</span>
+                  </label>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1690,39 +1742,44 @@ onMounted(() => {
             </div>
           </div>
 
-          <!-- Sessions List Table -->
+          <!-- Training Materials List -->
           <div class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs space-y-4">
-            <h3 class="text-sm font-extrabold text-[#002855] pb-3 border-b border-gray-100">
-              {{ $l('Daily Training Sessions', 'Daftar Sesi Pelatihan Harian') }} ({{ trainingClass.sessions?.length || 0 }} {{ $l('Sessions', 'Sesi') }})
+            <h3 class="text-sm font-extrabold text-[#002855] pb-3 border-b border-gray-100 flex items-center justify-between">
+              <span>{{ $l('Training Materials', 'Daftar Materi Pelatihan') }}</span>
+              <span class="text-xs font-bold text-[#0067AC]">{{ trainingClass.sessions?.length || 0 }} {{ $l('Materials', 'Materi') }}</span>
             </h3>
 
-            <div class="space-y-3">
+            <div v-if="!trainingClass.sessions?.length" class="py-6 text-center text-xs text-gray-400 font-medium">
+              {{ $l('No training materials have been added to this class yet.', 'Belum ada materi pelatihan yang ditambahkan untuk kelas ini.') }}
+            </div>
+
+            <div v-else class="divide-y divide-gray-100">
               <div
-                v-for="s in trainingClass.sessions"
-                :key="s.id"
-                class="p-4 rounded-2xl bg-gray-50/70 border border-gray-100 flex items-start justify-between gap-3 text-xs"
+                v-for="(m, idx) in trainingClass.sessions"
+                :key="m.id || idx"
+                class="py-3 first:pt-0 last:pb-0 flex items-start justify-between gap-3 text-xs"
               >
                 <div class="flex items-start gap-3">
-                  <div class="w-8 h-8 rounded-xl bg-blue-100 text-[#0067AC] flex items-center justify-center font-bold font-mono shrink-0">
-                    #{{ s.session_number }}
+                  <div class="w-8 h-8 rounded-xl bg-blue-50 text-[#0067AC] flex items-center justify-center font-bold font-mono shrink-0">
+                    #{{ idx + 1 }}
                   </div>
                   <div>
-                    <h4 class="font-bold text-gray-900 text-sm">{{ s.session_name }}</h4>
-                    <p class="text-gray-500 mt-0.5">{{ s.topic || $l('Training Material', 'Materi Pelatihan') }}</p>
-                    <div class="flex items-center gap-2 text-[11px] text-gray-400 mt-1">
-                      <span>{{ formatSessionDate(s.session_date) }}</span>
-                      <span>•</span>
-                      <span>{{ s.start_time }} - {{ s.end_time }} WIB</span>
-                    </div>
+                    <h4 class="font-bold text-gray-900 text-sm">{{ m.topic || m.session_name }}</h4>
+                    <p class="text-gray-500 mt-0.5">
+                      <span v-if="m.session_date">{{ $l('Date:', 'Tanggal:') }} {{ m.session_date.substring(0, 10) }} &bull; </span>
+                      {{ $l('Facilitator:', 'Fasilitator:') }} {{ m.trainer_name || trainingClass.trainer_name || '-' }}
+                    </p>
                   </div>
                 </div>
-
-                <button
-                  @click="activeSubTab = 'attendance'; onSessionChange(s.id)"
-                  class="px-3 py-1.5 rounded-xl bg-white hover:bg-gray-100 border border-gray-200 text-[#0067AC] text-xs font-bold transition shrink-0 cursor-pointer"
+                <a
+                  v-if="m.location_or_url && m.location_or_url.includes('attachments')"
+                  :href="m.location_or_url"
+                  target="_blank"
+                  rel="noopener"
+                  class="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#0067AC] text-[11px] font-bold transition shrink-0"
                 >
-                  {{ $l('Session Attendance', 'Presensi Sesi') }}
-                </button>
+                  {{ $l('View Module', 'Lihat Modul') }}
+                </a>
               </div>
             </div>
           </div>
@@ -2477,6 +2534,8 @@ onMounted(() => {
       </div>
 
     </template>
+
+    <AuditTrailPanel v-if="trainingClass" entity-types="TrainingClass" :entity-id="classId" />
 
   </div>
 </template>

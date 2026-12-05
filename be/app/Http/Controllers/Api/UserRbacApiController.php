@@ -231,13 +231,12 @@ class UserRbacApiController extends Controller
             'updated_at' => now(),
         ]);
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'CREATE_USER',
-            'entity_type' => 'User',
-            'entity_id' => $user->id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['email' => $user->email, 'level' => $level->level]),
+        AuditLog::record('CREATE_USER', $user, null, [
+            'name' => $user->name,
+            'email' => $user->email,
+            'nik' => $user->nik,
+            'level' => $level->level,
+            'department' => $user->department,
         ]);
 
         return response()->json([
@@ -253,6 +252,7 @@ class UserRbacApiController extends Controller
     public function updateUser(Request $request, int $id): JsonResponse
     {
         $user = User::findOrFail($id);
+        $oldUser = $user->only(['name', 'level_id', 'role_name', 'karyawan_id', 'department', 'branch', 'phone', 'is_active']);
 
         $rules = [
             'name' => 'required|string|max:150',
@@ -301,6 +301,8 @@ class UserRbacApiController extends Controller
 
         DB::table('user')->where('email', $user->email)->update($ldmsUserData);
 
+        AuditLog::record('UPDATE_USER', $user, $oldUser, $user->only(['name', 'level_id', 'role_name', 'karyawan_id', 'department', 'branch', 'phone', 'is_active']));
+
         return response()->json([
             'message' => "Data pengguna {$user->name} berhasil diperbarui.",
             'user' => $user->load(['level', 'karyawan']),
@@ -321,6 +323,7 @@ class UserRbacApiController extends Controller
             ], 422);
         }
 
+        $oldUser = $user->toArray();
         $userName = $user->name;
         $userEmail = $user->email;
 
@@ -342,14 +345,7 @@ class UserRbacApiController extends Controller
             $user->delete();
 
             // 4. Audit Log
-            AuditLog::create([
-                'user_id' => $request->user()?->id ?? 1,
-                'action' => 'DELETE_USER',
-                'entity_type' => 'User',
-                'entity_id' => $id,
-                'ip_address' => $request->ip(),
-                'details' => json_encode(['email' => $userEmail, 'name' => $userName, 'type' => 'soft_delete']),
-            ]);
+            AuditLog::record('DELETE_USER', $user, $oldUser, null);
 
             DB::commit();
 
@@ -412,6 +408,8 @@ class UserRbacApiController extends Controller
 
         $keys = array_unique($validated['controller_keys']);
 
+        $oldKeys = UserAccess::where('level_id', $level->level_id)->pluck('controller_key')->values()->all();
+
         // Hapus akses lama untuk level ini dan masukkan yang baru
         DB::transaction(function () use ($level, $keys) {
             UserAccess::where('level_id', $level->level_id)->delete();
@@ -430,13 +428,13 @@ class UserRbacApiController extends Controller
             }
         });
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'UPDATE_RBAC_PERMISSIONS',
-            'entity_type' => 'UserLevel',
-            'entity_id' => $level->level_id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['role' => $level->role, 'keys_count' => count($keys)]),
+        AuditLog::record('UPDATE_RBAC_PERMISSIONS', $level, [
+            'role' => $level->level,
+            'controller_keys' => $oldKeys,
+        ], [
+            'role' => $level->level,
+            'controller_keys' => array_values($keys),
+            'keys_count' => count($keys),
         ]);
 
         return response()->json([
@@ -528,14 +526,7 @@ class UserRbacApiController extends Controller
             'is_active' => ($validated['st_kerja'] === 'AKTIF'),
         ]);
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'CREATE_KARYAWAN',
-            'entity_type' => 'Karyawan',
-            'entity_id' => $karyawan->karyawan_id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['nik' => $karyawan->nik, 'nama' => $karyawan->nama]),
-        ]);
+        AuditLog::record('CREATE_KARYAWAN', $karyawan, null, $karyawan->toArray());
 
         return response()->json([
             'message' => "Data karyawan {$karyawan->nama} ({$karyawan->nik}) berhasil ditambahkan.",
@@ -550,6 +541,7 @@ class UserRbacApiController extends Controller
     public function updateKaryawan(Request $request, int $id): JsonResponse
     {
         $karyawan = Karyawan::findOrFail($id);
+        $oldKaryawan = $karyawan->toArray();
 
         $validated = $request->validate([
             'nik' => "required|string|max:50|unique:karyawan,nik,{$id},karyawan_id",
@@ -593,14 +585,7 @@ class UserRbacApiController extends Controller
             'is_active' => $karyawan->is_active,
         ]);
 
-        AuditLog::create([
-            'user_id' => $request->user()?->id ?? 1,
-            'action' => 'UPDATE_KARYAWAN',
-            'entity_type' => 'Karyawan',
-            'entity_id' => $karyawan->karyawan_id,
-            'ip_address' => $request->ip(),
-            'details' => json_encode(['nik' => $karyawan->nik, 'nama' => $karyawan->nama]),
-        ]);
+        AuditLog::record('UPDATE_KARYAWAN', $karyawan, $oldKaryawan, $karyawan->fresh()->toArray());
 
         return response()->json([
             'message' => "Data karyawan {$karyawan->nama} ({$karyawan->nik}) berhasil diperbarui.",
@@ -615,6 +600,7 @@ class UserRbacApiController extends Controller
     public function destroyKaryawan(Request $request, int $id): JsonResponse
     {
         $karyawan = Karyawan::findOrFail($id);
+        $oldKaryawan = $karyawan->toArray();
         $nama = $karyawan->nama;
         $nik = $karyawan->nik;
 
@@ -631,14 +617,7 @@ class UserRbacApiController extends Controller
             $karyawan->save();
             $karyawan->delete();
 
-            AuditLog::create([
-                'user_id' => $request->user()?->id ?? 1,
-                'action' => 'DELETE_KARYAWAN',
-                'entity_type' => 'Karyawan',
-                'entity_id' => $id,
-                'ip_address' => $request->ip(),
-                'details' => json_encode(['nik' => $nik, 'nama' => $nama, 'type' => 'soft_delete']),
-            ]);
+            AuditLog::record('DELETE_KARYAWAN', $karyawan, $oldKaryawan, null);
 
             DB::commit();
 

@@ -23,7 +23,8 @@ import {
   ShieldCheck,
   Building2,
   HelpCircle,
-  ChevronDown
+  ChevronDown,
+  BookOpen
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
@@ -108,6 +109,52 @@ function formatRupiah(num) {
 
 // Custom Additional Budget Items (Fleksibel)
 const customBudgetItems = ref([])
+
+// Program Materials (Kode Materi auto-filled & editable, Materi dropdown, Hari numeric integer)
+const masterMaterials = ref([])
+const programMaterials = ref([])
+
+const programMaterialSelectOptions = computed(() =>
+  masterMaterials.value
+    .filter(m => m.is_active !== false)
+    .map(m => ({
+      value: m.id,
+      label: `${m.code} — ${m.name}`
+    }))
+)
+
+function addProgramMaterialRow() {
+  const nextIdx = programMaterials.value.length + 1
+  programMaterials.value.push({
+    training_material_id: '',
+    material_code: `MAT-${String(nextIdx).padStart(3, '0')}`,
+    material_name: '',
+    day: 1
+  })
+}
+
+function removeProgramMaterialRow(idx) {
+  programMaterials.value.splice(idx, 1)
+}
+
+function onProgramMaterialSelected(row, matId) {
+  const mat = masterMaterials.value.find(m => Number(m.id) === Number(matId))
+  if (!mat) return
+  row.training_material_id = mat.id
+  row.material_code = mat.code || row.material_code
+  row.material_name = mat.name
+}
+
+function sanitizeDayKeydown(e) {
+  if (['.', ',', 'e', 'E', '-', '+'].includes(e.key)) {
+    e.preventDefault()
+  }
+}
+
+function normalizeDayValue(row) {
+  const n = parseInt(String(row.day ?? '').replace(/[^0-9]/g, ''), 10)
+  row.day = Number.isNaN(n) || n < 1 ? 1 : n
+}
 
 function addCustomBudgetItem() {
   customBudgetItems.value.push({
@@ -345,18 +392,20 @@ function onTnaItemSelect() {
 async function loadData() {
   loadingInit.value = true
   try {
-    const [resCats, resTna, resFac, resBi, resLoc] = await Promise.all([
+    const [resCats, resTna, resFac, resBi, resLoc, resMats] = await Promise.all([
       apiClient.get('/categories'),
       apiClient.get('/tna'),
       apiClient.get('/facilitators'),
       apiClient.get('/bi-categories'),
-      apiClient.get('/training-locations')
+      apiClient.get('/training-locations'),
+      apiClient.get('/training-materials').catch(() => ({ data: { materials: [] } }))
     ])
     categories.value = resCats.data.categories || []
     tnaProposals.value = resTna.data.proposals || []
     masterFacilitators.value = resFac.data.facilitators || []
     masterBiCategories.value = resBi.data.categories || []
     masterLocations.value = resLoc.data.locations || []
+    masterMaterials.value = resMats.data?.materials || []
 
     if (isEditMode.value) {
       const { data } = await apiClient.get(`/programs/${props.editProgramId}`)
@@ -402,6 +451,16 @@ async function loadData() {
             amount: Number(bi.subtotal || (bi.quantity * bi.unit_price) || 0),
             notes: bi.notes || ''
           }))
+      }
+
+      if (Array.isArray(p.materials) && p.materials.length > 0) {
+        programMaterials.value = p.materials.map((m, idx) => ({
+          training_material_id: m.training_material_id || masterMaterials.value.find(mm => mm.code === m.material_code || mm.name === m.material_name)?.id || '',
+          material_code: m.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`,
+          material_name: m.material_name || '',
+          day: Math.max(1, parseInt(m.day ?? 1, 10) || 1),
+          trainer_name: m.trainer_name || null
+        }))
       }
     } else {
       // Auto-generate program code suggestion
@@ -501,6 +560,17 @@ async function submitProgram() {
         formData.append(`budget_items[${idx}][unit_price]`, item.amount)
         formData.append(`budget_items[${idx}][subtotal]`, item.amount)
         if (item.notes) formData.append(`budget_items[${idx}][notes]`, item.notes)
+      }
+    })
+
+    // Program Materials
+    programMaterials.value.forEach((m, idx) => {
+      if (m.material_name || m.material_code) {
+        if (m.training_material_id) formData.append(`materials[${idx}][training_material_id]`, m.training_material_id)
+        formData.append(`materials[${idx}][material_code]`, m.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`)
+        formData.append(`materials[${idx}][material_name]`, m.material_name || '')
+        formData.append(`materials[${idx}][day]`, String(Math.max(1, parseInt(m.day ?? 1, 10) || 1)))
+        if (m.trainer_name) formData.append(`materials[${idx}][trainer_name]`, m.trainer_name)
       }
     })
 
@@ -849,6 +919,97 @@ async function submitProgram() {
 
             </div>
 
+          </div>
+        </div>
+
+        <!-- SECTION 1B: PROGRAM MATERIALS (Kode Materi auto & editable, Materi, Hari integer) -->
+        <div class="bg-gray-50/70 p-6 rounded-2xl border border-gray-200 flex flex-col gap-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-200">
+            <div>
+              <h3 class="text-sm font-extrabold text-gray-900 flex items-center gap-2">
+                <BookOpen class="w-4 h-4 text-[#0067AC]" />
+                <span>{{ $l('Program Materials', 'Materi Program') }}</span>
+              </h3>
+              <p class="text-[11px] text-gray-500">{{ $l('Select training materials from Master Data with editable material code and numeric day.', 'Pilih materi dari Data Master dengan kode materi otomatis (dapat diedit) dan hari (angka bulat).') }}</p>
+            </div>
+            <button
+              type="button"
+              @click="addProgramMaterialRow"
+              class="px-3.5 py-2 bg-[#0067AC] hover:bg-[#00558F] text-white text-xs font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer self-start sm:self-auto"
+            >
+              <Plus class="w-3.5 h-3.5" />
+              <span>{{ $l('Add Material', 'Tambah Materi') }}</span>
+            </button>
+          </div>
+
+          <div class="overflow-x-auto lg:overflow-visible rounded-2xl border border-gray-200 bg-white">
+            <table class="w-full table-fixed text-left border-collapse text-xs">
+              <thead>
+                <tr class="bg-gray-50 text-[11px] font-extrabold text-gray-600 uppercase tracking-wider border-b border-gray-200">
+                  <th class="py-3 px-2.5 w-12 text-center">No</th>
+                  <th class="py-3 px-3 w-40">{{ $l('Material Code', 'Kode Materi') }}</th>
+                  <th class="py-3 px-3">{{ $l('Material', 'Materi') }}</th>
+                  <th class="py-3 px-3 w-28 text-center">{{ $l('Day', 'Hari') }}</th>
+                  <th class="py-3 px-2.5 w-14 text-center">{{ $l('Action', 'Aksi') }}</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                <tr v-if="programMaterials.length === 0">
+                  <td colspan="5" class="py-6 text-center text-gray-400 font-semibold">
+                    {{ $l('No materials added yet. Click "Add Material" above.', 'Belum ada materi. Klik "Tambah Materi" di atas.') }}
+                  </td>
+                </tr>
+                <tr
+                  v-for="(mat, idx) in programMaterials"
+                  :key="idx"
+                  class="hover:bg-blue-50/20 transition"
+                >
+                  <td class="py-2.5 px-2.5 text-center font-mono font-bold text-gray-500">
+                    {{ idx + 1 }}
+                  </td>
+                  <td class="py-2.5 px-3">
+                    <input
+                      v-model="mat.material_code"
+                      type="text"
+                      :placeholder="$l('e.g. MAT-001', 'mis. MAT-001')"
+                      class="w-full bg-white rounded-xl px-3 py-1.5 border border-gray-300 font-mono font-bold text-[#0067AC] focus:border-[#0067AC] focus:outline-none"
+                    />
+                  </td>
+                  <td class="py-2.5 px-3">
+                    <AppSearchableSelect
+                      :model-value="mat.training_material_id"
+                      :options="programMaterialSelectOptions"
+                      :placeholder="$l('-- Select Material --', '-- Pilih Materi --')"
+                      :search-placeholder="$l('Search material code or title...', 'Cari kode atau nama materi...')"
+                      input-class="bg-white border-gray-300 text-xs font-semibold text-gray-900 py-1.5"
+                      @update:model-value="onProgramMaterialSelected(mat, $event)"
+                    />
+                  </td>
+                  <td class="py-2.5 px-3 text-center">
+                    <input
+                      v-model.number="mat.day"
+                      type="number"
+                      step="1"
+                      min="1"
+                      inputmode="numeric"
+                      @keydown="sanitizeDayKeydown"
+                      @blur="normalizeDayValue(mat)"
+                      class="w-20 bg-white rounded-xl px-2.5 py-1.5 border border-gray-300 text-center font-mono font-bold text-gray-900 focus:border-[#0067AC] focus:outline-none"
+                    />
+                  </td>
+                  <td class="py-2.5 px-2.5 text-center">
+                    <button
+                      type="button"
+                      @click="removeProgramMaterialRow(idx)"
+                      class="p-1.5 text-gray-400 hover:text-rose-600 rounded-lg transition cursor-pointer"
+                      :title="$l('Delete Material', 'Hapus Materi')"
+                    >
+                      <Trash2 class="w-4 h-4" />
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
           </div>
         </div>
 

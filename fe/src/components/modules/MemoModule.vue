@@ -28,6 +28,7 @@ import {
 } from 'lucide-vue-next'
 import DataTable from '@/components/DataTable.vue'
 import SubpageHeader from '@/components/SubpageHeader.vue'
+import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 import { useI18n } from '@/i18n'
 
 const { l, t, locale } = useI18n()
@@ -706,6 +707,8 @@ defineExpose({
         </div>
       </div>
     </div>
+
+    <AuditTrailPanel entity-types="Memo" />
 
   </div>
 </template>

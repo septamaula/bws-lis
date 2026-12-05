@@ -25,6 +25,7 @@ import apiClient from '@/api/client'
 import ClassCreatePage from './classes/ClassCreatePage.vue'
 import ClassDetailPage from './classes/ClassDetailPage.vue'
 import { useI18n } from '@/i18n'
+import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const { l, locale } = useI18n()
 
@@ -44,10 +45,14 @@ const props = defineProps({
   viewMode: {
     type: String,
     default: 'list'
+  },
+  selectedClassId: {
+    type: [Number, String],
+    default: null
   }
 })
 
-const emit = defineEmits(['open-class-modal', 'approve-class', 'update:viewMode'])
+const emit = defineEmits(['open-class-modal', 'approve-class', 'update:viewMode', 'update:selectedClassId'])
 
 // Sub-View Modes: 'list' | 'create' | 'edit' | 'detail'
 const internalClassViewMode = ref('list')
@@ -58,8 +63,14 @@ const classViewMode = computed({
     emit('update:viewMode', val)
   }
 })
-const selectedClassId = ref(null)
-const selectedEditClassId = ref(null)
+const internalClassId = ref(null)
+const activeClassId = computed({
+  get: () => props.selectedClassId !== undefined ? props.selectedClassId : internalClassId.value,
+  set: (val) => {
+    internalClassId.value = val
+    emit('update:selectedClassId', val)
+  }
+})
 const preselectedProgramId = ref(null)
 
 const loading = ref(false)
@@ -219,30 +230,30 @@ function resetFilters() {
 }
 
 function openCreate(programId = null) {
-  selectedEditClassId.value = null
+  activeClassId.value = null
   preselectedProgramId.value = programId
   classViewMode.value = 'create'
 }
 
 function openEdit(id) {
-  selectedEditClassId.value = id
+  activeClassId.value = id
   preselectedProgramId.value = null
   classViewMode.value = 'edit'
 }
 
 function openDetail(id) {
-  selectedClassId.value = id
+  activeClassId.value = id
   classViewMode.value = 'detail'
 }
 
 function handleBackFromForm() {
-  selectedEditClassId.value = null
+  activeClassId.value = null
   preselectedProgramId.value = null
   classViewMode.value = 'list'
 }
 
 function handleClassCreated(msg) {
-  selectedEditClassId.value = null
+  activeClassId.value = null
   preselectedProgramId.value = null
   classViewMode.value = 'list'
   feedbackType.value = 'success'
@@ -299,16 +310,16 @@ defineExpose({
     <ClassCreatePage
       v-if="classViewMode === 'create' || classViewMode === 'edit'"
       :initial-program-id="preselectedProgramId"
-      :edit-class-id="selectedEditClassId"
+      :edit-class-id="classViewMode === 'edit' ? activeClassId : null"
       @back="handleBackFromForm"
       @created="handleClassCreated"
     />
 
     <!-- Sub-View: Class Detail Page (Overview, Attendance, Evaluation, Roster) -->
     <ClassDetailPage
-      v-else-if="classViewMode === 'detail' && selectedClassId"
-      :class-id="selectedClassId"
-      @back="classViewMode = 'list'"
+      v-else-if="classViewMode === 'detail' && activeClassId"
+      :class-id="activeClassId"
+      @back="activeClassId = null; classViewMode = 'list'"
       @refresh-list="fetchClasses"
     />
 
@@ -564,6 +575,8 @@ defineExpose({
           </div>
         </template>
       </DataTable>
+
+      <AuditTrailPanel entity-types="TrainingClass,ClassEvaluation" />
 
     </div>
 

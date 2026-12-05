@@ -13,6 +13,7 @@ class TrainingProgram extends Model
         'title',
         'category',
         'description',
+        'materials',
         'passing_grade',
         'duration_hours',
         'is_mandatory',
@@ -70,6 +71,7 @@ class TrainingProgram extends Model
 
     protected $casts = [
         'is_mandatory' => 'boolean',
+        'materials' => 'array',
         'passing_grade' => 'integer',
         'duration_hours' => 'integer',
         'target_participants_count' => 'integer',

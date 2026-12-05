@@ -382,4 +382,78 @@ class AssessmentAndEvaluationFlowTest extends TestCase
         $portalRes->assertStatus(200)
             ->assertJsonStructure(['evaluation_catalog' => ['material', 'instructor', 'committee']]);
     }
+
+    public function test_learner_pwa_join_class_documentation_and_transactions_lifecycle(): void
+    {
+        Storage::fake('public');
+
+        [, , $class] = $this->createProgramAndClass(70);
+        $class->update([
+            'pic_name' => 'Aditya PIC',
+            'documentation_photos' => [
+                ['file_name' => 'class_day1.jpg', 'file_path' => 'documentation/class_day1.jpg'],
+            ],
+        ]);
+        $learner = User::where('role_name', 'Employee / Participant')->firstOrFail();
+
+        Sanctum::actingAs($learner);
+
+        // Self-enroll via Class ID
+        $this->postJson('/api/portal/classes/join', [
+            'class_code' => $class->class_code,
+        ])->assertStatus(201);
+
+        // Duplicate join is rejected
+        $this->postJson('/api/portal/classes/join', [
+            'class_code' => $class->class_code,
+        ])->assertStatus(422);
+
+        // Submit multi-item reimbursement transaction (Meals + Internet)
+        $trxRes = $this->post('/api/portal/transactions', [
+            'class_code' => $class->class_code,
+            'items' => [
+                [
+                    'remarks' => 'Meals',
+                    'amount' => 50000,
+                    'file' => UploadedFile::fake()->create('meals.pdf', 50, 'application/pdf'),
+                ],
+                [
+                    'remarks' => 'Internet',
+                    'amount' => 50000,
+                    'file' => UploadedFile::fake()->create('internet.pdf', 50, 'application/pdf'),
+                ],
+            ],
+        ]);
+        $trxRes->assertStatus(201)
+            ->assertJsonPath('transaction.amount', 100000)
+            ->assertJsonCount(2, 'transaction.items');
+
+        $trxId = $trxRes->json('transaction.id');
+
+        // Edit transaction items while pending
+        $this->post("/api/portal/transactions/{$trxId}/update", [
+            'class_code' => $class->class_code,
+            'items' => [
+                [
+                    'remarks' => 'Transportation',
+                    'amount' => 75000,
+                ],
+            ],
+        ])->assertStatus(200)
+            ->assertJsonPath('transaction.amount', 75000);
+
+        // Portal API exposes documentationPhotos, transactions, availableClasses, and attendance KPIs
+        $portalRes = $this->getJson('/api/portal/learner');
+        $portalRes->assertStatus(200)
+            ->assertJsonStructure([
+                'kpis' => ['attendance_classes_present', 'attendance_overall_pct'],
+                'documentationPhotos',
+                'transactions',
+                'availableClasses',
+            ]);
+
+        // Delete pending transaction
+        $this->deleteJson("/api/portal/transactions/{$trxId}")
+            ->assertStatus(200);
+    }
 }

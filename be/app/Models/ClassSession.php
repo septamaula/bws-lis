@@ -13,24 +13,33 @@ class ClassSession extends Model
 
     protected $fillable = [
         'training_class_id',
+        'training_material_id',
         'session_number',
         'session_name',
         'session_date',
         'start_time',
         'end_time',
         'topic',
+        'day',
         'trainer_name',
         'location_or_url',
     ];
 
     protected $casts = [
+        'training_material_id' => 'integer',
         'session_number' => 'integer',
+        'day' => 'integer',
         'session_date' => 'date',
     ];
 
     public function trainingClass(): BelongsTo
     {
         return $this->belongsTo(TrainingClass::class, 'training_class_id');
+    }
+
+    public function trainingMaterial(): BelongsTo
+    {
+        return $this->belongsTo(TrainingMaterial::class, 'training_material_id');
     }
 
     public function attendances(): HasMany

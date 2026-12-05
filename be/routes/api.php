@@ -6,6 +6,7 @@ use App\Http\Controllers\Api\BiCategoryApiController;
 use App\Http\Controllers\Api\CategoryApiController;
 use App\Http\Controllers\Api\ClassApiController;
 use App\Http\Controllers\Api\DashboardApiController;
+use App\Http\Controllers\Api\EvaluationMasterApiController;
 use App\Http\Controllers\Api\FacilitatorApiController;
 use App\Http\Controllers\Api\FiscalYearApiController;
 use App\Http\Controllers\Api\MemoApiController;
@@ -13,6 +14,7 @@ use App\Http\Controllers\Api\OperationApiController;
 use App\Http\Controllers\Api\ProgramApiController;
 use App\Http\Controllers\Api\TnaApiController;
 use App\Http\Controllers\Api\TrainingLocationApiController;
+use App\Http\Controllers\Api\TrainingMaterialApiController;
 use App\Http\Controllers\Api\UserRbacApiController;
 use Illuminate\Support\Facades\Route;
 
@@ -42,10 +44,15 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Operational Dashboard & Audit Export
     Route::get('/dashboard', [DashboardApiController::class, 'index']);
+    Route::get('/audit-logs', [DashboardApiController::class, 'auditLogs']);
     Route::get('/audit/export', [DashboardApiController::class, 'exportAuditLogs']);
 
     // Mobile PWA Learner Portal Endpoints
     Route::get('/portal/learner', [DashboardApiController::class, 'learnerPortal']);
+    Route::post('/portal/classes/join', [DashboardApiController::class, 'learnerJoinClass']);
+    Route::post('/portal/transactions', [DashboardApiController::class, 'learnerStoreTransaction']);
+    Route::post('/portal/transactions/{id}/update', [DashboardApiController::class, 'learnerUpdateTransaction']);
+    Route::delete('/portal/transactions/{id}', [DashboardApiController::class, 'learnerDeleteTransaction']);
     Route::post('/portal/enrollments/{id}/leave-confirmation', [DashboardApiController::class, 'learnerSubmitLeave']);
     Route::post('/portal/enrollments/{id}/evaluation', [DashboardApiController::class, 'learnerSubmitEvaluation']);
     Route::post('/portal/enrollments/{id}/commitment', [DashboardApiController::class, 'learnerSignCommitment']);
@@ -116,6 +123,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/training-locations/{id}', [TrainingLocationApiController::class, 'update']);
     Route::delete('/training-locations/{id}', [TrainingLocationApiController::class, 'destroy']);
 
+    // Master Training Materials (Master Data Materi Pelatihan)
+    Route::get('/training-materials', [TrainingMaterialApiController::class, 'index']);
+    Route::post('/training-materials', [TrainingMaterialApiController::class, 'store']);
+    Route::get('/training-materials/{id}', [TrainingMaterialApiController::class, 'show']);
+    Route::put('/training-materials/{id}', [TrainingMaterialApiController::class, 'update']);
+    Route::delete('/training-materials/{id}', [TrainingMaterialApiController::class, 'destroy']);
+
     // Class Batch Operations (1 Program to Many Classes), Attendance & Evaluation
     Route::get('/classes', [ClassApiController::class, 'index']);
     Route::get('/classes/{id}', [ClassApiController::class, 'show']);
@@ -141,6 +155,17 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Bank-Wide Learning Evaluations Overview
     Route::get('/evaluations/overview', [ClassApiController::class, 'evaluationsOverview']);
+
+    // Master Evaluasi & Master Kategori Evaluasi
+    Route::get('/evaluation-categories', [EvaluationMasterApiController::class, 'indexCategories']);
+    Route::post('/evaluation-categories', [EvaluationMasterApiController::class, 'storeCategory']);
+    Route::put('/evaluation-categories/{id}', [EvaluationMasterApiController::class, 'updateCategory']);
+    Route::delete('/evaluation-categories/{id}', [EvaluationMasterApiController::class, 'destroyCategory']);
+
+    Route::get('/evaluation-questions', [EvaluationMasterApiController::class, 'indexQuestions']);
+    Route::post('/evaluation-questions', [EvaluationMasterApiController::class, 'storeQuestion']);
+    Route::put('/evaluation-questions/{id}', [EvaluationMasterApiController::class, 'updateQuestion']);
+    Route::delete('/evaluation-questions/{id}', [EvaluationMasterApiController::class, 'destroyQuestion']);
 
     // Financial Vouchers & Dual Control
     Route::post('/transactions', [OperationApiController::class, 'storeTransaction']);
