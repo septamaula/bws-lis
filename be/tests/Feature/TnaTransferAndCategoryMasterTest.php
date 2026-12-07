@@ -176,4 +176,69 @@ class TnaTransferAndCategoryMasterTest extends TestCase
         ]);
         $tnaResp->assertStatus(422);
     }
+
+    public function test_main_category_master_crud_and_inactive_main_blocks_tna(): void
+    {
+        $admin = User::where('email', 'admin@bws.co.id')->firstOrFail();
+        Sanctum::actingAs($admin);
+
+        // 1. Create Main Category
+        $mainResp = $this->postJson('/api/main-categories', [
+            'code' => 'MAIN-DATA-TEST',
+            'name' => 'Data & Analytics',
+            'description' => 'Big Data, BI & AI',
+            'is_active' => true,
+        ]);
+        $mainResp->assertStatus(201)
+            ->assertJsonPath('main_category.name', 'Data & Analytics');
+
+        $mainId = $mainResp->json('main_category.id');
+
+        // 2. Link a Category to this Main Category
+        $catResp = $this->postJson('/api/categories', [
+            'code' => 'CAT-DA-01',
+            'main_category_id' => $mainId,
+            'name' => 'Enterprise Data Engineering',
+            'is_active' => true,
+        ]);
+        $catResp->assertStatus(201)
+            ->assertJsonPath('category.main_category', 'Data & Analytics')
+            ->assertJsonPath('category.main_category_id', $mainId);
+
+        $catId = $catResp->json('category.id');
+
+        // 3. Rename Main Category syncs category string
+        $this->putJson("/api/main-categories/{$mainId}", [
+            'code' => 'MAIN-DATA-TEST',
+            'name' => 'Data & AI',
+        ])->assertStatus(200);
+
+        $this->assertEquals('Data & AI', Category::find($catId)->main_category);
+
+        // 4. Cannot delete Main Category while linked categories exist
+        $this->deleteJson("/api/main-categories/{$mainId}")->assertStatus(422);
+
+        // 5. Deactivating Main Category hides linked Category from active_only and blocks TNA
+        $this->patchJson("/api/main-categories/{$mainId}/toggle-status")
+            ->assertStatus(200)
+            ->assertJsonPath('main_category.is_active', false);
+
+        $activeList = $this->getJson('/api/categories?active_only=1')
+            ->assertStatus(200)
+            ->json('categories');
+        $this->assertFalse(collect($activeList)->contains('id', $catId));
+
+        $this->postJson('/api/tna', [
+            'year' => 2096,
+            'department' => 'Data Division',
+            'items' => [
+                [
+                    'category_id' => $catId,
+                    'category_name' => 'Enterprise Data Engineering',
+                    'recommended_program' => 'Lakehouse Training',
+                    'budget' => 30000000,
+                ],
+            ],
+        ])->assertStatus(422);
+    }
 }

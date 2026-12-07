@@ -70,7 +70,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/tna/{id}/approve', [TnaApiController::class, 'workflowAction']);
     Route::delete('/tna/{id}', [TnaApiController::class, 'destroy']);
 
-    // Master Categories & Sub-Categories (didalam sub ada categorynya)
+    // Master Main Categories, Categories & Sub-Categories
+    Route::get('/main-categories', [CategoryApiController::class, 'indexMainCategories']);
+    Route::post('/main-categories', [CategoryApiController::class, 'storeMainCategory']);
+    Route::put('/main-categories/{id}', [CategoryApiController::class, 'updateMainCategory']);
+    Route::patch('/main-categories/{id}/toggle-status', [CategoryApiController::class, 'toggleMainCategoryStatus']);
+    Route::delete('/main-categories/{id}', [CategoryApiController::class, 'destroyMainCategory']);
+
     Route::get('/categories', [CategoryApiController::class, 'indexCategories']);
     Route::post('/categories', [CategoryApiController::class, 'storeCategory']);
     Route::get('/categories/{id}', [CategoryApiController::class, 'showCategory']);

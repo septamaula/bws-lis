@@ -316,7 +316,7 @@ class TnaApiController extends Controller
      */
     private function findInactiveCategoryInItems(array $items, array $allowedExistingIds = [], array $allowedExistingNames = []): ?string
     {
-        $allCats = Category::all();
+        $allCats = Category::with('mainCategoryRef')->get();
 
         foreach ($items as $item) {
             $catId = $item['category_id'] ?? null;
@@ -326,7 +326,12 @@ class TnaApiController extends Controller
                 ? $allCats->firstWhere('id', (int) $catId)
                 : ($catName ? $allCats->firstWhere('name', $catName) : null);
 
-            if (! $cat || $cat->is_active) {
+            if (! $cat) {
+                continue;
+            }
+
+            $isCategoryActive = (bool) $cat->is_active && (! $cat->mainCategoryRef || (bool) $cat->mainCategoryRef->is_active);
+            if ($isCategoryActive) {
                 continue;
             }
 

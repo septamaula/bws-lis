@@ -364,7 +364,11 @@ const itemColumns = computed(() => [
 ])
 
 const activeCategories = computed(() => {
-  return categories.value.filter(c => c.is_active !== false)
+  return categories.value.filter(c => {
+    const isSelfActive = c.is_active !== false
+    const isMainActive = !c.main_category_id || c.main_category_ref?.is_active !== false
+    return isSelfActive && isMainActive
+  })
 })
 
 function addItemRow() {

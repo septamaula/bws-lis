@@ -35,6 +35,12 @@ const router = createRouter({
       meta: { requiresAuth: true, tab: 'tna', view: 'create' },
     },
     {
+      path: '/tna/main-categories',
+      name: 'tna-main-categories',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'tna', view: 'main_categories' },
+    },
+    {
       path: '/tna/categories',
       name: 'tna-categories',
       component: DashboardView,

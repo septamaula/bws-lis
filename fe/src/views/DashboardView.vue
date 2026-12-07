@@ -173,6 +173,7 @@ function buildUrlFromState() {
   if (tab === 'dashboard') return '/dashboard'
   if (tab === 'tna') {
     if (tnaViewMode.value === 'create') return '/tna/create'
+    if (tnaViewMode.value === 'main_categories') return '/tna/main-categories'
     if (tnaViewMode.value === 'categories') return '/tna/categories'
     if (tnaViewMode.value === 'years') return '/tna/years'
     if (tnaViewMode.value === 'budget_transfer') return '/tna/budget-transfer'
@@ -296,6 +297,7 @@ const currentTabTitle = computed(() => {
   switch (activeTab.value) {
     case 'dashboard': return l('Executive & Operational Dashboard', 'Dasbor Eksekutif & Operasional')
     case 'tna':
+      if (tnaViewMode.value === 'main_categories') return l('Main Category Master (TNA)', 'Master Main Category (TNA)')
       if (tnaViewMode.value === 'categories') return l('Training Categories Master (TNA)', 'Master Kategori Pelatihan (TNA)')
       if (tnaViewMode.value === 'years') return l('Fiscal Years & TNA Status Master', 'Master Tahun Anggaran & Status TNA')
       if (tnaViewMode.value === 'budget_transfer') return l('TNA Budget Transfer Control', 'Modul Transfer Anggaran TNA')
@@ -326,6 +328,7 @@ const currentTabSubtitle = computed(() => {
   switch (activeTab.value) {
     case 'dashboard': return l('Integrated Learning & Development Operations Portal — Bank Woori Saudara', 'Portal Operasional Terpadu Pembelajaran & Pengembangan — Bank Woori Saudara')
     case 'tna':
+      if (tnaViewMode.value === 'main_categories') return l('Manage top-level Main Category groupings (e.g. IT, Operations, Credit, Risk)', 'Kelola pengelompokan induk Main Category (mis. IT, Operasional, Kredit, Risiko)')
       if (tnaViewMode.value === 'categories') return l('Manage competency clusters, training subjects, and banking curriculum standards', 'Kelola rumpun kompetensi, mata pelatihan, dan standar kurikulum perbankan')
       if (tnaViewMode.value === 'years') return l('Manage fiscal budget years, regulatory ceilings, and active cycle statuses', 'Kelola tahun buku anggaran, batas pagu regulator, dan status periode aktif')
       if (tnaViewMode.value === 'budget_transfer') return l('Controlled budget reallocation between Approved & Open TNA training programs with non-negative remaining budget validation', 'Pemindahan pagu anggaran terkendali antar program pada TNA Approved & Open dengan validasi sisa anggaran tidak boleh minus')
@@ -849,6 +852,19 @@ const totalPendingApprovalsForUser = computed(() => {
                       <li class="pt-2 pb-1 px-3 border-t border-gray-100 mt-1 flex items-center justify-between">
                         <span class="text-[10px] font-bold uppercase tracking-wider text-gray-400">{{ $l('Master Data', 'Data Master') }}</span>
                         <span class="w-1.5 h-1.5 rounded-full bg-gray-300"></span>
+                      </li>
+                      <li>
+                        <button
+                          @click="activeTab = 'tna'; tnaViewMode = 'main_categories'"
+                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition"
+                          :class="activeTab === 'tna' && tnaViewMode === 'main_categories' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <span class="flex items-center gap-2">
+                            <Layers class="w-3.5 h-3.5" />
+                            {{ $l('Main Categories', 'Master Main Category') }}
+                          </span>
+                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
+                        </button>
                       </li>
                       <li>
                         <button
@@ -1694,7 +1710,9 @@ const totalPendingApprovalsForUser = computed(() => {
                 @refresh-list="fetchDashboard"
               />
               <CategoryMasterModule
-                v-else-if="tnaViewMode === 'categories'"
+                v-else-if="tnaViewMode === 'categories' || tnaViewMode === 'main_categories'"
+                :initial-tab="tnaViewMode === 'main_categories' ? 'main_categories' : 'categories'"
+                @update:tab="tnaViewMode = $event"
               />
               <YearMasterModule
                 v-else-if="tnaViewMode === 'years'"
