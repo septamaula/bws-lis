@@ -106,4 +106,9 @@ class TnaProposal extends Model
             ->where('module_code', 'tna')
             ->orderBy('id');
     }
+
+    public function budgetTransfers(): HasMany
+    {
+        return $this->hasMany(TnaBudgetTransfer::class, 'tna_proposal_id')->orderByDesc('id');
+    }
 }

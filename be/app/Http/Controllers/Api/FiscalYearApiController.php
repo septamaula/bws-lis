@@ -160,6 +160,36 @@ class FiscalYearApiController extends Controller
     }
 
     /**
+     * Toggle active/inactive status of a non-primary Fiscal Year (AKTIF <-> TUTUP_BUKU).
+     */
+    public function toggleStatus(int $id): JsonResponse
+    {
+        $fiscalYear = FiscalYear::findOrFail($id);
+
+        if ($fiscalYear->is_active && $fiscalYear->status !== 'TUTUP_BUKU') {
+            return response()->json([
+                'message' => 'Tahun buku yang sedang menjadi Tahun Aktif Utama tidak dapat dinonaktifkan sebelum mengaktifkan tahun lain.',
+            ], 422);
+        }
+
+        $old = $fiscalYear->toArray();
+        $newStatus = $fiscalYear->status === 'TUTUP_BUKU' ? 'AKTIF' : 'TUTUP_BUKU';
+
+        $fiscalYear->update([
+            'status' => $newStatus,
+        ]);
+
+        AuditLog::record('FISCAL_YEAR_UPDATED', $fiscalYear, $old, $fiscalYear->fresh()->toArray());
+
+        $label = $newStatus === 'AKTIF' ? 'Aktif' : 'Tidak Aktif (Tutup Buku)';
+
+        return response()->json([
+            'message' => "Status Tahun Anggaran {$fiscalYear->year} berhasil diubah menjadi {$label}.",
+            'fiscalYear' => $fiscalYear->loadCount('tnaProposals'),
+        ]);
+    }
+
+    /**
      * Soft delete Fiscal Year.
      */
     public function destroy(int $id): JsonResponse

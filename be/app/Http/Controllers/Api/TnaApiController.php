@@ -65,7 +65,7 @@ class TnaApiController extends Controller
      */
     public function show(Request $request, int $id): JsonResponse
     {
-        $proposal = TnaProposal::with(['items.category', 'items.subCategory', 'proposer', 'approver', 'approvalHistories.approver', 'fiscalYear'])
+        $proposal = TnaProposal::with(['items.category', 'items.subCategory', 'proposer', 'approver', 'approvalHistories.approver', 'fiscalYear', 'budgetTransfers.transferredBy'])
             ->findOrFail($id);
 
         $tnaModule = ApprovalModule::where('module_code', 'tna')->first();
@@ -164,8 +164,20 @@ class TnaApiController extends Controller
             $attachmentPath = 'attachments/tna/'.uniqid().'_'.preg_replace('/[^A-Za-z0-9_\-\.]/', '', $attachmentName);
         }
 
-        // Find fiscal year
+        // Find fiscal year and ensure it is active/open
         $fiscalYear = FiscalYear::where('year', $year)->first();
+        if ($fiscalYear && $fiscalYear->status === 'TUTUP_BUKU') {
+            return response()->json([
+                'message' => "Tahun Anggaran {$year} berstatus Non-Aktif / Tutup Buku dan tidak dapat dipanggil di usulan TNA.",
+            ], 422);
+        }
+
+        // Validate that no inactive Master Category is used
+        if ($inactiveName = $this->findInactiveCategoryInItems($validated['items'])) {
+            return response()->json([
+                'message' => "Kategori '{$inactiveName}' berstatus Non-Aktif di Master Kategori dan tidak dapat dipilih pada usulan TNA.",
+            ], 422);
+        }
 
         // Hitung total anggaran
         $totalRequested = 0;
@@ -297,6 +309,35 @@ class TnaApiController extends Controller
                 'message' => 'Gagal memproses usulan TNA: '.$e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Check if any item references an inactive Master Category.
+     */
+    private function findInactiveCategoryInItems(array $items, array $allowedExistingIds = [], array $allowedExistingNames = []): ?string
+    {
+        $allCats = Category::all();
+
+        foreach ($items as $item) {
+            $catId = $item['category_id'] ?? null;
+            $catName = $item['category_name'] ?? null;
+
+            $cat = $catId
+                ? $allCats->firstWhere('id', (int) $catId)
+                : ($catName ? $allCats->firstWhere('name', $catName) : null);
+
+            if (! $cat || $cat->is_active) {
+                continue;
+            }
+
+            if (in_array($cat->id, $allowedExistingIds, true) || in_array($cat->name, $allowedExistingNames, true)) {
+                continue;
+            }
+
+            return $cat->name;
+        }
+
+        return null;
     }
 
     /**
@@ -504,6 +545,15 @@ class TnaApiController extends Controller
 
             $oldProposal = $proposal->toArray();
             $isSubmit = $request->boolean('is_submit', false);
+
+            // Reject newly added or newly selected inactive Master Categories
+            $existingCatIds = $proposal->items()->pluck('category_id')->filter()->all();
+            $existingCatNames = $proposal->items()->pluck('category_name')->filter()->all();
+            if ($inactiveName = $this->findInactiveCategoryInItems($validated['items'], $existingCatIds, $existingCatNames)) {
+                return response()->json([
+                    'message' => "Kategori '{$inactiveName}' berstatus Non-Aktif di Master Kategori dan tidak dapat dipanggil di TNA.",
+                ], 422);
+            }
 
             if (isset($validated['department'])) {
                 $proposal->department = $validated['department'];

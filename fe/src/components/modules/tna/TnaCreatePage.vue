@@ -363,11 +363,22 @@ const itemColumns = computed(() => [
   { key: 'action', label: l('Action', 'Aksi'), align: 'center', width: '60px' }
 ])
 
+const activeCategories = computed(() => {
+  return categories.value.filter(c => c.is_active !== false)
+})
+
 function addItemRow() {
-  const firstCat = categories.value[0]
+  const firstCat = activeCategories.value[0]
+  if (!firstCat) {
+    feedback.value = {
+      type: 'error',
+      message: l('No active categories available in Category Master. Please activate at least one category first.', 'Tidak ada kategori aktif di Master Kategori. Harap aktifkan minimal satu kategori terlebih dahulu.')
+    }
+    return
+  }
   form.value.items.push({
-    category_id: firstCat?.id || null,
-    category_name: firstCat?.name || 'Operasional & Layanan Perbankan',
+    category_id: firstCat.id || null,
+    category_name: firstCat.name,
     recommended_program: '',
     budget: 50000000,
     realization_amount: 0
@@ -422,9 +433,17 @@ function loadPreset20Programs() {
     { category_name: 'Kepemimpinan, Manajerial & Budaya Kerja', recommended_program: 'Budaya Kerja Perbankan BWS & Integrity Excellence', budget: 35000000, realization_amount: 0 }
   ]
 
-  // Link category_id automatically from loaded master categories
+  // Filter preset items against active Master Categories and link category_id
+  if (categories.value.length > 0) {
+    const activeNames = new Set(activeCategories.value.map(c => c.name))
+    const filtered = form.value.items.filter(item => activeNames.has(item.category_name))
+    if (filtered.length > 0) {
+      form.value.items = filtered
+    }
+  }
+
   form.value.items.forEach(item => {
-    const matched = categories.value.find(c => c.name === item.category_name)
+    const matched = activeCategories.value.find(c => c.name === item.category_name)
     if (matched) {
       item.category_id = matched.id
     }
@@ -498,9 +517,13 @@ async function loadMasterData() {
 }
 
 const fiscalYearSelectOptions = computed(() => {
-  return fiscalYears.value.map(fy => ({
+  const list = isEditMode.value
+    ? fiscalYears.value
+    : fiscalYears.value.filter(fy => fy.status !== 'TUTUP_BUKU' || Number(fy.year) === Number(form.value.year))
+
+  return list.map(fy => ({
     value: fy.year,
-    label: `${fy.year} — ${fy.status === 'AKTIF' ? l('Active', 'Aktif') : l('Closed', 'Tutup')}`,
+    label: `${fy.year} — ${fy.status === 'AKTIF' ? l('Active', 'Aktif') : (fy.status === 'PERENCANAAN' ? l('Planning', 'Perencanaan') : l('Closed / Inactive', 'Tutup Buku / Non-Aktif'))}`,
     subLabel: fy.status === 'AKTIF' ? l('Current Fiscal Year', 'Tahun Fiskal Berjalan') : `Status: ${fy.status}`
   }))
 })
@@ -511,10 +534,13 @@ const tnaStatusOptions = computed(() => [
 ])
 
 const categorySelectOptions = computed(() => {
-  return categories.value.map(c => ({
+  return activeCategories.value.map(c => ({
     value: c.name,
     label: c.name,
-    subLabel: c.code ? l(`Code: ${c.code}`, `Kode: ${c.code}`) : ''
+    subLabel: [
+      c.main_category ? `${l('Main:', 'Induk:')} ${c.main_category}` : null,
+      c.code ? l(`Code: ${c.code}`, `Kode: ${c.code}`) : null
+    ].filter(Boolean).join(' • ')
   }))
 })
 

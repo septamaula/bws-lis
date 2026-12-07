@@ -13,6 +13,7 @@ use App\Http\Controllers\Api\MemoApiController;
 use App\Http\Controllers\Api\OperationApiController;
 use App\Http\Controllers\Api\ProgramApiController;
 use App\Http\Controllers\Api\TnaApiController;
+use App\Http\Controllers\Api\TnaBudgetTransferApiController;
 use App\Http\Controllers\Api\TrainingLocationApiController;
 use App\Http\Controllers\Api\TrainingMaterialApiController;
 use App\Http\Controllers\Api\UserRbacApiController;
@@ -57,7 +58,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/portal/enrollments/{id}/evaluation', [DashboardApiController::class, 'learnerSubmitEvaluation']);
     Route::post('/portal/enrollments/{id}/commitment', [DashboardApiController::class, 'learnerSignCommitment']);
 
-    // TNA Proposals & Multi-Approval Engine
+    // TNA Proposals, Budget Transfers & Multi-Approval Engine
+    Route::get('/tna/budget-transfers', [TnaBudgetTransferApiController::class, 'index']);
+    Route::post('/tna/budget-transfers', [TnaBudgetTransferApiController::class, 'store']);
     Route::get('/tna', [TnaApiController::class, 'index']);
     Route::get('/tna/{id}', [TnaApiController::class, 'show']);
     Route::post('/tna', [TnaApiController::class, 'store']);
@@ -72,6 +75,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/categories', [CategoryApiController::class, 'storeCategory']);
     Route::get('/categories/{id}', [CategoryApiController::class, 'showCategory']);
     Route::put('/categories/{id}', [CategoryApiController::class, 'updateCategory']);
+    Route::patch('/categories/{id}/toggle-status', [CategoryApiController::class, 'toggleCategoryStatus']);
     Route::delete('/categories/{id}', [CategoryApiController::class, 'destroyCategory']);
 
     Route::get('/sub-categories', [CategoryApiController::class, 'indexSubCategories']);
@@ -86,6 +90,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/fiscal-years/{id}', [FiscalYearApiController::class, 'show']);
     Route::put('/fiscal-years/{id}', [FiscalYearApiController::class, 'update']);
     Route::post('/fiscal-years/{id}/set-active', [FiscalYearApiController::class, 'setActive']);
+    Route::patch('/fiscal-years/{id}/toggle-status', [FiscalYearApiController::class, 'toggleStatus']);
     Route::delete('/fiscal-years/{id}', [FiscalYearApiController::class, 'destroy']);
 
     // Multi-Approval Module Settings

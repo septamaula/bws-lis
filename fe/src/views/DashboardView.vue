@@ -4,6 +4,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
+const baseUrl = import.meta.env.BASE_URL || '/'
 import {
   LayoutGrid,
   Compass,
@@ -51,7 +52,8 @@ import {
   CalendarRange,
   Workflow,
   Users2,
-  FileText
+  FileText,
+  ArrowRightLeft
 } from 'lucide-vue-next'
 
 // Import Modular Components
@@ -70,6 +72,7 @@ import ReportingModule from '@/components/modules/ReportingModule.vue'
 import UserRbacModule from '@/components/modules/UserRbacModule.vue'
 import TnaCreatePage from '@/components/modules/tna/TnaCreatePage.vue'
 import TnaDetailPage from '@/components/modules/tna/TnaDetailPage.vue'
+import TnaBudgetTransferModule from '@/components/modules/tna/TnaBudgetTransferModule.vue'
 import MultiApprovalSettingModule from '@/components/modules/settings/MultiApprovalSettingModule.vue'
 import CategoryMasterModule from '@/components/modules/CategoryMasterModule.vue'
 import YearMasterModule from '@/components/modules/YearMasterModule.vue'
@@ -172,6 +175,7 @@ function buildUrlFromState() {
     if (tnaViewMode.value === 'create') return '/tna/create'
     if (tnaViewMode.value === 'categories') return '/tna/categories'
     if (tnaViewMode.value === 'years') return '/tna/years'
+    if (tnaViewMode.value === 'budget_transfer') return '/tna/budget-transfer'
     if (tnaViewMode.value === 'detail' && selectedTnaProposalId.value) return `/tna/${selectedTnaProposalId.value}`
     if (tnaViewMode.value === 'edit' && selectedTnaProposalId.value) return `/tna/${selectedTnaProposalId.value}/edit`
     return '/tna'
@@ -243,6 +247,11 @@ function openTnaEdit(proposalId) {
   tnaViewMode.value = 'edit'
 }
 
+function openTnaTransfer(proposalId) {
+  selectedTnaProposalId.value = proposalId || null
+  tnaViewMode.value = 'budget_transfer'
+}
+
 function handleTnaCreated(message) {
   flashSuccess.value = message
   if (tnaViewMode.value === 'edit') {
@@ -289,6 +298,7 @@ const currentTabTitle = computed(() => {
     case 'tna':
       if (tnaViewMode.value === 'categories') return l('Training Categories Master (TNA)', 'Master Kategori Pelatihan (TNA)')
       if (tnaViewMode.value === 'years') return l('Fiscal Years & TNA Status Master', 'Master Tahun Anggaran & Status TNA')
+      if (tnaViewMode.value === 'budget_transfer') return l('TNA Budget Transfer Control', 'Modul Transfer Anggaran TNA')
       return l('TNA Directory', 'Daftar TNA')
     case 'program':
       if (programViewMode.value === 'facilitator') return l('Institutions & Facilitators', 'Lembaga & Fasilitator')
@@ -318,6 +328,7 @@ const currentTabSubtitle = computed(() => {
     case 'tna':
       if (tnaViewMode.value === 'categories') return l('Manage competency clusters, training subjects, and banking curriculum standards', 'Kelola rumpun kompetensi, mata pelatihan, dan standar kurikulum perbankan')
       if (tnaViewMode.value === 'years') return l('Manage fiscal budget years, regulatory ceilings, and active cycle statuses', 'Kelola tahun buku anggaran, batas pagu regulator, dan status periode aktif')
+      if (tnaViewMode.value === 'budget_transfer') return l('Controlled budget reallocation between Approved & Open TNA training programs with non-negative remaining budget validation', 'Pemindahan pagu anggaran terkendali antar program pada TNA Approved & Open dengan validasi sisa anggaran tidak boleh minus')
       return l('Division Competency Needs Analysis & Annual Training Budget Proposals — Bank Woori Saudara', 'Perencanaan Kebutuhan Pelatihan & Usulan Anggaran Kompetensi Divisi — Bank Woori Saudara')
     case 'program':
       if (programViewMode.value === 'facilitator') return l('Manage training partner institutions, external vendors, and internal instructors', 'Kelola basis data mitra lembaga pelatihan, vendor eksternal, institusi, dan instruktur')
@@ -581,7 +592,7 @@ const totalPendingApprovalsForUser = computed(() => {
         <!-- Left: Official BWS Logo + LIS Information -->
         <div class="flex items-center gap-3.5 cursor-pointer shrink-0 group relative z-10" @click="activeTab = 'dashboard'">
           <!-- Official Bank Woori Saudara Primary Logo (Resmi) -->
-          <img src="/images/bws-logo-primary.png" alt="Bank Woori Saudara" class="h-8 sm:h-9 w-auto object-contain transition group-hover:scale-105" />
+          <img :src="`${baseUrl}images/bws-logo-primary.png`" alt="Bank Woori Saudara" class="h-8 sm:h-9 w-auto object-contain transition group-hover:scale-105" />
 
           <!-- Divider -->
           <div class="h-7 w-px bg-slate-200 hidden sm:block"></div>
@@ -816,6 +827,19 @@ const totalPendingApprovalsForUser = computed(() => {
                           <span class="flex items-center gap-2">
                             <FolderKanban class="w-3.5 h-3.5" />
                             {{ $l('TNA Directory', 'Daftar TNA') }}
+                          </span>
+                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          @click="activeTab = 'tna'; tnaViewMode = 'budget_transfer'"
+                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition"
+                          :class="activeTab === 'tna' && tnaViewMode === 'budget_transfer' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <span class="flex items-center gap-2">
+                            <ArrowRightLeft class="w-3.5 h-3.5" />
+                            {{ $l('TNA Budget Transfer', 'Transfer Anggaran TNA') }}
                           </span>
                           <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
                         </button>
@@ -1408,6 +1432,14 @@ const totalPendingApprovalsForUser = computed(() => {
             <div v-else-if="activeTab === 'tna'" class="flex items-center gap-2">
               <button
                 v-if="canManageTna && tnaViewMode === 'list'"
+                @click="tnaViewMode = 'budget_transfer'"
+                class="bg-white hover:bg-blue-50 text-[#0067AC] border border-blue-200 px-4 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+              >
+                <ArrowRightLeft class="w-3.5 h-3.5" />
+                <span>{{ $l('Budget Transfer', 'Transfer Anggaran') }}</span>
+              </button>
+              <button
+                v-if="canManageTna && tnaViewMode === 'list'"
                 @click="tnaViewMode = 'create'"
                 class="bg-[#0067AC] hover:bg-[#00528c] text-white px-4 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
               >
@@ -1647,12 +1679,19 @@ const totalPendingApprovalsForUser = computed(() => {
                 @back="tnaViewMode = 'list'"
                 @refresh-list="fetchDashboard"
                 @edit="openTnaEdit"
+                @open-transfer="openTnaTransfer"
               />
               <TnaCreatePage
                 v-else-if="tnaViewMode === 'create' || tnaViewMode === 'edit'"
                 :edit-proposal-id="tnaViewMode === 'edit' ? selectedTnaProposalId : null"
                 @back="tnaViewMode = (tnaViewMode === 'edit' ? 'detail' : 'list')"
                 @created="handleTnaCreated"
+              />
+              <TnaBudgetTransferModule
+                v-else-if="tnaViewMode === 'budget_transfer'"
+                :initial-proposal-id="selectedTnaProposalId"
+                @back="tnaViewMode = 'list'"
+                @refresh-list="fetchDashboard"
               />
               <CategoryMasterModule
                 v-else-if="tnaViewMode === 'categories'"

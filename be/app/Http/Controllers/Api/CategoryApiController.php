@@ -24,12 +24,21 @@ class CategoryApiController extends Controller
             }]);
         }
 
+        if ($request->boolean('active_only')) {
+            $query->where('is_active', true);
+        }
+
+        if ($request->filled('main_category') && $request->input('main_category') !== 'ALL') {
+            $query->where('main_category', $request->input('main_category'));
+        }
+
         if ($request->filled('q')) {
             $q = $request->input('q');
             $query->where(function ($sub) use ($q) {
-                $sub->where('name', 'ilike', "%{$q}%")
-                    ->orWhere('code', 'ilike', "%{$q}%")
-                    ->orWhere('description', 'ilike', "%{$q}%");
+                $sub->where('name', 'like', "%{$q}%")
+                    ->orWhere('code', 'like', "%{$q}%")
+                    ->orWhere('main_category', 'like', "%{$q}%")
+                    ->orWhere('description', 'like', "%{$q}%");
             });
         }
 
@@ -48,6 +57,7 @@ class CategoryApiController extends Controller
     {
         $validated = $request->validate([
             'code' => ['required', 'string', 'max:50', 'unique:categories,code'],
+            'main_category' => ['nullable', 'string', 'max:100'],
             'name' => ['required', 'string', 'max:150'],
             'description' => ['nullable', 'string'],
             'icon' => ['nullable', 'string', 'max:50'],
@@ -58,6 +68,7 @@ class CategoryApiController extends Controller
 
         $category = Category::create([
             'code' => strtoupper($validated['code']),
+            'main_category' => ! empty($validated['main_category']) ? trim($validated['main_category']) : null,
             'name' => $validated['name'],
             'description' => $validated['description'] ?? null,
             'icon' => $validated['icon'] ?? 'Building2',
@@ -97,6 +108,7 @@ class CategoryApiController extends Controller
 
         $validated = $request->validate([
             'code' => ['required', 'string', 'max:50', 'unique:categories,code,'.$category->id],
+            'main_category' => ['nullable', 'string', 'max:100'],
             'name' => ['required', 'string', 'max:150'],
             'description' => ['nullable', 'string'],
             'icon' => ['nullable', 'string', 'max:50'],
@@ -108,6 +120,9 @@ class CategoryApiController extends Controller
         $old = $category->toArray();
         $category->update([
             'code' => strtoupper($validated['code']),
+            'main_category' => array_key_exists('main_category', $validated)
+                ? (! empty($validated['main_category']) ? trim($validated['main_category']) : null)
+                : $category->main_category,
             'name' => $validated['name'],
             'description' => $validated['description'] ?? $category->description,
             'icon' => $validated['icon'] ?? $category->icon,
@@ -120,6 +135,31 @@ class CategoryApiController extends Controller
 
         return response()->json([
             'message' => "Kategori Induk '{$category->name}' berhasil diperbarui.",
+            'category' => $category->loadCount('subCategories'),
+        ]);
+    }
+
+    /**
+     * Toggle active/inactive status of a Category.
+     */
+    public function toggleCategoryStatus(int $id): JsonResponse
+    {
+        $category = Category::findOrFail($id);
+        $oldActive = (bool) $category->is_active;
+        $category->is_active = ! $oldActive;
+        $category->save();
+
+        AuditLog::record(
+            'CATEGORY_STATUS_TOGGLED',
+            $category,
+            ['is_active' => $oldActive],
+            ['is_active' => $category->is_active]
+        );
+
+        $statusLabel = $category->is_active ? 'Aktif' : 'Non-Aktif';
+
+        return response()->json([
+            'message' => "Status kategori '{$category->name}' berhasil diubah menjadi {$statusLabel}.",
             'category' => $category->loadCount('subCategories'),
         ]);
     }

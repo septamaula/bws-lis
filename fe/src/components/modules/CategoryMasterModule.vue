@@ -26,18 +26,30 @@ const feedbackType = ref('success')
 
 const categories = ref([])
 const searchCategory = ref('')
+const filterMainCategory = ref('ALL')
+const filterStatus = ref('ALL')
+const togglingId = ref(null)
 
 // Category Modal
 const showCategoryModal = ref(false)
 const editingCategory = ref(null)
 const categoryForm = ref({
   code: '',
+  main_category: '',
   name: '',
   description: '',
   icon: 'Building2',
   color: '#0067AC',
   is_active: true
 })
+
+const defaultMainCategories = [
+  'IT',
+  'Operasional',
+  'Kredit',
+  'Risiko & Kepatuhan',
+  'Kepemimpinan'
+]
 
 // Delete Modal
 const showDeleteModal = ref(false)
@@ -98,15 +110,37 @@ onMounted(() => {
   fetchData()
 })
 
+const mainCategoryList = computed(() => {
+  const set = new Set(defaultMainCategories)
+  categories.value.forEach(c => {
+    if (c.main_category) set.add(c.main_category)
+  })
+  return Array.from(set)
+})
+
+const mainCategoryFilterOptions = computed(() => [
+  { value: 'ALL', label: l('All Main Categories', 'Semua Main Category') },
+  ...mainCategoryList.value.map(m => ({ value: m, label: m }))
+])
+
 // Computed Filtered Categories
 const filteredCategories = computed(() => {
-  if (!searchCategory.value.trim()) return categories.value
-  const q = searchCategory.value.toLowerCase()
-  return categories.value.filter(c =>
-    c.name?.toLowerCase().includes(q) ||
-    c.code?.toLowerCase().includes(q) ||
-    c.description?.toLowerCase().includes(q)
-  )
+  return categories.value.filter(c => {
+    if (filterMainCategory.value !== 'ALL' && (c.main_category || '') !== filterMainCategory.value) {
+      return false
+    }
+    if (filterStatus.value === 'ACTIVE' && !c.is_active) return false
+    if (filterStatus.value === 'INACTIVE' && c.is_active) return false
+
+    if (!searchCategory.value.trim()) return true
+    const q = searchCategory.value.toLowerCase()
+    return (
+      c.name?.toLowerCase().includes(q) ||
+      c.code?.toLowerCase().includes(q) ||
+      c.main_category?.toLowerCase().includes(q) ||
+      c.description?.toLowerCase().includes(q)
+    )
+  })
 })
 
 // Category Handlers
@@ -114,6 +148,7 @@ function openCreateCategoryModal() {
   editingCategory.value = null
   categoryForm.value = {
     code: 'CAT-' + (categories.value.length + 1).toString().padStart(2, '0'),
+    main_category: '',
     name: '',
     description: '',
     icon: 'Building2',
@@ -127,6 +162,7 @@ function openEditCategoryModal(cat) {
   editingCategory.value = cat
   categoryForm.value = {
     code: cat.code,
+    main_category: cat.main_category || '',
     name: cat.name,
     description: cat.description || '',
     icon: cat.icon || 'Building2',
@@ -134,6 +170,30 @@ function openEditCategoryModal(cat) {
     is_active: cat.is_active ?? true
   }
   showCategoryModal.value = true
+}
+
+async function toggleCategoryStatus(cat) {
+  togglingId.value = cat.id
+  feedbackMsg.value = ''
+  try {
+    const { data } = await apiClient.patch(`/categories/${cat.id}/toggle-status`)
+    const updated = data.category
+    if (updated) {
+      cat.is_active = updated.is_active
+    } else {
+      cat.is_active = !cat.is_active
+    }
+    feedbackType.value = 'success'
+    feedbackMsg.value = data.message || l(
+      `Category '${cat.name}' is now ${cat.is_active ? 'Active' : 'Inactive'}.`,
+      `Status kategori '${cat.name}' diubah menjadi ${cat.is_active ? 'Aktif' : 'Non-Aktif'}.`
+    )
+  } catch (err) {
+    feedbackType.value = 'error'
+    feedbackMsg.value = err.response?.data?.message || l('Failed to toggle category status.', 'Gagal mengubah status kategori.')
+  } finally {
+    togglingId.value = null
+  }
 }
 
 async function submitCategoryForm() {
@@ -236,19 +296,57 @@ async function executeDelete() {
     <!-- Main Card Container: Categories List -->
     <div class="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 space-y-5">
       
-      <!-- Action Bar: Search & Add Button -->
-      <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 border-b border-gray-100 pb-4">
-        <div class="relative flex-1 max-w-md">
-          <Search class="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            v-model="searchCategory"
-            type="text"
-            :placeholder="l('Search category name or code...', 'Cari nama atau kode kategori...')"
-            class="w-full bg-[#F8FAFC] focus:bg-white text-xs text-gray-800 rounded-full pl-9 pr-4 py-2 border border-gray-200 focus:border-[#0067AC] focus:outline-none transition"
-          />
+      <!-- Action Bar: Search, Filters & Add Button -->
+      <div class="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 border-b border-gray-100 pb-4">
+        <div class="flex flex-wrap items-center gap-2.5 flex-1">
+          <div class="relative flex-1 min-w-[200px] max-w-xs">
+            <Search class="w-4 h-4 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              v-model="searchCategory"
+              type="text"
+              :placeholder="l('Search category, main category, or code...', 'Cari nama, main category, atau kode...')"
+              class="w-full bg-[#F8FAFC] focus:bg-white text-xs text-gray-800 rounded-full pl-9 pr-4 py-2 border border-gray-200 focus:border-[#0067AC] focus:outline-none transition"
+            />
+          </div>
+
+          <select
+            v-model="filterMainCategory"
+            class="bg-[#F8FAFC] text-xs font-semibold text-gray-700 rounded-full px-3.5 py-2 border border-gray-200 focus:border-[#0067AC] focus:outline-none cursor-pointer"
+          >
+            <option v-for="opt in mainCategoryFilterOptions" :key="opt.value" :value="opt.value">
+              {{ opt.label }}
+            </option>
+          </select>
+
+          <div class="inline-flex items-center p-0.5 rounded-full bg-[#F8FAFC] border border-gray-200 text-[11px] font-bold">
+            <button
+              type="button"
+              @click="filterStatus = 'ALL'"
+              class="px-3 py-1 rounded-full transition cursor-pointer"
+              :class="filterStatus === 'ALL' ? 'bg-[#0067AC] text-white' : 'text-gray-600 hover:text-gray-900'"
+            >
+              {{ l('All', 'Semua') }}
+            </button>
+            <button
+              type="button"
+              @click="filterStatus = 'ACTIVE'"
+              class="px-3 py-1 rounded-full transition cursor-pointer"
+              :class="filterStatus === 'ACTIVE' ? 'bg-emerald-600 text-white' : 'text-gray-600 hover:text-gray-900'"
+            >
+              {{ l('Active', 'Aktif') }}
+            </button>
+            <button
+              type="button"
+              @click="filterStatus = 'INACTIVE'"
+              class="px-3 py-1 rounded-full transition cursor-pointer"
+              :class="filterStatus === 'INACTIVE' ? 'bg-gray-700 text-white' : 'text-gray-600 hover:text-gray-900'"
+            >
+              {{ l('Inactive', 'Non-Aktif') }}
+            </button>
+          </div>
         </div>
 
-        <div class="flex items-center justify-between sm:justify-end gap-3">
+        <div class="flex items-center justify-between lg:justify-end gap-3 shrink-0">
           <span class="text-xs text-gray-400">{{ l('Total:', 'Total:') }} {{ filteredCategories.length }} {{ l('categories', 'kategori') }}</span>
             <AppButton
             variant="primary"
@@ -268,9 +366,10 @@ async function executeDelete() {
             <tr class="bg-[#F8FAFC] border-b border-gray-200 text-gray-500 font-bold uppercase tracking-wider text-[10px]">
               <th class="py-3 px-4 w-12 text-center">No</th>
               <th class="py-3 px-4 w-28">{{ l('Code', 'Kode') }}</th>
+              <th class="py-3 px-4 w-40">{{ l('Main Category', 'Main Category') }}</th>
               <th class="py-3 px-4">{{ l('Training Category Name', 'Nama Kategori Pelatihan') }}</th>
               <th class="py-3 px-4">{{ l('Competency Target Description', 'Deskripsi Sasaran Kompetensi') }}</th>
-              <th class="py-3 px-4 text-center w-28">{{ l('Status', 'Status') }}</th>
+              <th class="py-3 px-4 text-center w-36">{{ l('Status (TNA)', 'Status (TNA)') }}</th>
               <th class="py-3 px-4 text-center w-24">{{ l('Actions', 'Aksi') }}</th>
             </tr>
           </thead>
@@ -279,10 +378,20 @@ async function executeDelete() {
               v-for="(cat, idx) in filteredCategories"
               :key="cat.id"
               class="hover:bg-blue-50/30 transition group"
+              :class="{ 'opacity-65 bg-gray-50/50': !cat.is_active }"
             >
               <td class="py-3.5 px-4 text-center text-gray-400 font-semibold">{{ idx + 1 }}</td>
               <td class="py-3.5 px-4 font-mono font-bold text-[#0067AC]">
                 {{ cat.code }}
+              </td>
+              <td class="py-3.5 px-4">
+                <span
+                  v-if="cat.main_category"
+                  class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-extrabold bg-[#EBF4FC] text-[#0067AC] border border-blue-200"
+                >
+                  {{ cat.main_category }}
+                </span>
+                <span v-else class="text-gray-400 italic text-[11px]">-</span>
               </td>
               <td class="py-3.5 px-4 font-bold text-gray-900">
                 <div class="flex items-center gap-2.5">
@@ -304,12 +413,21 @@ async function executeDelete() {
                 {{ cat.description || '-' }}
               </td>
               <td class="py-3.5 px-4 text-center">
-                <span
-                  class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase"
-                  :class="cat.is_active ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-gray-100 text-gray-600 border border-gray-200'"
+                <button
+                  type="button"
+                  :disabled="togglingId === cat.id"
+                  @click="toggleCategoryStatus(cat)"
+                  class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase transition cursor-pointer disabled:opacity-50"
+                  :class="cat.is_active
+                    ? 'bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100'
+                    : 'bg-gray-100 text-gray-600 border border-gray-300 hover:bg-gray-200'"
+                  :title="cat.is_active
+                    ? l('Click to deactivate (will not appear in TNA)', 'Klik untuk menonaktifkan (tidak dapat dipanggil di TNA)')
+                    : l('Click to activate (will appear in TNA)', 'Klik untuk mengaktifkan agar dapat dipanggil di TNA')"
                 >
-                  {{ cat.is_active ? l('ACTIVE', 'AKTIF') : l('INACTIVE', 'NON-AKTIF') }}
-                </span>
+                  <span class="w-1.5 h-1.5 rounded-full" :class="cat.is_active ? 'bg-emerald-500' : 'bg-gray-400'"></span>
+                  <span>{{ cat.is_active ? l('ACTIVE', 'AKTIF') : l('INACTIVE', 'NON-AKTIF') }}</span>
+                </button>
               </td>
               <td class="py-3.5 px-4 text-center">
                 <div class="flex items-center justify-center gap-1.5">
@@ -332,7 +450,7 @@ async function executeDelete() {
             </tr>
 
             <tr v-if="filteredCategories.length === 0">
-              <td colspan="6" class="py-8 text-center text-gray-400 italic">
+              <td colspan="7" class="py-8 text-center text-gray-400 italic">
                 {{ loading ? l('Loading category data...', 'Memuat data kategori...') : l('No categories found.', 'Tidak ada kategori ditemukan.') }}
               </td>
             </tr>
@@ -382,6 +500,33 @@ async function executeDelete() {
                 :search-placeholder="l('Search color...', 'Cari warna...')"
                 input-class="bg-[#F8FAFC] rounded-xl px-3 py-2 border-gray-200 font-bold"
               />
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="block font-bold text-gray-700">{{ l('Main Category', 'Main Category (Kategori Induk)') }}</label>
+            <input
+              v-model="categoryForm.main_category"
+              type="text"
+              list="mainCategoryOptionsList"
+              :placeholder="l('e.g. IT, Operasional, Kredit, Risiko & Kepatuhan', 'Contoh: IT, Operasional, Kredit, Risiko & Kepatuhan')"
+              class="w-full bg-[#F8FAFC] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none font-semibold text-gray-800"
+            />
+            <datalist id="mainCategoryOptionsList">
+              <option v-for="m in mainCategoryList" :key="m" :value="m" />
+            </datalist>
+            <div class="flex flex-wrap items-center gap-1.5 pt-0.5">
+              <span class="text-[10px] text-gray-400">{{ l('Quick pick:', 'Pilih cepat:') }}</span>
+              <button
+                v-for="m in mainCategoryList"
+                :key="m"
+                type="button"
+                @click="categoryForm.main_category = m"
+                class="px-2 py-0.5 rounded-full text-[10px] font-bold border transition cursor-pointer"
+                :class="categoryForm.main_category === m ? 'bg-[#0067AC] text-white border-[#0067AC]' : 'bg-gray-50 text-gray-600 border-gray-200 hover:border-[#0067AC]'"
+              >
+                {{ m }}
+              </button>
             </div>
           </div>
 

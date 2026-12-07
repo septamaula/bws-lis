@@ -152,6 +152,19 @@ async function handleSetActive(y) {
   }
 }
 
+async function handleToggleYearStatus(y) {
+  feedbackMsg.value = ''
+  try {
+    const { data } = await apiClient.patch(`/fiscal-years/${y.id}/toggle-status`)
+    feedbackType.value = 'success'
+    feedbackMsg.value = data.message || l('Fiscal year status updated.', 'Status tahun anggaran berhasil diperbarui.')
+    await fetchYears()
+  } catch (err) {
+    feedbackType.value = 'error'
+    feedbackMsg.value = err.response?.data?.message || l('Failed to toggle fiscal year status.', 'Gagal mengubah status tahun anggaran.')
+  }
+}
+
 function confirmDelete(y) {
   yearToDelete.value = y
   showDeleteModal.value = true
@@ -537,11 +550,24 @@ async function executeDelete() {
                   <div class="flex items-center justify-center gap-1.5">
                     <button
                       v-if="!y.is_active"
+                      @click="handleToggleYearStatus(y)"
+                      class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition border cursor-pointer"
+                      :class="y.status === 'TUTUP_BUKU'
+                        ? 'text-emerald-700 border-emerald-200 hover:bg-emerald-50'
+                        : 'text-amber-700 border-amber-200 hover:bg-amber-50'"
+                      :title="y.status === 'TUTUP_BUKU'
+                        ? l('Activate year for TNA usage', 'Aktifkan tahun agar dapat dipilih di TNA')
+                        : l('Deactivate year (cannot be picked in TNA)', 'Nonaktifkan tahun agar tidak dapat dipanggil di TNA')"
+                    >
+                      {{ y.status === 'TUTUP_BUKU' ? l('Enable', 'Aktifkan') : l('Disable', 'Nonaktifkan') }}
+                    </button>
+                    <button
+                      v-if="!y.is_active && y.status !== 'TUTUP_BUKU'"
                       @click="handleSetActive(y)"
-                      class="px-2.5 py-1 rounded-lg text-xs font-bold text-[#0067AC] hover:bg-blue-50 transition border border-blue-200 cursor-pointer"
+                      class="px-2.5 py-1 rounded-lg text-[11px] font-bold text-[#0067AC] hover:bg-blue-50 transition border border-blue-200 cursor-pointer"
                       :title="l('Set as Primary Current Year', 'Jadikan Tahun Berjalan Utama')"
                     >
-                      {{ l('Set Active', 'Aktifkan') }}
+                      {{ l('Set Primary', 'Utama') }}
                     </button>
                     <button
                       @click="openEditModal(y)"

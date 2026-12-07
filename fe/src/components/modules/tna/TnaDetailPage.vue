@@ -16,7 +16,8 @@ import {
   ShieldCheck,
   Building2,
   Printer,
-  Loader2
+  Loader2,
+  ArrowRightLeft
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
@@ -31,7 +32,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['back', 'edit', 'refresh-list'])
+const emit = defineEmits(['back', 'edit', 'refresh-list', 'open-transfer'])
 
 const loading = ref(true)
 const proposal = ref(null)
@@ -176,6 +177,15 @@ async function downloadDocument() {
       @back="emit('back')"
     >
       <template #actions>
+        <button
+          v-if="proposal && proposal.status === 'APPROVED' && proposal.tna_status === 'Aktif'"
+          type="button"
+          @click="emit('open-transfer', proposal.id)"
+          class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-indigo-50 hover:bg-indigo-600 text-indigo-700 hover:text-white border border-indigo-200 font-bold text-xs transition shadow-2xs cursor-pointer"
+        >
+          <ArrowRightLeft class="w-3.5 h-3.5" />
+          <span>{{ $l('Transfer Budget', 'Transfer Anggaran') }}</span>
+        </button>
         <AppButton
           variant="primary"
           icon="edit"
@@ -310,7 +320,15 @@ async function downloadDocument() {
             >
               <div class="flex items-center gap-2">
                 <span class="w-2 h-2 rounded-full bg-[#0067AC]"></span>
-                <span>{{ categoryName }}</span>
+                <div>
+                  <span
+                    v-if="items[0]?.category?.main_category"
+                    class="inline-block text-[9px] font-extrabold uppercase tracking-wider px-1.5 py-0.5 rounded bg-[#EBF4FC] text-[#0067AC] border border-blue-200 mb-0.5"
+                  >
+                    {{ items[0].category.main_category }}
+                  </span>
+                  <span class="block">{{ categoryName }}</span>
+                </div>
               </div>
               <span class="text-[10px] text-gray-400 font-normal block ml-4 mt-0.5">
                 {{ items.length }} {{ $l(items.length === 1 ? 'Training Program' : 'Training Programs', 'Program Pelatihan') }}
