@@ -48,6 +48,7 @@ class TrainingProgram extends Model
         'budget_material',
         'budget_internet',
         'budget_miscellaneous',
+        'bulky_budgets',
         'realization_amount',
         'doc1_path',
         'doc1_name',
@@ -76,6 +77,7 @@ class TrainingProgram extends Model
         'materials' => 'array',
         'target_positions' => 'array',
         'competencies' => 'array',
+        'bulky_budgets' => 'array',
         'passing_grade' => 'integer',
         'duration_hours' => 'integer',
         'target_participants_count' => 'integer',
@@ -150,5 +152,10 @@ class TrainingProgram extends Model
     public function classes(): HasMany
     {
         return $this->hasMany(TrainingClass::class, 'program_id');
+    }
+
+    public function employeeBudgets(): HasMany
+    {
+        return $this->hasMany(ProgramEmployeeBudget::class, 'training_program_id');
     }
 }

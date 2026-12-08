@@ -8,8 +8,10 @@ use App\Models\ApprovalModule;
 use App\Models\AuditLog;
 use App\Models\Competency;
 use App\Models\ProgramBudgetItem;
+use App\Models\ProgramEmployeeBudget;
 use App\Models\ProgramParticipant;
 use App\Models\TrainingProgram;
+use App\Services\ProgramBudgetSyncService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,6 +20,7 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class ProgramApiController extends Controller
 {
+    public function __construct(private readonly ProgramBudgetSyncService $budgetSync) {}
     /**
      * GET /api/programs/next-code
      * Menghasilkan nomor urut Program ID berikutnya per tahun (format: D{YY}_{NNN})
@@ -135,6 +138,22 @@ class ProgramApiController extends Controller
             },
         ])->findOrFail($id);
 
+        $program = $this->budgetSync->recalculateProgramBudgets($program);
+        $program->load([
+            'tnaProposal.items',
+            'tnaItem',
+            'creator',
+            'approver',
+            'budgetItems',
+            'participants',
+            'approvalHistories.approver',
+            'classes' => function ($q) {
+                $q->withCount(['sessions', 'enrollments'])->orderByDesc('id');
+            },
+        ]);
+
+        $employeeBudgetPayload = $this->budgetSync->getEmployeeBudgetPayload($program);
+
         $approvalModule = ApprovalModule::where('module_code', 'program')->first();
         $flowSteps = $approvalModule
             ? $approvalModule->flowSteps()->where('is_active', true)->orderBy('step_order')->get()
@@ -143,6 +162,8 @@ class ProgramApiController extends Controller
         return response()->json([
             'program' => $program,
             'flow_steps' => $flowSteps,
+            'employee_budget_summary' => $employeeBudgetPayload['summary'],
+            'employee_budget_schema' => $employeeBudgetPayload['schema'],
         ]);
     }
 
@@ -373,6 +394,18 @@ class ProgramApiController extends Controller
                 'budget_material' => $bMat,
                 'budget_internet' => $bNet,
                 'budget_miscellaneous' => $bMisc,
+                'bulky_budgets' => [
+                    'budget_fee_facilitator' => $bFee,
+                    'budget_meals' => $bMeals,
+                    'budget_hotel' => $bHotel,
+                    'budget_meeting_package' => $bMeet,
+                    'budget_transportation' => $bTrans,
+                    'budget_business_trip' => $bTrip,
+                    'budget_reward' => $bReward,
+                    'budget_material' => $bMat,
+                    'budget_internet' => $bNet,
+                    'budget_miscellaneous' => $bMisc,
+                ],
                 'total_budget' => $totalBudget,
                 'realization_amount' => $validated['realization_amount'] ?? 0,
                 'status' => $status,
@@ -397,6 +430,7 @@ class ProgramApiController extends Controller
                     'unit' => $item['unit'] ?? 'Paket',
                     'unit_price' => $unitPrice,
                     'subtotal' => $subtotal,
+                    'bulky_amount' => $subtotal,
                     'notes' => $item['notes'] ?? null,
                 ]);
             }
@@ -534,6 +568,7 @@ class ProgramApiController extends Controller
             'is_submit' => 'nullable|boolean',
             'has_custom_budget' => 'nullable',
             'budget_items' => 'nullable|array',
+            'budget_items.*.id' => 'nullable|integer',
             'budget_items.*.item_type' => 'nullable|string',
             'budget_items.*.description' => 'nullable|string',
             'budget_items.*.quantity' => 'nullable|numeric|min:0',
@@ -689,7 +724,7 @@ class ProgramApiController extends Controller
                 $program->competencies = $this->sanitizeCompetencies($validated['competencies'] ?? []);
             }
 
-            // Handle 10 budget fields if provided
+            // Handle 10 bulky budget fields on Tab 1 if provided
             $bFields = [
                 'budget_fee_facilitator',
                 'budget_meals',
@@ -702,60 +737,69 @@ class ProgramApiController extends Controller
                 'budget_internet',
                 'budget_miscellaneous',
             ];
+            $bulkyMap = is_array($program->bulky_budgets) ? $program->bulky_budgets : [];
+            $bulkyChanged = false;
             foreach ($bFields as $f) {
+                if (! array_key_exists($f, $bulkyMap)) {
+                    $bulkyMap[$f] = (float) ($program->$f ?? 0);
+                }
                 if ($request->has($f)) {
-                    $program->$f = (float) $request->input($f, 0);
+                    $val = (float) $request->input($f, 0);
+                    $bulkyMap[$f] = $val;
+                    $program->$f = $val;
+                    $bulkyChanged = true;
                 }
             }
+            if ($bulkyChanged || $program->bulky_budgets === null) {
+                $program->bulky_budgets = $bulkyMap;
+            }
 
-            // Hitung ulang RAB jika diberikan (atau jika has_custom_budget dikirim)
+            // Update Additional Costs (preserving IDs so employee budgets stay linked; remove deleted ones)
             if ($request->has('has_custom_budget') || isset($validated['budget_items'])) {
-                $program->budgetItems()->delete();
                 $items = $this->sanitizeBudgetItems($validated['budget_items'] ?? []);
-                $customSum = 0;
+                $keptIds = [];
                 foreach ($items as $item) {
                     $qty = (float) ($item['quantity'] ?? 1);
                     $unitPrice = (float) ($item['unit_price'] ?? 0);
-                    $subtotal = (float) ($item['subtotal'] ?? ($qty * $unitPrice));
-                    $customSum += $subtotal;
+                    $bulkySubtotal = (float) ($item['subtotal'] ?? ($qty * $unitPrice));
+                    $existingId = ! empty($item['id']) ? (int) $item['id'] : null;
 
-                    ProgramBudgetItem::create([
-                        'training_program_id' => $program->id,
-                        'item_type' => $item['item_type'] ?? 'OTHER',
-                        'description' => $item['description'] ?? 'Komponen Biaya',
-                        'quantity' => $qty,
-                        'unit' => $item['unit'] ?? 'Paket',
-                        'unit_price' => $unitPrice,
-                        'subtotal' => $subtotal,
-                        'notes' => $item['notes'] ?? null,
-                    ]);
+                    $existingItem = $existingId
+                        ? ProgramBudgetItem::where('training_program_id', $program->id)->find($existingId)
+                        : null;
+
+                    if ($existingItem) {
+                        $existingItem->update([
+                            'item_type' => $item['item_type'] ?? 'OTHER',
+                            'description' => $item['description'] ?? 'Komponen Biaya',
+                            'quantity' => $qty,
+                            'unit' => $item['unit'] ?? 'Paket',
+                            'unit_price' => $unitPrice,
+                            'bulky_amount' => $bulkySubtotal,
+                            'notes' => $item['notes'] ?? null,
+                        ]);
+                        $keptIds[] = $existingItem->id;
+                    } else {
+                        $createdItem = ProgramBudgetItem::create([
+                            'training_program_id' => $program->id,
+                            'item_type' => $item['item_type'] ?? 'OTHER',
+                            'description' => $item['description'] ?? 'Komponen Biaya',
+                            'quantity' => $qty,
+                            'unit' => $item['unit'] ?? 'Paket',
+                            'unit_price' => $unitPrice,
+                            'subtotal' => $bulkySubtotal,
+                            'bulky_amount' => $bulkySubtotal,
+                            'notes' => $item['notes'] ?? null,
+                        ]);
+                        $keptIds[] = $createdItem->id;
+                    }
                 }
 
-                $sum10 = (float) $program->budget_fee_facilitator +
-                    (float) $program->budget_meals +
-                    (float) $program->budget_hotel +
-                    (float) $program->budget_meeting_package +
-                    (float) $program->budget_transportation +
-                    (float) $program->budget_business_trip +
-                    (float) $program->budget_reward +
-                    (float) $program->budget_material +
-                    (float) $program->budget_internet +
-                    (float) $program->budget_miscellaneous;
-
-                $program->total_budget = $sum10 + $customSum;
-            } else {
-                $sum10 = (float) $program->budget_fee_facilitator +
-                    (float) $program->budget_meals +
-                    (float) $program->budget_hotel +
-                    (float) $program->budget_meeting_package +
-                    (float) $program->budget_transportation +
-                    (float) $program->budget_business_trip +
-                    (float) $program->budget_reward +
-                    (float) $program->budget_material +
-                    (float) $program->budget_internet +
-                    (float) $program->budget_miscellaneous;
-                $customSum = $program->budgetItems()->where('item_type', 'OTHER')->sum('subtotal');
-                $program->total_budget = $sum10 + $customSum;
+                if (empty($keptIds)) {
+                    $program->budgetItems()->delete();
+                } else {
+                    $program->budgetItems()->whereNotIn('id', $keptIds)->delete();
+                }
             }
 
             // Perbarui peserta jika diberikan
@@ -810,19 +854,18 @@ class ProgramApiController extends Controller
 
             $program->save();
 
-            AuditLog::record('UPDATE_TRAINING_PROGRAM', $program, $oldProgram, $program->fresh()->toArray());
+            $freshProgram = $this->budgetSync->recalculateProgramBudgets($program);
+            $empPayload = $this->budgetSync->getEmployeeBudgetPayload($freshProgram);
+
+            AuditLog::record('UPDATE_TRAINING_PROGRAM', $freshProgram, $oldProgram, $freshProgram->toArray());
 
             DB::commit();
 
             return response()->json([
-                'message' => "Program {$program->program_code} berhasil diperbarui.",
-                'program' => $program->fresh([
-                    'tnaProposal',
-                    'tnaItem',
-                    'budgetItems',
-                    'participants',
-                    'classes' => fn ($q) => $q->withCount(['sessions', 'enrollments'])->orderByDesc('id'),
-                ]),
+                'message' => "Program {$freshProgram->program_code} berhasil diperbarui.",
+                'program' => $freshProgram,
+                'employee_budget_summary' => $empPayload['summary'],
+                'employee_budget_schema' => $empPayload['schema'],
             ]);
         } catch (\Throwable $e) {
             DB::rollBack();
@@ -1037,6 +1080,97 @@ class ProgramApiController extends Controller
         return response()->json([
             'message' => "Program kerja {$code} berhasil dihapus.",
         ]);
+    }
+
+    /**
+     * GET /api/programs/{id}/employee-budgets
+     * Daftar alokasi anggaran per karyawan per batch kelas & ringkasan komposisi Bulky vs Per-Karyawan
+     */
+    public function getEmployeeBudgets(int $id): JsonResponse
+    {
+        $program = TrainingProgram::findOrFail($id);
+
+        return response()->json($this->budgetSync->getEmployeeBudgetPayload($program));
+    }
+
+    /**
+     * PUT /api/programs/{id}/employee-budgets
+     * Simpan anggaran per karyawan per batch kelas dan hitung ulang summary RAB Program (Tab 1)
+     */
+    public function saveEmployeeBudgets(Request $request, int $id): JsonResponse
+    {
+        $program = TrainingProgram::findOrFail($id);
+
+        $validated = $request->validate([
+            'rows' => 'required|array',
+            'rows.*.class_enrollment_id' => 'required|integer|exists:class_enrollments,id',
+            'rows.*.budgets' => 'required|array',
+        ]);
+
+        $schema = collect($this->budgetSync->getBudgetSchema($program))->keyBy('key');
+        $enrollments = \App\Models\ClassEnrollment::whereIn('training_class_id', $program->classes()->pluck('id'))
+            ->get()
+            ->keyBy('id');
+
+        DB::transaction(function () use ($program, $validated, $schema, $enrollments) {
+            foreach ($validated['rows'] as $row) {
+                $enrollId = (int) $row['class_enrollment_id'];
+                $enrollment = $enrollments->get($enrollId);
+                if (! $enrollment) {
+                    continue;
+                }
+
+                $karyawanId = null;
+                if (! empty($enrollment->nik)) {
+                    $karyawanId = \App\Models\Karyawan::where('nik', $enrollment->nik)->value('karyawan_id');
+                }
+
+                foreach ($row['budgets'] as $budgetKey => $rawAmount) {
+                    if (! $schema->has($budgetKey)) {
+                        continue;
+                    }
+                    $colMeta = $schema->get($budgetKey);
+                    $amount = max(0, (float) ($rawAmount ?? 0));
+
+                    if ($amount <= 0) {
+                        ProgramEmployeeBudget::where('class_enrollment_id', $enrollId)
+                            ->where('budget_key', $budgetKey)
+                            ->delete();
+                    } else {
+                        ProgramEmployeeBudget::updateOrCreate(
+                            [
+                                'class_enrollment_id' => $enrollId,
+                                'budget_key' => $budgetKey,
+                            ],
+                            [
+                                'training_program_id' => $program->id,
+                                'training_class_id' => $enrollment->training_class_id,
+                                'karyawan_id' => $karyawanId,
+                                'nik' => $enrollment->nik,
+                                'employee_name' => $enrollment->participant_name ?: ($enrollment->nik ?? 'Peserta'),
+                                'program_budget_item_id' => $colMeta['program_budget_item_id'] ?? null,
+                                'amount' => $amount,
+                            ]
+                        );
+                    }
+                }
+            }
+        });
+
+        $freshProgram = $this->budgetSync->recalculateProgramBudgets($program);
+        $payload = $this->budgetSync->getEmployeeBudgetPayload($freshProgram);
+
+        AuditLog::record('UPDATE_PROGRAM_EMPLOYEE_BUDGETS', $freshProgram, null, [
+            'program_code' => $freshProgram->program_code,
+            'bulky_total' => $payload['summary']['bulky_total'],
+            'employee_total' => $payload['summary']['employee_total'],
+            'grand_total' => $payload['summary']['grand_total'],
+        ]);
+
+        return response()->json(array_merge($payload, [
+            'message' => 'Anggaran per karyawan berhasil disimpan dan dirangkum ke RAB program.',
+            'program' => $freshProgram,
+        ]));
     }
 
     /**

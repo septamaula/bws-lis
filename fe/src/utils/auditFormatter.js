@@ -39,6 +39,7 @@ const ACTION_LABELS = {
   // Program
   CREATE_TRAINING_PROGRAM: { id: 'Membuat Program Pelatihan', en: 'Created Training Program', tone: 'emerald' },
   UPDATE_TRAINING_PROGRAM: { id: 'Mengubah Program Pelatihan', en: 'Updated Training Program', tone: 'blue' },
+  UPDATE_PROGRAM_EMPLOYEE_BUDGETS: { id: 'Mengatur Budget Per Karyawan Program', en: 'Updated Program Employee Budgets', tone: 'emerald' },
   DELETE_TRAINING_PROGRAM: { id: 'Menghapus Program Pelatihan', en: 'Deleted Training Program', tone: 'rose' },
   WORKFLOW_APPROVE_PROGRAM: { id: 'Menyetujui Program Pelatihan', en: 'Approved Training Program', tone: 'emerald' },
   WORKFLOW_REJECT_PROGRAM: { id: 'Menolak Program Pelatihan', en: 'Rejected Training Program', tone: 'rose' },

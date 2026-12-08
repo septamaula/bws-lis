@@ -34,6 +34,7 @@ import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 import ProgramClassTab from './ProgramClassTab.vue'
+import ProgramEmployeeBudgetTab from './ProgramEmployeeBudgetTab.vue'
 
 const { l, locale } = useI18n()
 
@@ -47,7 +48,14 @@ const props = defineProps({
 const emit = defineEmits(['back', 'refresh-list', 'edit', 'open-class-create', 'open-class-detail'])
 const auth = useAuthStore()
 
-const activeDetailTab = ref('info') // 'info' | 'class'
+const activeDetailTab = ref('info') // 'info' | 'class' | 'employee_budget'
+const employeeBudgetSummary = ref({
+  bulky_total: 0,
+  employee_total: 0,
+  grand_total: 0,
+  per_key: {}
+})
+const employeeBudgetRefreshKey = ref(0)
 const loading = ref(true)
 const program = ref(null)
 const flowSteps = ref([])
@@ -97,6 +105,10 @@ async function fetchProgramDetail() {
     const { data } = await apiClient.get(`/programs/${props.programId}`)
     program.value = data.program
     flowSteps.value = data.flow_steps || []
+    if (data.employee_budget_summary) {
+      employeeBudgetSummary.value = data.employee_budget_summary
+    }
+    employeeBudgetRefreshKey.value++
   } catch (err) {
     actionFeedback.value = {
       type: 'error',
@@ -104,6 +116,15 @@ async function fetchProgramDetail() {
     }
   } finally {
     loading.value = false
+  }
+}
+
+function onEmployeeBudgetUpdated(payload) {
+  if (payload?.program) {
+    program.value = payload.program
+  }
+  if (payload?.summary) {
+    employeeBudgetSummary.value = payload.summary
   }
 }
 
@@ -364,6 +385,16 @@ onMounted(() => {
             {{ program.classes?.length || 0 }}
           </span>
         </button>
+
+        <button
+          type="button"
+          @click="activeDetailTab = 'employee_budget'"
+          class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+          :class="activeDetailTab === 'employee_budget' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'"
+        >
+          <Wallet class="w-3.5 h-3.5" />
+          <span>{{ $l('Employee Budget', 'Budget per Karyawan') }}</span>
+        </button>
       </div>
 
       <!-- TAB 2: CLASS MANAGEMENT (Multiple classes + student quotas inside Program View) -->
@@ -372,6 +403,14 @@ onMounted(() => {
         :program="program"
         @refresh-program="fetchProgramDetail"
         @open-class-detail="(id) => emit('open-class-detail', id)"
+      />
+
+      <!-- TAB 3: BUDGET PER KARYAWAN -->
+      <ProgramEmployeeBudgetTab
+        v-else-if="activeDetailTab === 'employee_budget'"
+        :program-id="programId"
+        :refresh-key="employeeBudgetRefreshKey"
+        @budget-updated="onEmployeeBudgetUpdated"
       />
 
       <!-- TAB 1: PROGRAM DETAILS, TARGET JABATAN, KOMPETENSI & RAB -->
@@ -654,14 +693,19 @@ onMounted(() => {
 
       <!-- BUDGET BREAKDOWN (RAB) -->
       <div v-if="standardBudgetSum > 0 || program.total_budget > 0" class="bg-white rounded-3xl p-6 sm:p-7 border border-gray-100 shadow-2xs space-y-4">
-        <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between border-b border-gray-100 pb-3 gap-2">
           <div class="flex items-center gap-2">
             <Wallet class="w-4 h-4 text-[#0067AC]" />
             <h2 class="text-sm font-bold text-gray-900">{{ $l('Budget Plan Breakdown (RAB)', 'Rencana Anggaran Biaya (RAB)') }}</h2>
           </div>
-          <span class="text-xs font-mono font-bold text-[#0067AC]">
-            {{ (program.budget_items && program.budget_items.length > 0) ? $l('Standard Subtotal: ', 'Subtotal Standar: ') : $l('Total: ', 'Total: ') }}{{ formatRupiah(standardBudgetSum) }}
-          </span>
+          <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
+            <span v-if="Number(employeeBudgetSummary.employee_total || 0) > 0" class="px-2.5 py-0.5 rounded-full bg-blue-50 text-[#0067AC] border border-blue-200 font-bold">
+              {{ $l('Bulky:', 'Bulky:') }} {{ formatRupiah(employeeBudgetSummary.bulky_total) }} + {{ $l('Employees:', 'Per Karyawan:') }} {{ formatRupiah(employeeBudgetSummary.employee_total) }}
+            </span>
+            <span class="font-bold text-[#0067AC]">
+              {{ (program.budget_items && program.budget_items.length > 0) ? $l('Standard Subtotal: ', 'Subtotal Standar: ') : $l('Total: ', 'Total: ') }}{{ formatRupiah(standardBudgetSum) }}
+            </span>
+          </div>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">

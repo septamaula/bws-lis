@@ -33,6 +33,7 @@ import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
 import ProgramClassTab from './ProgramClassTab.vue'
+import ProgramEmployeeBudgetTab from './ProgramEmployeeBudgetTab.vue'
 
 const { l, t } = useI18n()
 
@@ -47,8 +48,15 @@ const emit = defineEmits(['back', 'created', 'open-class-detail'])
 const auth = useAuthStore()
 
 const isEditMode = computed(() => !!props.editProgramId)
-const activeEditTab = ref('info') // 'info' | 'class' (when in Edit mode)
+const activeEditTab = ref('info') // 'info' | 'class' | 'employee_budget'
 const loadedProgram = ref(null)
+const employeeBudgetSummary = ref({
+  bulky_total: 0,
+  employee_total: 0,
+  grand_total: 0,
+  per_key: {}
+})
+const employeeBudgetRefreshKey = ref(0)
 const loadingInit = ref(true)
 const isSubmitting = ref(false)
 const feedback = ref({ type: '', message: '' })
@@ -195,9 +203,26 @@ async function refreshLoadedProgram() {
   try {
     const { data } = await apiClient.get(`/programs/${props.editProgramId}`)
     loadedProgram.value = data.program || null
+    if (data.employee_budget_summary) {
+      employeeBudgetSummary.value = data.employee_budget_summary
+    }
+    employeeBudgetRefreshKey.value++
   } catch {
     // non-fatal
   }
+}
+
+function onEmployeeBudgetUpdated(payload) {
+  if (payload?.program) {
+    loadedProgram.value = payload.program
+  }
+  if (payload?.summary) {
+    employeeBudgetSummary.value = payload.summary
+  }
+}
+
+function empAmountForKey(key) {
+  return Number(employeeBudgetSummary.value?.per_key?.[key]?.employee || 0)
 }
 
 // Program Materials (Kode Materi auto-filled & editable, Materi dropdown, Hari numeric integer)
@@ -249,6 +274,7 @@ function normalizeDayValue(row) {
 function addCustomBudgetItem() {
   customBudgetItems.value.push({
     id: Date.now() + Math.random(),
+    dbId: null,
     name: '',
     amount: 0,
     notes: ''
@@ -259,7 +285,7 @@ function removeCustomBudgetItem(idx) {
   customBudgetItems.value.splice(idx, 1)
 }
 
-// 10 Standard Budget Sum
+// 10 Standard Budget Sum (Bulky on Tab 1)
 const standard10BudgetSum = computed(() => {
   const b = form.value
   return (
@@ -276,14 +302,24 @@ const standard10BudgetSum = computed(() => {
   )
 })
 
-// Custom Additional Budget Sum
+// Custom Additional Budget Sum (Bulky on Tab 1)
 const customBudgetSum = computed(() => {
   return customBudgetItems.value.reduce((acc, item) => acc + Number(item.amount || 0), 0)
 })
 
-// Total Budget Calculation (10 Standard Items + Fleksibel Custom Items)
+// Bulky Subtotal on Tab 1
 const totalBudgetCalculated = computed(() => {
   return standard10BudgetSum.value + customBudgetSum.value
+})
+
+// Per-Employee Budget Sum from Tab 3
+const totalEmployeeBudgetSum = computed(() => {
+  return Number(employeeBudgetSummary.value?.employee_total || 0)
+})
+
+// Combined Grand Total (Tab 1 Bulky + Tab 3 Per-Employee)
+const grandTotalBudgetSummary = computed(() => {
+  return totalBudgetCalculated.value + totalEmployeeBudgetSum.value
 })
 
 // Options list
@@ -519,6 +555,9 @@ async function loadData() {
       const { data } = await apiClient.get(`/programs/${props.editProgramId}`)
       const p = data.program
       loadedProgram.value = p
+      if (data.employee_budget_summary) {
+        employeeBudgetSummary.value = data.employee_budget_summary
+      }
       form.value.tna_proposal_id = p.tna_proposal_id || null
       form.value.tna_item_id = p.tna_item_id || null
       form.value.program_code = p.program_code || ''
@@ -537,16 +576,17 @@ async function loadData() {
       form.value.notes = p.notes || ''
       form.value.approval_scenario = p.approval_scenario || (p.total_budget > 0 ? 'WITH_BUDGET' : 'WITHOUT_BUDGET')
 
-      form.value.budget_fee_facilitator = Number(p.budget_fee_facilitator || 0)
-      form.value.budget_meals = Number(p.budget_meals || 0)
-      form.value.budget_hotel = Number(p.budget_hotel || 0)
-      form.value.budget_meeting_package = Number(p.budget_meeting_package || 0)
-      form.value.budget_transportation = Number(p.budget_transportation || 0)
-      form.value.budget_business_trip = Number(p.budget_business_trip || 0)
-      form.value.budget_reward = Number(p.budget_reward || 0)
-      form.value.budget_material = Number(p.budget_material || 0)
-      form.value.budget_internet = Number(p.budget_internet || 0)
-      form.value.budget_miscellaneous = Number(p.budget_miscellaneous || 0)
+      const bb = p.bulky_budgets || {}
+      form.value.budget_fee_facilitator = Number(bb.budget_fee_facilitator ?? p.budget_fee_facilitator ?? 0)
+      form.value.budget_meals = Number(bb.budget_meals ?? p.budget_meals ?? 0)
+      form.value.budget_hotel = Number(bb.budget_hotel ?? p.budget_hotel ?? 0)
+      form.value.budget_meeting_package = Number(bb.budget_meeting_package ?? p.budget_meeting_package ?? 0)
+      form.value.budget_transportation = Number(bb.budget_transportation ?? p.budget_transportation ?? 0)
+      form.value.budget_business_trip = Number(bb.budget_business_trip ?? p.budget_business_trip ?? 0)
+      form.value.budget_reward = Number(bb.budget_reward ?? p.budget_reward ?? 0)
+      form.value.budget_material = Number(bb.budget_material ?? p.budget_material ?? 0)
+      form.value.budget_internet = Number(bb.budget_internet ?? p.budget_internet ?? 0)
+      form.value.budget_miscellaneous = Number(bb.budget_miscellaneous ?? p.budget_miscellaneous ?? 0)
 
       if (p.doc1_name) existingDoc1.value = p.doc1_name
       if (p.doc2_name) existingDoc2.value = p.doc2_name
@@ -556,8 +596,9 @@ async function loadData() {
           .filter(bi => bi.item_type === 'OTHER' || !bi.item_type)
           .map(bi => ({
             id: bi.id || Date.now() + Math.random(),
+            dbId: bi.id || null,
             name: bi.description || '',
-            amount: Number(bi.subtotal || (bi.quantity * bi.unit_price) || 0),
+            amount: Number(bi.bulky_amount ?? bi.subtotal ?? (bi.quantity * bi.unit_price) ?? 0),
             notes: bi.notes || ''
           }))
       }
@@ -704,6 +745,7 @@ async function submitProgram() {
       item => String(item.name || '').trim() !== '' && Number(item.amount) > 0
     )
     validCustomItems.forEach((item, idx) => {
+      if (item.dbId) formData.append(`budget_items[${idx}][id]`, String(item.dbId))
       formData.append(`budget_items[${idx}][item_type]`, 'OTHER')
       formData.append(`budget_items[${idx}][description]`, String(item.name).trim())
       formData.append(`budget_items[${idx}][quantity]`, '1')
@@ -745,6 +787,11 @@ async function submitProgram() {
       if (res.data.program) {
         const p = res.data.program
         loadedProgram.value = p
+        if (res.data.employee_budget_summary) {
+          employeeBudgetSummary.value = res.data.employee_budget_summary
+        }
+        employeeBudgetRefreshKey.value++
+
         form.value.tna_proposal_id = p.tna_proposal_id || null
         form.value.tna_item_id = p.tna_item_id || null
         form.value.program_code = p.program_code || form.value.program_code
@@ -763,6 +810,18 @@ async function submitProgram() {
         form.value.notes = p.notes || ''
         form.value.approval_scenario = p.approval_scenario || form.value.approval_scenario
 
+        const bb = p.bulky_budgets || {}
+        form.value.budget_fee_facilitator = Number(bb.budget_fee_facilitator ?? p.budget_fee_facilitator ?? 0)
+        form.value.budget_meals = Number(bb.budget_meals ?? p.budget_meals ?? 0)
+        form.value.budget_hotel = Number(bb.budget_hotel ?? p.budget_hotel ?? 0)
+        form.value.budget_meeting_package = Number(bb.budget_meeting_package ?? p.budget_meeting_package ?? 0)
+        form.value.budget_transportation = Number(bb.budget_transportation ?? p.budget_transportation ?? 0)
+        form.value.budget_business_trip = Number(bb.budget_business_trip ?? p.budget_business_trip ?? 0)
+        form.value.budget_reward = Number(bb.budget_reward ?? p.budget_reward ?? 0)
+        form.value.budget_material = Number(bb.budget_material ?? p.budget_material ?? 0)
+        form.value.budget_internet = Number(bb.budget_internet ?? p.budget_internet ?? 0)
+        form.value.budget_miscellaneous = Number(bb.budget_miscellaneous ?? p.budget_miscellaneous ?? 0)
+
         selectedPositions.value = Array.isArray(p.target_positions) ? [...p.target_positions] : []
         selectedCompetencies.value = Array.isArray(p.competencies) ? p.competencies.map(c => ({ ...c })) : []
 
@@ -771,8 +830,9 @@ async function submitProgram() {
             .filter(bi => bi.item_type === 'OTHER' || !bi.item_type)
             .map(bi => ({
               id: bi.id || Date.now() + Math.random(),
+              dbId: bi.id || null,
               name: bi.description || '',
-              amount: Number(bi.subtotal || (bi.quantity * bi.unit_price) || 0),
+              amount: Number(bi.bulky_amount ?? bi.subtotal ?? (bi.quantity * bi.unit_price) ?? 0),
               notes: bi.notes || ''
             }))
         }
@@ -858,6 +918,23 @@ async function submitProgram() {
           {{ loadedProgram?.classes?.length || 0 }}
         </span>
       </button>
+
+      <button
+        type="button"
+        @click="activeEditTab = 'employee_budget'"
+        class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+        :class="activeEditTab === 'employee_budget' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'"
+      >
+        <Wallet class="w-3.5 h-3.5" />
+        <span>{{ $l('Employee Budget', 'Budget per Karyawan') }}</span>
+        <span
+          v-if="totalEmployeeBudgetSum > 0"
+          class="px-1.5 py-0.5 rounded-full text-[10px] font-mono"
+          :class="activeEditTab === 'employee_budget' ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700'"
+        >
+          {{ formatRupiah(totalEmployeeBudgetSum) }}
+        </span>
+      </button>
     </div>
 
     <!-- TAB 2 (Edit Mode): Class Management inside Program -->
@@ -866,6 +943,14 @@ async function submitProgram() {
       :program="loadedProgram"
       @refresh-program="refreshLoadedProgram"
       @open-class-detail="(id) => emit('open-class-detail', id)"
+    />
+
+    <!-- TAB 3 (Edit Mode): Per-Employee Budget inside Program -->
+    <ProgramEmployeeBudgetTab
+      v-else-if="isEditMode && activeEditTab === 'employee_budget' && loadedProgram"
+      :program-id="editProgramId"
+      :refresh-key="employeeBudgetRefreshKey"
+      @budget-updated="onEmployeeBudgetUpdated"
     />
 
     <!-- MAIN FORM: Create/View/Edit Program -->
@@ -1331,7 +1416,10 @@ async function submitProgram() {
             </div>
             <div class="text-right">
               <span class="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">{{ $l('Total Budget (RAB)', 'Total Anggaran (RAB)') }}</span>
-              <span class="text-base font-extrabold font-mono text-[#0067AC]">{{ formatRupiah(totalBudgetCalculated) }}</span>
+              <span class="text-base font-extrabold font-mono text-[#0067AC]">{{ formatRupiah(grandTotalBudgetSummary) }}</span>
+              <span v-if="totalEmployeeBudgetSum > 0" class="text-[10px] font-mono text-gray-500 block">
+                {{ $l('Bulky:', 'Bulky:') }} {{ formatRupiah(totalBudgetCalculated) }} + {{ $l('Per-Employee:', 'Karyawan:') }} {{ formatRupiah(totalEmployeeBudgetSum) }}
+              </span>
             </div>
           </div>
 
@@ -1561,6 +1649,12 @@ async function submitProgram() {
                     align="right"
                     placeholder="0"
                   />
+                  <p
+                    v-if="item.dbId && empAmountForKey(`custom_${item.dbId}`) > 0"
+                    class="text-[10px] font-mono text-emerald-700 font-bold text-right mt-1"
+                  >
+                    + {{ $l('Per-Employee:', 'Karyawan:') }} {{ formatRupiah(empAmountForKey(`custom_${item.dbId}`)) }}
+                  </p>
                 </div>
 
                 <!-- Tombol Hapus Baris -->
@@ -1579,17 +1673,24 @@ async function submitProgram() {
             </div>
           </div>
 
-          <!-- Total Footer Summary Card -->
+          <!-- Total Footer Summary Card (Bulky Tab 1 + Per-Employee Tab 3) -->
           <div class="bg-[#EBF4FC] p-4 rounded-2xl border border-blue-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-            <div class="flex items-center gap-2 text-gray-700">
-              <CheckCircle2 class="w-4 h-4 text-[#0067AC] shrink-0" />
-              <span>
-                {{ $l('Total training budget is automatically accumulated from standard components and additional costs.', 'Total anggaran diklat terakumulasi otomatis dari komponen standar dan biaya tambahan.') }}
-              </span>
+            <div class="space-y-1 text-gray-700">
+              <div class="flex items-center gap-2">
+                <CheckCircle2 class="w-4 h-4 text-[#0067AC] shrink-0" />
+                <span>
+                  {{ $l('Total training budget automatically combines front-tab bulky components and per-employee allocations.', 'Total anggaran diklat terakumulasi otomatis dari komponen bulky tab depan dan anggaran per karyawan.') }}
+                </span>
+              </div>
+              <div v-if="isEditMode" class="flex flex-wrap items-center gap-3 pl-6 text-[11px] font-mono">
+                <span>{{ $l('Bulky Subtotal:', 'Subtotal Bulky:') }} <strong class="text-gray-900">{{ formatRupiah(totalBudgetCalculated) }}</strong></span>
+                <span class="text-gray-400">+</span>
+                <span>{{ $l('Per-Employee Subtotal (Tab 3):', 'Subtotal Per Karyawan (Tab 3):') }} <strong class="text-emerald-700">{{ formatRupiah(totalEmployeeBudgetSum) }}</strong></span>
+              </div>
             </div>
             <div class="text-right shrink-0">
               <span class="text-[10px] text-[#0067AC] font-bold uppercase tracking-wider block">{{ $l('Grand Total Budget (RAB)', 'Total Keseluruhan RAB') }}</span>
-              <span class="text-lg font-mono font-extrabold text-[#002855]">{{ formatRupiah(totalBudgetCalculated) }}</span>
+              <span class="text-lg font-mono font-extrabold text-[#002855]">{{ formatRupiah(grandTotalBudgetSummary) }}</span>
             </div>
           </div>
         </div>

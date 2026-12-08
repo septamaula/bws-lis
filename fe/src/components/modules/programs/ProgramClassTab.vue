@@ -12,7 +12,10 @@ import {
   Save,
   Eye,
   GraduationCap,
-  Search
+  Search,
+  Briefcase,
+  Award,
+  CheckSquare
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
@@ -117,9 +120,21 @@ async function openCreatePanel() {
   }
 }
 
+const targetPositions = computed(() =>
+  Array.isArray(props.program?.target_positions) ? props.program.target_positions : []
+)
+
+const targetCompetencies = computed(() =>
+  Array.isArray(props.program?.competencies) ? props.program.competencies : []
+)
+
+const matchingTargetKaryawans = computed(() => {
+  if (targetPositions.value.length === 0) return []
+  return karyawans.value.filter(k => targetPositions.value.includes(k.jabatan))
+})
+
 const filteredKaryawans = computed(() => {
   const q = studentSearch.value.trim().toLowerCase()
-  const targetPositions = Array.isArray(props.program?.target_positions) ? props.program.target_positions : []
 
   let list = karyawans.value
   if (q) {
@@ -132,15 +147,48 @@ const filteredKaryawans = computed(() => {
   }
 
   // Sort employees whose jabatan matches program target_positions to the top
-  if (targetPositions.length > 0) {
+  if (targetPositions.value.length > 0) {
     list = [...list].sort((a, b) => {
-      const aMatch = targetPositions.includes(a.jabatan) ? 0 : 1
-      const bMatch = targetPositions.includes(b.jabatan) ? 0 : 1
+      const aMatch = targetPositions.value.includes(a.jabatan) ? 0 : 1
+      const bMatch = targetPositions.value.includes(b.jabatan) ? 0 : 1
       return aMatch - bMatch
     })
   }
-  return list.slice(0, 60)
+  return list
 })
+
+function competencyLevelBadgeClass(level) {
+  switch (Number(level)) {
+    case 1: return 'bg-sky-50 text-sky-700 border-sky-200'
+    case 2: return 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    case 3: return 'bg-amber-50 text-amber-800 border-amber-200'
+    case 4: return 'bg-purple-50 text-purple-800 border-purple-200'
+    default: return 'bg-gray-50 text-gray-700 border-gray-200'
+  }
+}
+
+function selectAllKaryawan() {
+  const niks = filteredKaryawans.value.map(k => k.nik).filter(Boolean)
+  const merged = Array.from(new Set([...selectedParticipantNiks.value, ...niks]))
+  if (merged.length > Number(form.value.max_quota || 0)) {
+    form.value.max_quota = Math.min(200, merged.length)
+  }
+  selectedParticipantNiks.value = merged.slice(0, Number(form.value.max_quota || 200))
+}
+
+function selectAllByTargetJabatan() {
+  const niks = matchingTargetKaryawans.value.map(k => k.nik).filter(Boolean)
+  if (niks.length === 0) return
+  const merged = Array.from(new Set([...selectedParticipantNiks.value, ...niks]))
+  if (merged.length > Number(form.value.max_quota || 0)) {
+    form.value.max_quota = Math.min(200, merged.length)
+  }
+  selectedParticipantNiks.value = merged.slice(0, Number(form.value.max_quota || 200))
+}
+
+function clearSelectedParticipants() {
+  selectedParticipantNiks.value = []
+}
 
 function toggleParticipant(nik) {
   const idx = selectedParticipantNiks.value.indexOf(nik)
@@ -289,41 +337,94 @@ onMounted(() => {
     </div>
 
     <!-- Summary Header & Create Button -->
-    <div class="bg-white rounded-3xl p-6 border border-gray-200/80 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-      <div class="flex items-start gap-3">
-        <div class="w-10 h-10 rounded-2xl bg-[#EBF4FC] text-[#0067AC] flex items-center justify-center shrink-0">
-          <GraduationCap class="w-5 h-5" />
-        </div>
-        <div>
-          <h3 class="text-sm font-bold text-gray-900">
-            {{ $l('Program Classes & Student Quotas', 'Daftar Kelas & Jumlah Murid Program') }}
-          </h3>
-          <p class="text-xs text-gray-500 mt-0.5">
-            {{ $l(
-              'Create multiple class batches directly from this program and configure student capacity (quota). The Class module is reserved for batch detailing.',
-              'Buat beberapa angkatan kelas (multiple class) langsung dari program ini beserta jumlah muridnya. Modul Class hanya digunakan untuk detailing kelas.'
-            ) }}
-          </p>
-          <div class="flex flex-wrap items-center gap-3 mt-2 text-[11px] font-bold">
-            <span class="px-2.5 py-0.5 rounded-full bg-blue-50 text-[#0067AC] border border-blue-200 font-mono">
-              {{ classes.length }} {{ $l('Classes', 'Kelas / Batch') }}
-            </span>
-            <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono">
-              {{ $l('Total Capacity:', 'Total Kuota Murid:') }} {{ totalEnrolled }} / {{ totalQuota }} {{ $l('Students', 'Murid') }}
-            </span>
+    <div class="bg-white rounded-3xl p-6 border border-gray-200/80 shadow-2xs space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div class="flex items-start gap-3">
+          <div class="w-10 h-10 rounded-2xl bg-[#EBF4FC] text-[#0067AC] flex items-center justify-center shrink-0">
+            <GraduationCap class="w-5 h-5" />
+          </div>
+          <div>
+            <h3 class="text-sm font-bold text-gray-900">
+              {{ $l('Program Classes & Student Quotas', 'Daftar Kelas & Jumlah Murid Program') }}
+            </h3>
+            <p class="text-xs text-gray-500 mt-0.5">
+              {{ $l(
+                'Create multiple class batches directly from this program and configure student capacity (quota). The Class module is reserved for batch detailing.',
+                'Buat beberapa angkatan kelas (multiple class) langsung dari program ini beserta jumlah muridnya. Modul Class hanya digunakan untuk detailing kelas.'
+              ) }}
+            </p>
+            <div class="flex flex-wrap items-center gap-3 mt-2 text-[11px] font-bold">
+              <span class="px-2.5 py-0.5 rounded-full bg-blue-50 text-[#0067AC] border border-blue-200 font-mono">
+                {{ classes.length }} {{ $l('Classes', 'Kelas / Batch') }}
+              </span>
+              <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono">
+                {{ $l('Total Capacity:', 'Total Kuota Murid:') }} {{ totalEnrolled }} / {{ totalQuota }} {{ $l('Students', 'Murid') }}
+              </span>
+            </div>
           </div>
         </div>
+
+        <button
+          type="button"
+          @click="showCreateForm ? (showCreateForm = false) : openCreatePanel()"
+          class="px-4 py-2.5 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer shrink-0 self-start sm:self-center"
+        >
+          <Plus v-if="!showCreateForm" class="w-4 h-4" />
+          <X v-else class="w-4 h-4" />
+          <span>{{ showCreateForm ? $l('Close Form', 'Tutup Form') : $l('Create Class Batch', 'Buat Class Baru') }}</span>
+        </button>
       </div>
 
-      <button
-        type="button"
-        @click="showCreateForm ? (showCreateForm = false) : openCreatePanel()"
-        class="px-4 py-2.5 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer shrink-0 self-start sm:self-center"
-      >
-        <Plus v-if="!showCreateForm" class="w-4 h-4" />
-        <X v-else class="w-4 h-4" />
-        <span>{{ showCreateForm ? $l('Close Form', 'Tutup Form') : $l('Create Class Batch', 'Buat Class Baru') }}</span>
-      </button>
+      <!-- Picked Target Jabatan & Competencies from Tab 1 -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-4 border-t border-gray-100 text-xs">
+        <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-200/70 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-extrabold uppercase tracking-wider text-gray-700 flex items-center gap-1.5">
+              <Briefcase class="w-3.5 h-3.5 text-[#0067AC]" />
+              <span>{{ $l('Selected Target Job Positions', 'Sasaran Jabatan Terpilih') }}</span>
+            </span>
+            <span class="text-[10px] font-mono font-bold text-gray-500">{{ targetPositions.length }}</span>
+          </div>
+          <div v-if="targetPositions.length > 0" class="flex flex-wrap gap-1.5">
+            <span
+              v-for="pos in targetPositions"
+              :key="pos"
+              class="px-2.5 py-1 rounded-full bg-[#EBF4FC] text-[#002855] border border-blue-200 text-[11px] font-bold"
+            >
+              {{ pos }}
+            </span>
+          </div>
+          <p v-else class="text-[11px] text-gray-400 italic">
+            {{ $l('No target job positions specified on Program info tab.', 'Belum ada sasaran jabatan dipilih pada tab informasi program.') }}
+          </p>
+        </div>
+
+        <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-200/70 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[11px] font-extrabold uppercase tracking-wider text-gray-700 flex items-center gap-1.5">
+              <Award class="w-3.5 h-3.5 text-[#0067AC]" />
+              <span>{{ $l('Selected Target Competencies', 'Kompetensi Target Terpilih') }}</span>
+            </span>
+            <span class="text-[10px] font-mono font-bold text-gray-500">{{ targetCompetencies.length }}</span>
+          </div>
+          <div v-if="targetCompetencies.length > 0" class="flex flex-wrap gap-1.5">
+            <span
+              v-for="(comp, idx) in targetCompetencies"
+              :key="comp.id || comp.code || idx"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-gray-200 text-[11px] font-bold text-gray-800"
+            >
+              <span v-if="comp.code" class="font-mono text-[#0067AC]">{{ comp.code }}</span>
+              <span class="truncate max-w-[160px]">{{ comp.name }}</span>
+              <span class="px-1.5 py-0.5 rounded-full text-[9px] border" :class="competencyLevelBadgeClass(comp.level)">
+                Lv.{{ comp.level }}
+              </span>
+            </span>
+          </div>
+          <p v-else class="text-[11px] text-gray-400 italic">
+            {{ $l('No competencies selected on Program info tab.', 'Belum ada kompetensi dipilih pada tab informasi program.') }}
+          </p>
+        </div>
+      </div>
     </div>
 
     <!-- Create Class Form Panel (Supports creating multiple batches sequentially) -->
@@ -449,7 +550,7 @@ onMounted(() => {
 
       <!-- Optional Initial Student / Employee Enrollment -->
       <div class="bg-[#F8FAFC] p-4 rounded-2xl border border-gray-200 space-y-3">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
           <div>
             <p class="text-xs font-bold text-gray-800 flex items-center gap-1.5">
               <Users class="w-3.5 h-3.5 text-[#0067AC]" />
@@ -463,21 +564,53 @@ onMounted(() => {
             </p>
           </div>
 
-          <div class="relative w-full sm:w-64">
-            <Search class="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              v-model="studentSearch"
-              type="text"
-              :placeholder="$l('Search name, NIK, position...', 'Cari nama, NIK, jabatan...')"
-              class="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs focus:border-[#0067AC] focus:outline-none"
-            />
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              @click="selectAllKaryawan"
+              :disabled="filteredKaryawans.length === 0"
+              class="px-2.5 py-1.5 rounded-xl bg-white border border-gray-300 hover:border-[#0067AC] hover:text-[#0067AC] text-[11px] font-bold text-gray-700 transition flex items-center gap-1 cursor-pointer disabled:opacity-40"
+            >
+              <CheckSquare class="w-3.5 h-3.5 text-[#0067AC]" />
+              <span>{{ $l(`Select All (${filteredKaryawans.length})`, `Select All Karyawan (${filteredKaryawans.length})`) }}</span>
+            </button>
+
+            <button
+              type="button"
+              @click="selectAllByTargetJabatan"
+              :disabled="matchingTargetKaryawans.length === 0"
+              class="px-2.5 py-1.5 rounded-xl bg-[#EBF4FC] border border-blue-200 hover:bg-[#d5e9f8] text-[11px] font-bold text-[#0067AC] transition flex items-center gap-1 cursor-pointer disabled:opacity-40"
+              :title="$l('Select all employees whose position matches Tab 1 target positions', 'Pilih semua karyawan sesuai jabatan target pada tab depan')"
+            >
+              <Briefcase class="w-3.5 h-3.5" />
+              <span>{{ $l(`Select by Jabatan (${matchingTargetKaryawans.length})`, `Select All by Jabatan (${matchingTargetKaryawans.length})`) }}</span>
+            </button>
+
+            <button
+              v-if="selectedParticipantNiks.length > 0"
+              type="button"
+              @click="clearSelectedParticipants"
+              class="px-2.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 hover:bg-rose-100 text-[11px] font-bold text-rose-700 transition cursor-pointer"
+            >
+              {{ $l('Clear', 'Kosongkan') }}
+            </button>
+
+            <div class="relative w-full sm:w-56">
+              <Search class="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                v-model="studentSearch"
+                type="text"
+                :placeholder="$l('Search name, NIK, position...', 'Cari nama, NIK, jabatan...')"
+                class="w-full pl-8 pr-3 py-1.5 rounded-xl bg-white border border-gray-300 text-xs focus:border-[#0067AC] focus:outline-none"
+              />
+            </div>
           </div>
         </div>
 
         <div v-if="loadingKaryawan" class="text-[11px] text-gray-500 py-2">
           {{ $l('Loading employee master list...', 'Memuat daftar pegawai...') }}
         </div>
-        <div v-else class="max-h-44 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+        <div v-else class="max-h-52 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
           <button
             v-for="emp in filteredKaryawans"
             :key="emp.nik"
@@ -487,7 +620,15 @@ onMounted(() => {
             :class="selectedParticipantNiks.includes(emp.nik) ? 'bg-[#EBF4FC] border-[#0067AC] text-[#002855]' : 'bg-white border-gray-200 text-gray-700 hover:border-blue-200'"
           >
             <div class="min-w-0">
-              <p class="font-bold truncate">{{ emp.nama }}</p>
+              <div class="flex items-center gap-1.5">
+                <p class="font-bold truncate">{{ emp.nama }}</p>
+                <span
+                  v-if="targetPositions.includes(emp.jabatan)"
+                  class="px-1.5 py-0.2 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold shrink-0"
+                >
+                  {{ $l('Match', 'Sesuai') }}
+                </span>
+              </div>
               <p class="text-[10px] text-gray-500 truncate">{{ emp.nik }} • {{ emp.jabatan }}</p>
             </div>
             <CheckCircle2 v-if="selectedParticipantNiks.includes(emp.nik)" class="w-4 h-4 text-[#0067AC] shrink-0 mt-0.5" />

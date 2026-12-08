@@ -9,12 +9,14 @@ use App\Models\ClassEnrollment;
 use App\Models\ClassEvaluation;
 use App\Models\ClassSession;
 use App\Models\Karyawan;
+use App\Models\ProgramEmployeeBudget;
 use App\Models\ProgramParticipant;
 use App\Models\TrainingClass;
 use App\Models\TrainingProgram;
 use App\Models\User;
 use App\Services\CompetencyAggregationService;
 use App\Services\ParticipantScoringService;
+use App\Services\ProgramBudgetSyncService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
@@ -26,6 +28,7 @@ class ClassApiController extends Controller
     public function __construct(
         private readonly ParticipantScoringService $scoring,
         private readonly CompetencyAggregationService $competencySync,
+        private readonly ProgramBudgetSyncService $budgetSync,
     ) {}
 
     /**
@@ -427,11 +430,16 @@ class ClassApiController extends Controller
         $class = TrainingClass::findOrFail($id);
         $oldClass = $class->toArray();
         $classCode = $class->class_code;
+        $programId = $class->program_id;
         $class->sessions()->delete();
         $class->enrollments()->delete();
         $class->attendances()->delete();
         $class->evaluations()->delete();
         $class->delete();
+
+        if ($programId && ($program = TrainingProgram::find($programId))) {
+            $this->budgetSync->recalculateProgramBudgets($program);
+        }
 
         AuditLog::record('DELETE_TRAINING_CLASS', $class, $oldClass, null);
 
@@ -570,9 +578,14 @@ class ClassApiController extends Controller
 
         $enrollment->attendances()->delete();
         $enrollment->evaluation()->delete();
+        ProgramEmployeeBudget::where('class_enrollment_id', $enrollment->id)->delete();
         $enrollment->delete();
 
         $class->update(['enrolled_count' => $class->enrollments()->count()]);
+
+        if ($class->program_id && ($program = TrainingProgram::find($class->program_id))) {
+            $this->budgetSync->recalculateProgramBudgets($program);
+        }
 
         return response()->json([
             'message' => 'Peserta berhasil dihapus dari batch kelas.',

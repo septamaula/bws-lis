@@ -202,4 +202,108 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
             ->assertOk()
             ->assertJsonPath('program_code', 'D29_002');
     }
+
+    public function test_program_employee_budgets_sync_dynamically_with_front_tab_and_summarize(): void
+    {
+        $admin = User::where('email', 'admin@bws.co.id')->firstOrFail();
+        Sanctum::actingAs($admin);
+
+        // 1. Create program with bulky Facilitator Fee (10M) + 1 Additional Cost "Sertifikasi BNSP" (2M bulky)
+        $resStore = $this->postJson('/api/programs', [
+            'program_code' => 'PRG-TST-EBUDGET',
+            'title' => 'Employee Budget Sync Bootcamp',
+            'category' => 'Teknologi Informasi & Keamanan Siber',
+            'year' => 2026,
+            'budget_fee_facilitator' => 10000000,
+            'budget_items' => [
+                [
+                    'item_type' => 'OTHER',
+                    'description' => 'Sertifikasi BNSP',
+                    'quantity' => 1,
+                    'unit' => 'Paket',
+                    'unit_price' => 2000000,
+                    'subtotal' => 2000000,
+                ],
+            ],
+            'is_submit' => true,
+        ])->assertStatus(201);
+
+        $programId = $resStore->json('program.id');
+        $customItemId = $resStore->json('program.budget_items.0.id');
+        $customKey = "custom_{$customItemId}";
+
+        // 2. Create Class Batch with 2 enrolled employees
+        $resClass = $this->postJson('/api/classes', [
+            'program_id' => $programId,
+            'batch_name' => 'Batch 1 Budget Test',
+            'method' => 'In-Classroom',
+            'start_date' => '2026-09-10',
+            'end_date' => '2026-09-11',
+            'location_or_url' => 'BWS LC',
+            'max_quota' => 20,
+            'enrolled_participants' => [
+                ['nik' => 'EMP-B01', 'name' => 'Peserta Budget 1', 'position' => 'Staff'],
+                ['nik' => 'EMP-B02', 'name' => 'Peserta Budget 2', 'position' => 'Staff'],
+            ],
+        ])->assertStatus(201);
+
+        $enrollIds = \App\Models\ClassEnrollment::where('training_class_id', $resClass->json('class.id'))
+            ->orderBy('id')
+            ->pluck('id')
+            ->all();
+        $this->assertCount(2, $enrollIds);
+
+        // 3. Allocate per-employee hotel (1.5M each = 3M) & Additional Cost "Sertifikasi BNSP" (500K + 750K = 1.25M)
+        $resEmpBudget = $this->putJson("/api/programs/{$programId}/employee-budgets", [
+            'rows' => [
+                [
+                    'class_enrollment_id' => $enrollIds[0],
+                    'budgets' => [
+                        'budget_hotel' => 1500000,
+                        $customKey => 500000,
+                    ],
+                ],
+                [
+                    'class_enrollment_id' => $enrollIds[1],
+                    'budgets' => [
+                        'budget_hotel' => 1500000,
+                        $customKey => 750000,
+                    ],
+                ],
+            ],
+        ])->assertOk();
+
+        // Tab 1 summary should now combine: 10M (bulky fee) + 2M (bulky custom) + 3M (emp hotel) + 1.25M (emp custom) = 16.25M
+        $this->assertEquals(12000000.0, (float) $resEmpBudget->json('summary.bulky_total'));
+        $this->assertEquals(4250000.0, (float) $resEmpBudget->json('summary.employee_total'));
+        $this->assertEquals(16250000.0, (float) $resEmpBudget->json('summary.grand_total'));
+
+        $program = TrainingProgram::with('budgetItems')->findOrFail($programId);
+        $this->assertEquals(16250000.0, (float) $program->total_budget);
+        $this->assertEquals(3000000.0, (float) $program->budget_hotel);
+        $this->assertEquals(3250000.0, (float) $program->budgetItems->first()->subtotal);
+
+        // 4. Add a new Additional Cost on Tab 1 AND remove "Sertifikasi BNSP" -> Tab 3 schema & summary must adapt cleanly
+        $resUpdate = $this->putJson("/api/programs/{$programId}", [
+            'has_custom_budget' => '1',
+            'budget_items' => [
+                [
+                    'item_type' => 'OTHER',
+                    'description' => 'Sewa Cloud Sandbox',
+                    'quantity' => 1,
+                    'unit' => 'Paket',
+                    'unit_price' => 1000000,
+                    'subtotal' => 1000000,
+                ],
+            ],
+        ])->assertOk();
+
+        // Remaining total = 10M (bulky fee) + 1M (new bulky custom) + 3M (emp hotel kept!) = 14M (removed custom_X emp budget cleaned!)
+        $this->assertEquals(14000000.0, (float) $resUpdate->json('program.total_budget'));
+
+        $resMatrix = $this->getJson("/api/programs/{$programId}/employee-budgets")->assertOk();
+        $schemaLabels = collect($resMatrix->json('schema'))->pluck('label_en')->all();
+        $this->assertContains('Sewa Cloud Sandbox', $schemaLabels);
+        $this->assertNotContains('Sertifikasi BNSP', $schemaLabels);
+    }
 }

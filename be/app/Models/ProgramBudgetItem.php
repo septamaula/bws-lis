@@ -15,6 +15,7 @@ class ProgramBudgetItem extends Model
         'unit',
         'unit_price',
         'subtotal',
+        'bulky_amount',
         'notes',
     ];
 
@@ -22,6 +23,7 @@ class ProgramBudgetItem extends Model
         'quantity' => 'decimal:2',
         'unit_price' => 'decimal:2',
         'subtotal' => 'decimal:2',
+        'bulky_amount' => 'decimal:2',
     ];
 
     public function trainingProgram(): BelongsTo
