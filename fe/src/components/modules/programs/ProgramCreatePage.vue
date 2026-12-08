@@ -452,9 +452,23 @@ const tnaItemsForCategory = computed(() => {
   })
 })
 
-function onTnaChange() {
+async function onTnaChange() {
   if (selectedTna.value) {
-    if (selectedTna.value.year) form.value.year = selectedTna.value.year
+    if (selectedTna.value.year) {
+      form.value.year = selectedTna.value.year
+      if (!isEditMode.value && /^D\d{2}_\d+$/.test(form.value.program_code || '')) {
+        try {
+          const resCode = await apiClient.get('/programs/next-code', {
+            params: { year: form.value.year }
+          })
+          if (resCode.data?.program_code) {
+            form.value.program_code = resCode.data.program_code
+          }
+        } catch {
+          // keep current
+        }
+      }
+    }
     if (selectedTna.value.department) form.value.unit_initiator = selectedTna.value.department
   }
   // If current category is not in available categories of this TNA, switch to first available
@@ -561,10 +575,6 @@ async function loadData() {
       selectedPositions.value = Array.isArray(p.target_positions) ? [...p.target_positions] : []
       selectedCompetencies.value = Array.isArray(p.competencies) ? p.competencies.map(c => ({ ...c })) : []
     } else {
-      // Auto-generate program code suggestion
-      const randNum = Math.floor(100 + Math.random() * 900)
-      form.value.program_code = `D26_${randNum}`
-
       // Auto-select the first active TNA
       const activeTna = activeTnaList.value[0] || tnaProposals.value[0]
       if (activeTna) {
@@ -577,6 +587,16 @@ async function loadData() {
         if (firstCat) {
           form.value.category = firstCat
         }
+      }
+
+      // Fetch next sequential Program ID from DB (format D{YY}_{NNN}, e.g. D26_002)
+      try {
+        const resCode = await apiClient.get('/programs/next-code', {
+          params: { year: form.value.year }
+        })
+        form.value.program_code = resCode.data?.program_code || `D${String(form.value.year).slice(-2)}_001`
+      } catch {
+        form.value.program_code = `D${String(form.value.year).slice(-2)}_001`
       }
 
       if (masterBiCategories.value.length > 0) {

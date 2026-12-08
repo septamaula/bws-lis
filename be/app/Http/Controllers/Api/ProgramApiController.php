@@ -19,6 +19,46 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 class ProgramApiController extends Controller
 {
     /**
+     * GET /api/programs/next-code
+     * Menghasilkan nomor urut Program ID berikutnya per tahun (format: D{YY}_{NNN})
+     */
+    public function nextCode(Request $request): JsonResponse
+    {
+        $year = (int) ($request->input('year') ?: date('Y'));
+        $code = $this->generateNextProgramCode($year);
+
+        return response()->json([
+            'program_code' => $code,
+            'year' => $year,
+        ]);
+    }
+
+    private function generateNextProgramCode(int $year): string
+    {
+        $yy = substr(str_pad((string) $year, 4, '0', STR_PAD_LEFT), -2);
+        $prefix = "D{$yy}_";
+
+        $existingCodes = TrainingProgram::where('program_code', 'like', $prefix.'%')
+            ->pluck('program_code');
+
+        $maxSeq = 0;
+        foreach ($existingCodes as $code) {
+            if (preg_match('/^'.preg_quote($prefix, '/').'(\d+)$/i', trim((string) $code), $m)) {
+                $maxSeq = max($maxSeq, (int) $m[1]);
+            }
+        }
+
+        $nextSeq = $maxSeq + 1;
+        $candidate = $prefix.str_pad((string) $nextSeq, 3, '0', STR_PAD_LEFT);
+        while (TrainingProgram::where('program_code', $candidate)->exists()) {
+            $nextSeq++;
+            $candidate = $prefix.str_pad((string) $nextSeq, 3, '0', STR_PAD_LEFT);
+        }
+
+        return $candidate;
+    }
+
+    /**
      * GET /api/programs
      * Daftar program kerja diklat dengan data TNA terhubung, total RAB, dan status approval
      */
@@ -262,9 +302,7 @@ class ProgramApiController extends Controller
         if (! empty($validated['program_code'])) {
             $programCode = $validated['program_code'];
         } else {
-            $count = TrainingProgram::where('year', $year)->count() + 1;
-            $deptShort = strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $validated['unit_initiator'] ?? $validated['department'] ?? 'GEN'), 0, 3));
-            $programCode = 'PRG-'.$year.'-'.$deptShort.'-'.str_pad($count, 3, '0', STR_PAD_LEFT);
+            $programCode = $this->generateNextProgramCode($year);
         }
 
         // Tentukan status dan badge

@@ -188,5 +188,18 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
         $classes = $resDetail->json('program.classes');
         $this->assertCount(2, $classes);
         $this->assertEqualsCanonicalizing([30, 45], array_column($classes, 'max_quota'));
+
+        // 4. Verify sequential DB-based next-code generation D{YY}_{NNN}
+        TrainingProgram::create([
+            'program_code' => 'D29_001',
+            'title' => 'Test Sequential Code',
+            'category' => 'Teknologi Informasi & Keamanan Siber',
+            'year' => 2029,
+            'status' => 'SUBMITTED',
+            'created_by' => $admin->id,
+        ]);
+        $this->getJson('/api/programs/next-code?year=2029')
+            ->assertOk()
+            ->assertJsonPath('program_code', 'D29_002');
     }
 }

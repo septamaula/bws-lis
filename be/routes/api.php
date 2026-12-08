@@ -108,6 +108,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Training Programs & Work Plan (Terhubung TNA, RAB Komprehensif, Peserta, & Dual-Approval)
     Route::get('/programs', [ProgramApiController::class, 'index']);
+    Route::get('/programs/next-code', [ProgramApiController::class, 'nextCode']);
     Route::get('/programs/{id}', [ProgramApiController::class, 'show']);
     Route::post('/programs', [ProgramApiController::class, 'store']);
     Route::match(['put', 'post'], '/programs/{id}', [ProgramApiController::class, 'update']);
