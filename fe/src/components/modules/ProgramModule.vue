@@ -39,7 +39,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['open-class-create', 'update:viewMode'])
+const emit = defineEmits(['open-class-create', 'open-class-detail', 'update:viewMode'])
 
 // Sub-View Modes: 'list' | 'create' | 'detail' | 'edit'
 const internalViewMode = ref('list')
@@ -182,9 +182,18 @@ function openEdit(id) {
   programViewMode.value = 'edit'
 }
 
-function handleProgramCreated(msg) {
-  flashSuccess.value = l('Work program has been saved.', 'Program kerja berhasil disimpan.')
-  programViewMode.value = 'list'
+function handleProgramCreated(payload) {
+  const newId = typeof payload === 'object' ? payload?.program?.id || payload?.id : null
+  flashSuccess.value =
+    (typeof payload === 'object' ? payload?.message : payload) ||
+    l('Work program has been saved.', 'Program kerja berhasil disimpan.')
+
+  if (newId) {
+    selectedProgramId.value = newId
+    programViewMode.value = 'edit'
+  } else {
+    programViewMode.value = 'list'
+  }
   fetchPrograms()
   setTimeout(() => {
     flashSuccess.value = ''
@@ -234,9 +243,11 @@ defineExpose({
     <!-- Sub-View: Create or Edit Page -->
     <ProgramCreatePage
       v-if="programViewMode === 'create' || programViewMode === 'edit'"
+      :key="selectedProgramId || 'create'"
       :edit-program-id="selectedProgramId"
       @back="programViewMode = 'list'"
       @created="handleProgramCreated"
+      @open-class-detail="(id) => emit('open-class-detail', id)"
     />
 
     <!-- Sub-View: Detail Page -->
@@ -246,6 +257,7 @@ defineExpose({
       @back="programViewMode = 'list'"
       @edit="openEdit"
       @open-class-create="(id) => emit('open-class-create', id)"
+      @open-class-detail="(id) => emit('open-class-detail', id)"
     />
 
     <!-- Sub-View: Main Program List Table (Matching Excel Wireframe) -->

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\ApprovalHistory;
 use App\Models\ApprovalModule;
 use App\Models\AuditLog;
+use App\Models\Competency;
 use App\Models\ProgramBudgetItem;
 use App\Models\ProgramParticipant;
 use App\Models\TrainingProgram;
@@ -121,6 +122,8 @@ class ProgramApiController extends Controller
             'year' => 'nullable|integer|min:2020|max:2040',
             'execution_quarter' => 'nullable|string|max:50',
             'target_audience' => 'nullable|string|max:255',
+            'target_positions' => 'nullable|array',
+            'target_positions.*' => 'nullable|string|max:150',
             'target_participants_count' => 'nullable|integer|min:1',
             'participant_prerequisites' => 'nullable|string',
             'method' => 'nullable|string|max:50',
@@ -165,6 +168,13 @@ class ProgramApiController extends Controller
             'budget_miscellaneous' => 'nullable|numeric|min:0',
             'realization_amount' => 'nullable|numeric|min:0',
             'budget_items' => 'nullable|array',
+            'budget_items.*.item_type' => 'nullable|string|max:50',
+            'budget_items.*.description' => 'nullable|string|max:255',
+            'budget_items.*.quantity' => 'nullable|numeric|min:0',
+            'budget_items.*.unit' => 'nullable|string|max:50',
+            'budget_items.*.unit_price' => 'nullable|numeric|min:0',
+            'budget_items.*.subtotal' => 'nullable|numeric|min:0',
+            'budget_items.*.notes' => 'nullable|string',
             'participants' => 'nullable|array',
             'materials' => 'nullable|array',
             'materials.*.training_material_id' => 'nullable|integer',
@@ -172,6 +182,12 @@ class ProgramApiController extends Controller
             'materials.*.material_name' => 'nullable|string|max:255',
             'materials.*.day' => 'nullable|integer|min:1',
             'materials.*.trainer_name' => 'nullable|string|max:150',
+            'competencies' => 'nullable|array',
+            'competencies.*.id' => 'nullable|integer',
+            'competencies.*.code' => 'nullable|string|max:50',
+            'competencies.*.name' => 'nullable|string|max:180',
+            'competencies.*.level' => 'nullable|integer|min:1|max:4',
+            'competencies.*.level_label' => 'nullable|string|max:80',
         ]);
 
         $user = $request->user();
@@ -228,26 +244,19 @@ class ProgramApiController extends Controller
 
         $sum10 = $bFee + $bMeals + $bHotel + $bMeet + $bTrans + $bTrip + $bReward + $bMat + $bNet + $bMisc;
 
-        $budgetItems = $validated['budget_items'] ?? [];
-        $additionalSum = collect($budgetItems)->sum(function ($i) {
-            $sub = (float) ($i['subtotal'] ?? 0);
-            if ($sub <= 0 && isset($i['quantity'], $i['unit_price'])) {
-                $sub = (float) $i['quantity'] * (float) $i['unit_price'];
-            }
-
-            return $sub;
-        });
-
+        $budgetItems = $this->sanitizeBudgetItems($validated['budget_items'] ?? []);
         $customSum = collect($budgetItems)
-            ->filter(fn ($i) => ($i['item_type'] ?? '') === 'OTHER' || ! empty($i['is_custom']))
-            ->sum(function ($i) {
-                return (float) ($i['subtotal'] ?? ((float) ($i['quantity'] ?? 1) * (float) ($i['unit_price'] ?? 0)));
-            });
+            ->filter(fn ($i) => ($i['item_type'] ?? 'OTHER') === 'OTHER' || ! empty($i['is_custom']))
+            ->sum(fn ($i) => (float) ($i['subtotal'] ?? ((float) ($i['quantity'] ?? 1) * (float) ($i['unit_price'] ?? 0))));
+        $additionalSum = collect($budgetItems)->sum(fn ($i) => (float) ($i['subtotal'] ?? 0));
 
         $totalBudget = $sum10 + $customSum;
         if ($totalBudget <= 0 && $additionalSum > 0) {
             $totalBudget = $additionalSum;
         }
+
+        $targetPositions = $this->sanitizeTargetPositions($validated['target_positions'] ?? []);
+        $competencies = $this->sanitizeCompetencies($validated['competencies'] ?? []);
 
         // Program Code
         if (! empty($validated['program_code'])) {
@@ -283,6 +292,7 @@ class ProgramApiController extends Controller
                 'year' => $year,
                 'execution_quarter' => $validated['execution_quarter'] ?? 'Q1',
                 'target_audience' => $validated['target_audience'] ?? null,
+                'target_positions' => $targetPositions,
                 'target_participants_count' => $validated['target_participants_count'] ?? 20,
                 'participant_prerequisites' => $validated['participant_prerequisites'] ?? null,
                 'method' => $validated['method'] ?? 'Hybrid',
@@ -300,6 +310,7 @@ class ProgramApiController extends Controller
                 'is_mandatory' => $request->boolean('is_mandatory', false),
                 'description' => $validated['description'] ?? null,
                 'materials' => $this->sanitizeProgramMaterials($validated['materials'] ?? []),
+                'competencies' => $competencies,
                 'notes' => $validated['notes'] ?? null,
                 'approval_scenario' => $approvalScenario,
                 'approval_type' => $approvalType,
@@ -412,7 +423,13 @@ class ProgramApiController extends Controller
                         ? "Program {$programCode} berhasil disahkan via Dokumen Pendukung."
                         : "Program {$programCode} berhasil diajukan ke Alur Multi-Approval (Step 1 HCBP).")
                     : "Draft program {$programCode} berhasil disimpan.",
-                'program' => $program->load(['tnaProposal', 'tnaItem', 'budgetItems', 'participants']),
+                'program' => $program->load([
+                    'tnaProposal',
+                    'tnaItem',
+                    'budgetItems',
+                    'participants',
+                    'classes' => fn ($q) => $q->withCount(['sessions', 'enrollments'])->orderByDesc('id'),
+                ]),
             ], 201);
         } catch (\Throwable $e) {
             DB::rollBack();
@@ -443,6 +460,9 @@ class ProgramApiController extends Controller
             'year' => 'nullable|integer|min:2020|max:2040',
             'execution_quarter' => 'nullable|string|max:50',
             'target_audience' => 'nullable|string|max:255',
+            'target_positions' => 'nullable|array',
+            'target_positions.*' => 'nullable|string|max:150',
+            'has_target_positions' => 'nullable',
             'target_participants_count' => 'nullable|integer|min:1',
             'participant_prerequisites' => 'nullable|string',
             'method' => 'nullable|string|max:50',
@@ -496,6 +516,13 @@ class ProgramApiController extends Controller
             'materials.*.material_name' => 'nullable|string|max:255',
             'materials.*.day' => 'nullable|integer|min:1',
             'materials.*.trainer_name' => 'nullable|string|max:150',
+            'has_competencies' => 'nullable',
+            'competencies' => 'nullable|array',
+            'competencies.*.id' => 'nullable|integer',
+            'competencies.*.code' => 'nullable|string|max:50',
+            'competencies.*.name' => 'nullable|string|max:180',
+            'competencies.*.level' => 'nullable|integer|min:1|max:4',
+            'competencies.*.level_label' => 'nullable|string|max:80',
         ]);
 
         try {
@@ -617,6 +644,12 @@ class ProgramApiController extends Controller
             if ($request->has('materials')) {
                 $program->materials = $this->sanitizeProgramMaterials($validated['materials'] ?? []);
             }
+            if ($request->has('has_target_positions') || $request->has('target_positions')) {
+                $program->target_positions = $this->sanitizeTargetPositions($validated['target_positions'] ?? []);
+            }
+            if ($request->has('has_competencies') || $request->has('competencies')) {
+                $program->competencies = $this->sanitizeCompetencies($validated['competencies'] ?? []);
+            }
 
             // Handle 10 budget fields if provided
             $bFields = [
@@ -640,7 +673,7 @@ class ProgramApiController extends Controller
             // Hitung ulang RAB jika diberikan (atau jika has_custom_budget dikirim)
             if ($request->has('has_custom_budget') || isset($validated['budget_items'])) {
                 $program->budgetItems()->delete();
-                $items = $validated['budget_items'] ?? [];
+                $items = $this->sanitizeBudgetItems($validated['budget_items'] ?? []);
                 $customSum = 0;
                 foreach ($items as $item) {
                     $qty = (float) ($item['quantity'] ?? 1);
@@ -745,7 +778,13 @@ class ProgramApiController extends Controller
 
             return response()->json([
                 'message' => "Program {$program->program_code} berhasil diperbarui.",
-                'program' => $program->fresh(['tnaProposal', 'tnaItem', 'budgetItems', 'participants']),
+                'program' => $program->fresh([
+                    'tnaProposal',
+                    'tnaItem',
+                    'budgetItems',
+                    'participants',
+                    'classes' => fn ($q) => $q->withCount(['sessions', 'enrollments'])->orderByDesc('id'),
+                ]),
             ]);
         } catch (\Throwable $e) {
             DB::rollBack();
@@ -980,6 +1019,81 @@ class ProgramApiController extends Controller
                 'day' => max(1, (int) ($m['day'] ?? 1)),
                 'trainer_name' => ! empty($m['trainer_name']) ? trim((string) $m['trainer_name']) : null,
             ])
+            ->all();
+    }
+
+    /**
+     * Normalize unique target job positions array.
+     *
+     * @param  array<int, mixed>  $positions
+     * @return array<int, string>
+     */
+    private function sanitizeTargetPositions(array $positions): array
+    {
+        return collect($positions)
+            ->map(fn ($p) => is_string($p) ? trim($p) : trim((string) ($p['jabatan'] ?? $p['name'] ?? '')))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Normalize competencies attached to a program (resolving latest level/name from Master Kompetensi when id is present).
+     *
+     * @param  array<int, array<string, mixed>>  $competencies
+     * @return array<int, array<string, mixed>>
+     */
+    private function sanitizeCompetencies(array $competencies): array
+    {
+        $ids = collect($competencies)->pluck('id')->filter()->map(fn ($id) => (int) $id)->unique()->values();
+        $masterMap = $ids->isNotEmpty()
+            ? Competency::whereIn('id', $ids)->get()->keyBy('id')
+            : collect();
+
+        return collect($competencies)
+            ->filter(fn ($c) => is_array($c) && (! empty($c['id']) || ! empty($c['name']) || ! empty($c['code'])))
+            ->map(function ($c) use ($masterMap) {
+                $id = ! empty($c['id']) ? (int) $c['id'] : null;
+                $master = $id ? $masterMap->get($id) : null;
+                $level = (int) ($master?->level ?? $c['level'] ?? 1);
+                $level = max(1, min(4, $level));
+
+                return [
+                    'id' => $id,
+                    'code' => trim((string) ($master?->code ?? $c['code'] ?? '')),
+                    'name' => trim((string) ($master?->name ?? $c['name'] ?? '')),
+                    'level' => $level,
+                    'level_label' => trim((string) ($master?->level_label ?? $c['level_label'] ?? Competency::resolveLevelLabel($level))),
+                    'cluster' => $master?->cluster ?? ($c['cluster'] ?? null),
+                ];
+            })
+            ->unique(fn ($c) => $c['id'] ? 'id_'.$c['id'] : 'code_'.$c['code'].'_'.$c['name'])
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Filter and normalize custom additional budget rows.
+     *
+     * @param  array<int, array<string, mixed>>  $items
+     * @return array<int, array<string, mixed>>
+     */
+    private function sanitizeBudgetItems(array $items): array
+    {
+        return collect($items)
+            ->filter(function ($item) {
+                if (! is_array($item)) {
+                    return false;
+                }
+                $desc = trim((string) ($item['description'] ?? ''));
+                $sub = (float) ($item['subtotal'] ?? 0);
+                $qty = (float) ($item['quantity'] ?? 1);
+                $unitPrice = (float) ($item['unit_price'] ?? 0);
+
+                return $desc !== '' && ($sub > 0 || ($qty * $unitPrice) > 0);
+            })
+            ->values()
             ->all();
     }
 }

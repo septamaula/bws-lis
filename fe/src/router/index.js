@@ -84,9 +84,7 @@ const router = createRouter({
     },
     {
       path: '/class/create',
-      name: 'class-create',
-      component: DashboardView,
-      meta: { requiresAuth: true, tab: 'class', view: 'create' },
+      redirect: '/class',
     },
     {
       path: '/class/locations',

@@ -26,12 +26,14 @@ import {
   ShieldCheck,
   Compass,
   FileCheck,
-  Plus
+  Plus,
+  Briefcase
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
+import ProgramClassTab from './ProgramClassTab.vue'
 
 const { l, locale } = useI18n()
 
@@ -42,9 +44,10 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['back', 'refresh-list', 'edit', 'open-class-create'])
+const emit = defineEmits(['back', 'refresh-list', 'edit', 'open-class-create', 'open-class-detail'])
 const auth = useAuthStore()
 
+const activeDetailTab = ref('info') // 'info' | 'class'
 const loading = ref(true)
 const program = ref(null)
 const flowSteps = ref([])
@@ -235,6 +238,16 @@ function handlePrint() {
   window.print()
 }
 
+function competencyLevelBadgeClass(level) {
+  switch (Number(level)) {
+    case 1: return 'bg-sky-50 text-sky-700 border-sky-200'
+    case 2: return 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    case 3: return 'bg-amber-50 text-amber-800 border-amber-200'
+    case 4: return 'bg-purple-50 text-purple-800 border-purple-200'
+    default: return 'bg-gray-50 text-gray-700 border-gray-200'
+  }
+}
+
 const statusBadgeClass = computed(() => {
   if (!program.value) return 'bg-gray-100 text-gray-700'
   switch (program.value.status) {
@@ -323,6 +336,46 @@ onMounted(() => {
     </div>
 
     <div v-else-if="program" class="space-y-6">
+
+      <!-- View Mode Tabs: Program Details vs Class Management -->
+      <div class="flex flex-wrap items-center gap-2 p-1.5 bg-white border border-gray-200 rounded-2xl shadow-2xs self-start w-fit">
+        <button
+          type="button"
+          @click="activeDetailTab = 'info'"
+          class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+          :class="activeDetailTab === 'info' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'"
+        >
+          <FileText class="w-3.5 h-3.5" />
+          <span>{{ $l('Program Info, Competencies & RAB', 'Informasi Program, Kompetensi & RAB') }}</span>
+        </button>
+
+        <button
+          type="button"
+          @click="activeDetailTab = 'class'"
+          class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+          :class="activeDetailTab === 'class' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'"
+        >
+          <GraduationCap class="w-3.5 h-3.5" />
+          <span>{{ $l('Class & Students', 'Class (Kelas Pelatihan)') }}</span>
+          <span
+            class="px-1.5 py-0.5 rounded-full text-[10px] font-mono"
+            :class="activeDetailTab === 'class' ? 'bg-white/20 text-white' : 'bg-[#EBF4FC] text-[#0067AC]'"
+          >
+            {{ program.classes?.length || 0 }}
+          </span>
+        </button>
+      </div>
+
+      <!-- TAB 2: CLASS MANAGEMENT (Multiple classes + student quotas inside Program View) -->
+      <ProgramClassTab
+        v-if="activeDetailTab === 'class'"
+        :program="program"
+        @refresh-program="fetchProgramDetail"
+        @open-class-detail="(id) => emit('open-class-detail', id)"
+      />
+
+      <!-- TAB 1: PROGRAM DETAILS, TARGET JABATAN, KOMPETENSI & RAB -->
+      <div v-show="activeDetailTab === 'info'" class="space-y-6">
 
       <!-- Alert Feedback -->
       <div v-if="actionFeedback.message" class="w-full">
@@ -500,6 +553,64 @@ onMounted(() => {
         <div v-if="program.description" class="p-4 rounded-2xl bg-gray-50 border border-gray-100 text-xs space-y-1">
           <span class="font-bold text-gray-700 uppercase tracking-wider text-[10px] block">{{ $l('Description & Material Syllabus:', 'Deskripsi & Silabus Materi:') }}</span>
           <p class="text-gray-700 leading-relaxed">{{ program.description }}</p>
+        </div>
+      </div>
+
+      <!-- TARGET JABATAN & KOMPETENSI PROGRAM -->
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <div class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs space-y-3">
+          <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+            <div class="flex items-center gap-2">
+              <Briefcase class="w-4 h-4 text-[#0067AC]" />
+              <h2 class="text-sm font-bold text-gray-900">{{ $l('Target Job Positions (Master Karyawan)', 'Sasaran Jabatan (Master Karyawan)') }}</h2>
+            </div>
+            <span class="text-xs font-mono font-bold text-gray-500">{{ program.target_positions?.length || 0 }}</span>
+          </div>
+
+          <div v-if="program.target_positions && program.target_positions.length > 0" class="flex flex-wrap gap-2">
+            <span
+              v-for="pos in program.target_positions"
+              :key="pos"
+              class="inline-flex items-center px-3 py-1.5 rounded-full bg-[#EBF4FC] text-[#002855] border border-blue-200 text-xs font-bold"
+            >
+              {{ pos }}
+            </span>
+          </div>
+          <p v-else class="text-xs text-gray-400 italic">
+            {{ $l('No specific job positions mapped yet.', 'Belum ada sasaran jabatan spesifik dipilih.') }}
+          </p>
+        </div>
+
+        <div class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs space-y-3">
+          <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+            <div class="flex items-center gap-2">
+              <Award class="w-4 h-4 text-[#0067AC]" />
+              <h2 class="text-sm font-bold text-gray-900">{{ $l('Target Competencies & Levels', 'Kompetensi & Level Target') }}</h2>
+            </div>
+            <span class="text-xs font-mono font-bold text-gray-500">{{ program.competencies?.length || 0 }}</span>
+          </div>
+
+          <div v-if="program.competencies && program.competencies.length > 0" class="space-y-2">
+            <div
+              v-for="(comp, idx) in program.competencies"
+              :key="comp.id || comp.code || idx"
+              class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-[#F8FAFC] border border-gray-100 text-xs"
+            >
+              <div class="min-w-0">
+                <span v-if="comp.code" class="font-mono text-[11px] font-bold text-[#0067AC] mr-1.5">{{ comp.code }}</span>
+                <span class="font-bold text-gray-900">{{ comp.name }}</span>
+              </div>
+              <span
+                class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border shrink-0"
+                :class="competencyLevelBadgeClass(comp.level)"
+              >
+                {{ comp.level_label || `Level ${comp.level}` }}
+              </span>
+            </div>
+          </div>
+          <p v-else class="text-xs text-gray-400 italic">
+            {{ $l('No competencies mapped yet.', 'Belum ada kompetensi dipetakan.') }}
+          </p>
         </div>
       </div>
 
@@ -715,6 +826,14 @@ onMounted(() => {
 
           <div class="flex items-center gap-3">
             <span class="text-xs font-semibold text-gray-500 font-mono">{{ program.classes?.length || 0 }} {{ $l('Scheduled Batches', 'Angkatan Terjadwal') }}</span>
+            <button
+              type="button"
+              @click="activeDetailTab = 'class'"
+              class="px-3.5 py-1.5 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+            >
+              <Plus class="w-3.5 h-3.5" />
+              <span>{{ $l('Manage / Create Class', 'Kelola / Buat Class') }}</span>
+            </button>
           </div>
         </div>
 
@@ -1012,6 +1131,8 @@ onMounted(() => {
       </div>
 
       <AuditTrailPanel entity-types="TrainingProgram" :entity-id="programId" :default-expanded="true" />
+
+      </div>
 
     </div>
 

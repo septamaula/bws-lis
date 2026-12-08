@@ -229,10 +229,13 @@ function resetFilters() {
   fetchClasses()
 }
 
-function openCreate(programId = null) {
-  activeClassId.value = null
-  preselectedProgramId.value = programId
-  classViewMode.value = 'create'
+function openCreate() {
+  feedbackType.value = 'error'
+  feedbackMessage.value = l(
+    'New classes can only be created from inside a Training Program (Edit or View -> Class tab). The Class module is for detailing only.',
+    'Pembuatan kelas baru hanya dapat dilakukan dari modul Program (Mode Ubah / Lihat -> Tab Class). Modul Class hanya untuk detailing.'
+  )
+  classViewMode.value = 'list'
 }
 
 function openEdit(id) {
@@ -306,11 +309,11 @@ defineExpose({
 <template>
   <div>
 
-    <!-- Sub-View: Create or Edit Class Form (SS2 Layout) -->
+    <!-- Sub-View: Edit Class Form Only (Creation is inside Program module) -->
     <ClassCreatePage
-      v-if="classViewMode === 'create' || classViewMode === 'edit'"
+      v-if="classViewMode === 'edit' && activeClassId"
       :initial-program-id="preselectedProgramId"
-      :edit-class-id="classViewMode === 'edit' ? activeClassId : null"
+      :edit-class-id="activeClassId"
       @back="handleBackFromForm"
       @created="handleClassCreated"
     />

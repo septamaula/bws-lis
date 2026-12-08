@@ -24,11 +24,15 @@ import {
   Building2,
   HelpCircle,
   ChevronDown,
-  BookOpen
+  BookOpen,
+  Award,
+  Briefcase,
+  GraduationCap
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
+import ProgramClassTab from './ProgramClassTab.vue'
 
 const { l, t } = useI18n()
 
@@ -39,10 +43,12 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['back', 'created'])
+const emit = defineEmits(['back', 'created', 'open-class-detail'])
 const auth = useAuthStore()
 
 const isEditMode = computed(() => !!props.editProgramId)
+const activeEditTab = ref('info') // 'info' | 'class' (when in Edit mode)
+const loadedProgram = ref(null)
 const loadingInit = ref(true)
 const isSubmitting = ref(false)
 const feedback = ref({ type: '', message: '' })
@@ -71,17 +77,17 @@ const form = ref({
   notes: '',
   approval_scenario: 'WITH_BUDGET', // 'WITHOUT_BUDGET' | 'WITH_BUDGET' | 'WITH_APPROVAL_DOC'
 
-  // 10 Budget breakdown items
-  budget_fee_facilitator: 15000000,
-  budget_meals: 4500000,
-  budget_hotel: 6000000,
-  budget_meeting_package: 3500000,
-  budget_transportation: 2000000,
+  // 10 Budget breakdown items (start at 0 on Create so user inputs manually)
+  budget_fee_facilitator: 0,
+  budget_meals: 0,
+  budget_hotel: 0,
+  budget_meeting_package: 0,
+  budget_transportation: 0,
   budget_business_trip: 0,
   budget_reward: 0,
-  budget_material: 2500000,
-  budget_internet: 1000000,
-  budget_miscellaneous: 1500000,
+  budget_material: 0,
+  budget_internet: 0,
+  budget_miscellaneous: 0,
 
   doc1_remarks: 'RAB & Kerangka Acuan Kerja (TOR)',
   approval_doc_signer: 'Learning & Development Div. Head'
@@ -109,6 +115,90 @@ function formatRupiah(num) {
 
 // Custom Additional Budget Items (Fleksibel)
 const customBudgetItems = ref([])
+
+// Master Jabatan (from Master Karyawan) & Multiple Selected Jabatan
+const masterKaryawan = ref([])
+const selectedPositions = ref([])
+const positionPicker = ref('')
+
+const masterPositionOptions = computed(() => {
+  const unique = new Set()
+  masterKaryawan.value.forEach(k => {
+    if (k.jabatan && k.st_kerja !== 'NONAKTIF' && k.is_active !== false) {
+      unique.add(String(k.jabatan).trim())
+    }
+  })
+  return Array.from(unique)
+    .sort((a, b) => a.localeCompare(b))
+    .map(pos => ({ value: pos, label: pos }))
+})
+
+function onPositionSelected(val) {
+  if (!val) return
+  if (!selectedPositions.value.includes(val)) {
+    selectedPositions.value.push(val)
+  }
+  positionPicker.value = ''
+}
+
+function removeSelectedPosition(idx) {
+  selectedPositions.value.splice(idx, 1)
+}
+
+// Master Kompetensi (with Levels) & Multiple Selected Kompetensi
+const masterCompetencies = ref([])
+const selectedCompetencies = ref([])
+const competencyPicker = ref('')
+
+const competencySelectOptions = computed(() =>
+  masterCompetencies.value
+    .filter(c => c.is_active !== false)
+    .map(c => ({
+      value: c.id,
+      label: `[${c.code}] ${c.name} — ${c.level_label || 'Level ' + c.level}`
+    }))
+)
+
+function onCompetencySelected(id) {
+  if (!id) return
+  const comp = masterCompetencies.value.find(c => Number(c.id) === Number(id))
+  if (!comp) return
+  if (!selectedCompetencies.value.some(sc => Number(sc.id) === Number(comp.id))) {
+    selectedCompetencies.value.push({
+      id: comp.id,
+      code: comp.code,
+      name: comp.name,
+      level: comp.level,
+      level_label: comp.level_label || `Level ${comp.level}`,
+      cluster: comp.cluster || null
+    })
+  }
+  competencyPicker.value = ''
+}
+
+function removeSelectedCompetency(idx) {
+  selectedCompetencies.value.splice(idx, 1)
+}
+
+function competencyLevelBadgeClass(level) {
+  switch (Number(level)) {
+    case 1: return 'bg-sky-50 text-sky-700 border-sky-200'
+    case 2: return 'bg-emerald-50 text-emerald-700 border-emerald-200'
+    case 3: return 'bg-amber-50 text-amber-800 border-amber-200'
+    case 4: return 'bg-purple-50 text-purple-800 border-purple-200'
+    default: return 'bg-gray-50 text-gray-700 border-gray-200'
+  }
+}
+
+async function refreshLoadedProgram() {
+  if (!props.editProgramId) return
+  try {
+    const { data } = await apiClient.get(`/programs/${props.editProgramId}`)
+    loadedProgram.value = data.program || null
+  } catch {
+    // non-fatal
+  }
+}
 
 // Program Materials (Kode Materi auto-filled & editable, Materi dropdown, Hari numeric integer)
 const masterMaterials = ref([])
@@ -392,13 +482,15 @@ function onTnaItemSelect() {
 async function loadData() {
   loadingInit.value = true
   try {
-    const [resCats, resTna, resFac, resBi, resLoc, resMats] = await Promise.all([
+    const [resCats, resTna, resFac, resBi, resLoc, resMats, resKar, resComp] = await Promise.all([
       apiClient.get('/categories'),
       apiClient.get('/tna'),
       apiClient.get('/facilitators'),
       apiClient.get('/bi-categories'),
       apiClient.get('/training-locations'),
-      apiClient.get('/training-materials').catch(() => ({ data: { materials: [] } }))
+      apiClient.get('/training-materials').catch(() => ({ data: { materials: [] } })),
+      apiClient.get('/karyawan').catch(() => ({ data: { karyawans: [] } })),
+      apiClient.get('/competencies', { params: { active_only: 1 } }).catch(() => ({ data: { competencies: [] } }))
     ])
     categories.value = resCats.data.categories || []
     tnaProposals.value = resTna.data.proposals || []
@@ -406,10 +498,13 @@ async function loadData() {
     masterBiCategories.value = resBi.data.categories || []
     masterLocations.value = resLoc.data.locations || []
     masterMaterials.value = resMats.data?.materials || []
+    masterKaryawan.value = resKar.data?.karyawans || []
+    masterCompetencies.value = resComp.data?.competencies || []
 
     if (isEditMode.value) {
       const { data } = await apiClient.get(`/programs/${props.editProgramId}`)
       const p = data.program
+      loadedProgram.value = p
       form.value.tna_proposal_id = p.tna_proposal_id || null
       form.value.tna_item_id = p.tna_item_id || null
       form.value.program_code = p.program_code || ''
@@ -462,6 +557,9 @@ async function loadData() {
           trainer_name: m.trainer_name || null
         }))
       }
+
+      selectedPositions.value = Array.isArray(p.target_positions) ? [...p.target_positions] : []
+      selectedCompetencies.value = Array.isArray(p.competencies) ? p.competencies.map(c => ({ ...c })) : []
     } else {
       // Auto-generate program code suggestion
       const randNum = Math.floor(100 + Math.random() * 900)
@@ -513,6 +611,21 @@ async function submitProgram() {
     return
   }
 
+  // Validate Custom Additional Budget Items: disallow nameless rows that have positive amount
+  const incompleteBudgetRow = customBudgetItems.value.find(
+    item => Number(item.amount) > 0 && !String(item.name || '').trim()
+  )
+  if (incompleteBudgetRow) {
+    feedback.value = {
+      type: 'error',
+      message: l(
+        'Please enter a name/description for each additional cost item that has an amount.',
+        'Mohon isi nama komponen biaya untuk setiap baris biaya tambahan yang memiliki nominal.'
+      )
+    }
+    return
+  }
+
   isSubmitting.value = true
   feedback.value = { type: '', message: '' }
 
@@ -550,28 +663,44 @@ async function submitProgram() {
     formData.append('budget_internet', form.value.budget_internet || 0)
     formData.append('budget_miscellaneous', form.value.budget_miscellaneous || 0)
 
-    // Custom Additional Budget items (Fleksibel)
-    customBudgetItems.value.forEach((item, idx) => {
-      if (item.name && Number(item.amount) > 0) {
-        formData.append(`budget_items[${idx}][item_type]`, 'OTHER')
-        formData.append(`budget_items[${idx}][description]`, item.name)
-        formData.append(`budget_items[${idx}][quantity]`, '1')
-        formData.append(`budget_items[${idx}][unit]`, 'Paket')
-        formData.append(`budget_items[${idx}][unit_price]`, item.amount)
-        formData.append(`budget_items[${idx}][subtotal]`, item.amount)
-        if (item.notes) formData.append(`budget_items[${idx}][notes]`, item.notes)
-      }
+    // Target Positions (Multiple Jabatan from Master Karyawan)
+    formData.append('has_target_positions', '1')
+    selectedPositions.value.forEach((pos, idx) => {
+      formData.append(`target_positions[${idx}]`, pos)
     })
 
-    // Program Materials
-    programMaterials.value.forEach((m, idx) => {
-      if (m.material_name || m.material_code) {
-        if (m.training_material_id) formData.append(`materials[${idx}][training_material_id]`, m.training_material_id)
-        formData.append(`materials[${idx}][material_code]`, m.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`)
-        formData.append(`materials[${idx}][material_name]`, m.material_name || '')
-        formData.append(`materials[${idx}][day]`, String(Math.max(1, parseInt(m.day ?? 1, 10) || 1)))
-        if (m.trainer_name) formData.append(`materials[${idx}][trainer_name]`, m.trainer_name)
-      }
+    // Target Competencies (Multiple Kompetensi + Level from Master Kompetensi)
+    formData.append('has_competencies', '1')
+    selectedCompetencies.value.forEach((c, idx) => {
+      if (c.id) formData.append(`competencies[${idx}][id]`, c.id)
+      if (c.code) formData.append(`competencies[${idx}][code]`, c.code)
+      if (c.name) formData.append(`competencies[${idx}][name]`, c.name)
+      formData.append(`competencies[${idx}][level]`, String(c.level || 1))
+      if (c.level_label) formData.append(`competencies[${idx}][level_label]`, c.level_label)
+    })
+
+    // Custom Additional Budget items (Fleksibel) - contiguous indices for valid rows
+    const validCustomItems = customBudgetItems.value.filter(
+      item => String(item.name || '').trim() !== '' && Number(item.amount) > 0
+    )
+    validCustomItems.forEach((item, idx) => {
+      formData.append(`budget_items[${idx}][item_type]`, 'OTHER')
+      formData.append(`budget_items[${idx}][description]`, String(item.name).trim())
+      formData.append(`budget_items[${idx}][quantity]`, '1')
+      formData.append(`budget_items[${idx}][unit]`, 'Paket')
+      formData.append(`budget_items[${idx}][unit_price]`, String(Number(item.amount)))
+      formData.append(`budget_items[${idx}][subtotal]`, String(Number(item.amount)))
+      if (item.notes) formData.append(`budget_items[${idx}][notes]`, item.notes)
+    })
+
+    // Program Materials (contiguous indices for non-empty rows)
+    const validMaterials = programMaterials.value.filter(m => m.material_name || m.material_code)
+    validMaterials.forEach((m, idx) => {
+      if (m.training_material_id) formData.append(`materials[${idx}][training_material_id]`, m.training_material_id)
+      formData.append(`materials[${idx}][material_code]`, m.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`)
+      formData.append(`materials[${idx}][material_name]`, m.material_name || '')
+      formData.append(`materials[${idx}][day]`, String(Math.max(1, parseInt(m.day ?? 1, 10) || 1)))
+      if (m.trainer_name) formData.append(`materials[${idx}][trainer_name]`, m.trainer_name)
     })
 
     if (doc1File.value) formData.append('doc1', doc1File.value)
@@ -595,6 +724,7 @@ async function submitProgram() {
       // Update form with fresh returned data
       if (res.data.program) {
         const p = res.data.program
+        loadedProgram.value = p
         form.value.tna_proposal_id = p.tna_proposal_id || null
         form.value.tna_item_id = p.tna_item_id || null
         form.value.program_code = p.program_code || form.value.program_code
@@ -613,7 +743,10 @@ async function submitProgram() {
         form.value.notes = p.notes || ''
         form.value.approval_scenario = p.approval_scenario || form.value.approval_scenario
 
-        if (p.budget_items) {
+        selectedPositions.value = Array.isArray(p.target_positions) ? [...p.target_positions] : []
+        selectedCompetencies.value = Array.isArray(p.competencies) ? p.competencies.map(c => ({ ...c })) : []
+
+        if (Array.isArray(p.budget_items)) {
           customBudgetItems.value = p.budget_items
             .filter(bi => bi.item_type === 'OTHER' || !bi.item_type)
             .map(bi => ({
@@ -630,7 +763,10 @@ async function submitProgram() {
       res = await apiClient.post('/programs', formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
       })
-      emit('created', l('Work program has been saved.', 'Program kerja berhasil disimpan.'))
+      emit('created', {
+        message: res.data?.message || l('Work program has been saved.', 'Program kerja berhasil disimpan.'),
+        program: res.data?.program || null
+      })
     }
   } catch (err) {
     feedback.value = {
@@ -672,8 +808,48 @@ async function submitProgram() {
       </button>
     </div>
 
+    <!-- Edit Mode Tabs: Program Info & Budget vs Class Management -->
+    <div
+      v-if="isEditMode"
+      class="flex flex-wrap items-center gap-2 p-1.5 bg-white border border-gray-200 rounded-2xl shadow-2xs self-start"
+    >
+      <button
+        type="button"
+        @click="activeEditTab = 'info'"
+        class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+        :class="activeEditTab === 'info' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'"
+      >
+        <FileText class="w-3.5 h-3.5" />
+        <span>{{ $l('Program Info, Competencies & RAB', 'Informasi Program, Kompetensi & RAB') }}</span>
+      </button>
+
+      <button
+        type="button"
+        @click="activeEditTab = 'class'"
+        class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer"
+        :class="activeEditTab === 'class' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'"
+      >
+        <GraduationCap class="w-3.5 h-3.5" />
+        <span>{{ $l('Class & Students', 'Class (Kelas Pelatihan)') }}</span>
+        <span
+          class="px-1.5 py-0.5 rounded-full text-[10px] font-mono"
+          :class="activeEditTab === 'class' ? 'bg-white/20 text-white' : 'bg-[#EBF4FC] text-[#0067AC]'"
+        >
+          {{ loadedProgram?.classes?.length || 0 }}
+        </span>
+      </button>
+    </div>
+
+    <!-- TAB 2 (Edit Mode): Class Management inside Program -->
+    <ProgramClassTab
+      v-if="isEditMode && activeEditTab === 'class' && loadedProgram"
+      :program="loadedProgram"
+      @refresh-program="refreshLoadedProgram"
+      @open-class-detail="(id) => emit('open-class-detail', id)"
+    />
+
     <!-- MAIN FORM: Create/View/Edit Program -->
-    <div class="bg-white rounded-3xl border border-gray-200/90 shadow-sm overflow-hidden">
+    <div v-show="!isEditMode || activeEditTab === 'info'" class="bg-white rounded-3xl border border-gray-200/90 shadow-sm overflow-hidden">
 
       <!-- Form Body -->
       <div class="p-6 md:p-8 flex flex-col gap-8">
@@ -919,6 +1095,116 @@ async function submitProgram() {
 
             </div>
 
+          </div>
+        </div>
+
+        <!-- SECTION 1A: TARGET JABATAN (MASTER KARYAWAN) & KOMPETENSI (MASTER KOMPETENSI) -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Multiple Target Jabatan -->
+          <div class="bg-gray-50/70 p-6 rounded-2xl border border-gray-200 flex flex-col gap-4">
+            <div class="pb-3 border-b border-gray-200">
+              <h3 class="text-sm font-extrabold text-gray-900 flex items-center gap-2">
+                <Briefcase class="w-4 h-4 text-[#0067AC]" />
+                <span>{{ $l('Target Job Positions (Master Employees)', 'Sasaran Jabatan (Master Karyawan)') }}</span>
+              </h3>
+              <p class="text-[11px] text-gray-500 mt-0.5">
+                {{ $l('Select one or multiple job titles from Employee Master targeted by this training program.', 'Pilih satu atau beberapa jabatan dari Master Karyawan yang menjadi sasaran program pelatihan ini.') }}
+              </p>
+            </div>
+
+            <div>
+              <AppSearchableSelect
+                :model-value="positionPicker"
+                :options="masterPositionOptions"
+                :placeholder="$l('-- Add Target Position (Jabatan) --', '-- Tambah Jabatan Sasaran --')"
+                :search-placeholder="$l('Search job title...', 'Cari nama jabatan...')"
+                input-class="bg-white border-gray-300 text-xs font-semibold text-gray-900 py-2"
+                @update:model-value="onPositionSelected"
+              />
+            </div>
+
+            <div class="flex flex-wrap gap-2 min-h-[44px] items-start">
+              <span
+                v-if="selectedPositions.length === 0"
+                class="text-xs text-gray-400 italic py-1"
+              >
+                {{ $l('No target positions selected yet.', 'Belum ada jabatan sasaran dipilih.') }}
+              </span>
+              <span
+                v-for="(pos, idx) in selectedPositions"
+                :key="pos"
+                class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#EBF4FC] text-[#002855] border border-blue-200 text-xs font-bold shadow-2xs"
+              >
+                <span>{{ pos }}</span>
+                <button
+                  type="button"
+                  @click="removeSelectedPosition(idx)"
+                  class="text-[#0067AC] hover:text-rose-600 transition cursor-pointer"
+                  :title="$l('Remove position', 'Hapus jabatan')"
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              </span>
+            </div>
+          </div>
+
+          <!-- Multiple Kompetensi (Master Kompetensi + Level) -->
+          <div class="bg-gray-50/70 p-6 rounded-2xl border border-gray-200 flex flex-col gap-4">
+            <div class="pb-3 border-b border-gray-200">
+              <h3 class="text-sm font-extrabold text-gray-900 flex items-center gap-2">
+                <Award class="w-4 h-4 text-[#0067AC]" />
+                <span>{{ $l('Target Competencies & Levels', 'Kompetensi & Level Target') }}</span>
+              </h3>
+              <p class="text-[11px] text-gray-500 mt-0.5">
+                {{ $l('Add one or multiple competencies along with their proficiency level from Competency Master.', 'Tambahkan satu atau beberapa kompetensi beserta levelnya dari Master Kompetensi.') }}
+              </p>
+            </div>
+
+            <div>
+              <AppSearchableSelect
+                :model-value="competencyPicker"
+                :options="competencySelectOptions"
+                :placeholder="$l('-- Add Competency from Master --', '-- Tambah Kompetensi dari Master --')"
+                :search-placeholder="$l('Search competency code, name, or level...', 'Cari kode, nama kompetensi, atau level...')"
+                input-class="bg-white border-gray-300 text-xs font-semibold text-gray-900 py-2"
+                @update:model-value="onCompetencySelected"
+              />
+            </div>
+
+            <div class="space-y-2 min-h-[44px]">
+              <p
+                v-if="selectedCompetencies.length === 0"
+                class="text-xs text-gray-400 italic py-1"
+              >
+                {{ $l('No competencies added yet.', 'Belum ada kompetensi ditambahkan.') }}
+              </p>
+              <div
+                v-for="(comp, idx) in selectedCompetencies"
+                :key="comp.id || comp.code || idx"
+                class="flex items-center justify-between gap-2 bg-white px-3.5 py-2.5 rounded-xl border border-gray-200 shadow-2xs"
+              >
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span v-if="comp.code" class="font-mono text-[11px] font-bold text-[#0067AC]">{{ comp.code }}</span>
+                    <span
+                      class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                      :class="competencyLevelBadgeClass(comp.level)"
+                    >
+                      {{ comp.level_label || `Level ${comp.level}` }}
+                    </span>
+                  </div>
+                  <p class="text-xs font-bold text-gray-900 mt-0.5 truncate">{{ comp.name }}</p>
+                </div>
+                <button
+                  type="button"
+                  @click="removeSelectedCompetency(idx)"
+                  class="p-1.5 text-gray-400 hover:text-rose-600 rounded-lg transition cursor-pointer shrink-0"
+                  :title="$l('Remove competency', 'Hapus kompetensi')"
+                >
+                  <Trash2 class="w-4 h-4" />
+                </button>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -1267,6 +1553,9 @@ async function submitProgram() {
                   <Trash2 class="w-4 h-4" />
                 </button>
               </div>
+            </div>
+            <div v-else class="text-[11px] text-gray-400 italic py-2 px-3 rounded-xl bg-white border border-dashed border-gray-200">
+              {{ $l('No additional costs added. Click "+ Add Cost Item" above to add flexible cost rows.', 'Belum ada biaya tambahan. Klik tombol "+ Tambah Biaya" di atas untuk menambahkan komponen biaya lain.') }}
             </div>
           </div>
 

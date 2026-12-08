@@ -5,6 +5,7 @@ use App\Http\Controllers\Api\AuthApiController;
 use App\Http\Controllers\Api\BiCategoryApiController;
 use App\Http\Controllers\Api\CategoryApiController;
 use App\Http\Controllers\Api\ClassApiController;
+use App\Http\Controllers\Api\CompetencyApiController;
 use App\Http\Controllers\Api\DashboardApiController;
 use App\Http\Controllers\Api\EvaluationMasterApiController;
 use App\Http\Controllers\Api\FacilitatorApiController;
@@ -140,6 +141,13 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/training-materials/{id}', [TrainingMaterialApiController::class, 'show']);
     Route::put('/training-materials/{id}', [TrainingMaterialApiController::class, 'update']);
     Route::delete('/training-materials/{id}', [TrainingMaterialApiController::class, 'destroy']);
+
+    // Master Competencies (Master Kompetensi & Level)
+    Route::get('/competencies', [CompetencyApiController::class, 'index']);
+    Route::post('/competencies', [CompetencyApiController::class, 'store']);
+    Route::put('/competencies/{id}', [CompetencyApiController::class, 'update']);
+    Route::patch('/competencies/{id}/toggle-status', [CompetencyApiController::class, 'toggleStatus']);
+    Route::delete('/competencies/{id}', [CompetencyApiController::class, 'destroy']);
 
     // Class Batch Operations (1 Program to Many Classes), Attendance & Evaluation
     Route::get('/classes', [ClassApiController::class, 'index']);

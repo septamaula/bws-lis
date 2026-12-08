@@ -79,6 +79,7 @@ import YearMasterModule from '@/components/modules/YearMasterModule.vue'
 import MaterialMasterModule from '@/components/modules/MaterialMasterModule.vue'
 import FacilitatorMasterModule from '@/components/modules/FacilitatorMasterModule.vue'
 import BiCategoryMasterModule from '@/components/modules/BiCategoryMasterModule.vue'
+import CompetencyMasterModule from '@/components/modules/CompetencyMasterModule.vue'
 import LocationMasterModule from '@/components/modules/LocationMasterModule.vue'
 import BusinessProcessFlowchartModule from '@/components/modules/BusinessProcessFlowchartModule.vue'
 
@@ -149,10 +150,14 @@ function syncStateFromRoute() {
     }
   } else if (tab === 'program') {
     const viewParam = route.params.view
-    programViewMode.value = viewParam === 'bi-categories' ? 'bi_categories' : (viewParam || 'list')
+    programViewMode.value = viewParam === 'bi-categories'
+      ? 'bi_categories'
+      : viewParam === 'competencies'
+        ? 'competencies'
+        : (viewParam || 'list')
   } else if (tab === 'class') {
     const view = route.meta?.view || 'list'
-    classViewMode.value = view
+    classViewMode.value = view === 'create' ? 'list' : view
     if ((view === 'detail' || view === 'edit') && route.params.id) {
       selectedClassId.value = Number(route.params.id)
     } else if (view === 'list' || view === 'create' || view === 'locations' || view === 'materials') {
@@ -185,6 +190,7 @@ function buildUrlFromState() {
     if (programViewMode.value === 'create') return '/program/create'
     if (programViewMode.value === 'facilitator') return '/program/facilitator'
     if (programViewMode.value === 'bi_categories') return '/program/bi-categories'
+    if (programViewMode.value === 'competencies') return '/program/competencies'
     if (programViewMode.value === 'detail') return '/program/detail'
     if (programViewMode.value === 'edit') return '/program/edit'
     return '/program'
@@ -278,6 +284,13 @@ function handleOpenClassCreateFromProgram(programId) {
   }, 100)
 }
 
+function handleOpenClassDetailFromProgram(classId) {
+  activeTab.value = 'class'
+  selectedClassId.value = classId
+  classViewMode.value = 'detail'
+  fetchDashboard()
+}
+
 const navigationModules = computed(() => [
   { id: 'dashboard', name: l('LIS Dashboard', 'Dasbor LIS') },
   { id: 'tna', name: l('TNA & Plan', 'TNA & Perencanaan') },
@@ -305,6 +318,7 @@ const currentTabTitle = computed(() => {
     case 'program':
       if (programViewMode.value === 'facilitator') return l('Institutions & Facilitators', 'Lembaga & Fasilitator')
       if (programViewMode.value === 'bi_categories') return l('BI Regulatory Categories', 'Kategori Regulasi BI')
+      if (programViewMode.value === 'competencies') return l('Master Competencies & Levels', 'Master Kompetensi & Level')
       return l('Program Directory', 'Daftar Program')
     case 'class':
       if (classViewMode.value === 'locations') return l('Training Rooms & Locations', 'Ruangan & Lokasi Pelatihan')
@@ -336,6 +350,7 @@ const currentTabSubtitle = computed(() => {
     case 'program':
       if (programViewMode.value === 'facilitator') return l('Manage training partner institutions, external vendors, and internal instructors', 'Kelola basis data mitra lembaga pelatihan, vendor eksternal, institusi, dan instruktur')
       if (programViewMode.value === 'bi_categories') return l('Manage Bank Indonesia regulatory compliance classifications', 'Kelola klasifikasi kepatuhan regulasi Bank Indonesia')
+      if (programViewMode.value === 'competencies') return l('Manage bank competency standards and proficiency levels (Level 1 - 4)', 'Kelola standar kompetensi dan level kemahiran (Level 1 - 4) untuk program diklat')
       return l('Work Plan Catalog, Training Curriculum, and BI Mandatory Certifications', 'Katalog Program Kerja, Kurikulum Pelatihan, dan Sertifikasi Wajib Regulasi BI')
     case 'class': return l('Training batch execution catalog, facilitators, schedules, and operational monitoring', 'Katalog pelaksanaan angkatan kelas pelatihan BWS, fasilitator, jadwal, dan pemantauan kelas')
     case 'participants': return l('Training participant roster, attendance records, and learning progress tracking', 'Basis data peserta pelatihan, kehadiran, dan pemantauan progres pembelajaran LIS')
@@ -960,6 +975,19 @@ const totalPendingApprovalsForUser = computed(() => {
                           <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
                         </button>
                       </li>
+                      <li>
+                        <button
+                          @click="activeTab = 'program'; programViewMode = 'competencies'"
+                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition"
+                          :class="activeTab === 'program' && programViewMode === 'competencies' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <span class="flex items-center gap-2">
+                            <Award class="w-3.5 h-3.5" />
+                            {{ $l('Master Competencies', 'Master Kompetensi') }}
+                          </span>
+                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
+                        </button>
+                      </li>
                     </ul>
                   </div>
                 </div>
@@ -992,19 +1020,6 @@ const totalPendingApprovalsForUser = computed(() => {
                           <span class="flex items-center gap-2">
                             <Presentation class="w-3.5 h-3.5" />
                             {{ $l('Class Directory', 'Daftar Kelas') }}
-                          </span>
-                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
-                        </button>
-                      </li>
-                      <li>
-                        <button
-                          @click="activeTab = 'class'; classViewMode = 'create'"
-                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition"
-                          :class="activeTab === 'class' && classViewMode === 'create' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
-                        >
-                          <span class="flex items-center gap-2">
-                            <Plus class="w-3.5 h-3.5" />
-                            {{ $l('Create New Class', 'Buat Kelas Baru') }}
                           </span>
                           <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
                         </button>
@@ -1476,16 +1491,14 @@ const totalPendingApprovalsForUser = computed(() => {
               </button>
             </div>
 
-            <!-- 4. Class Implementation -->
+            <!-- 4. Class Implementation (Detailing Only; class creation is inside Program module) -->
             <div v-else-if="activeTab === 'class'" class="flex items-center gap-2">
-              <button
-                v-if="canCreateClass && classViewMode === 'list'"
-                @click="classModuleRef?.openCreate()"
-                class="bg-[#0067AC] hover:bg-[#00528c] text-white px-4 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+              <span
+                v-if="classViewMode === 'list'"
+                class="bg-white border border-gray-200 text-gray-600 px-3.5 py-1.5 rounded-full text-[11px] font-semibold shadow-2xs"
               >
-                <Plus class="w-3.5 h-3.5" />
-                <span>{{ $l('Create New Class', 'Buat Kelas Baru') }}</span>
-              </button>
+                {{ $l('Detailing Only — Add classes via Program', 'Detailing Saja — Tambah kelas via Program') }}
+              </span>
             </div>
 
             <!-- Memo Module Header Action -->
@@ -1737,12 +1750,17 @@ const totalPendingApprovalsForUser = computed(() => {
                 v-else-if="programViewMode === 'bi_categories'"
                 @back="programViewMode = 'list'"
               />
+              <CompetencyMasterModule
+                v-else-if="programViewMode === 'competencies'"
+                @back="programViewMode = 'list'"
+              />
               <ProgramModule
                 v-else
                 ref="programModuleRef"
                 v-model:view-mode="programViewMode"
                 :training-programs="trainingPrograms"
                 @open-class-create="handleOpenClassCreateFromProgram"
+                @open-class-detail="handleOpenClassDetailFromProgram"
               />
             </template>
 
