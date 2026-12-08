@@ -79,7 +79,7 @@ import YearMasterModule from '@/components/modules/YearMasterModule.vue'
 import MaterialMasterModule from '@/components/modules/MaterialMasterModule.vue'
 import FacilitatorMasterModule from '@/components/modules/FacilitatorMasterModule.vue'
 import BiCategoryMasterModule from '@/components/modules/BiCategoryMasterModule.vue'
-import CompetencyMasterModule from '@/components/modules/CompetencyMasterModule.vue'
+import CompetencyModule from '@/components/modules/CompetencyModule.vue'
 import LocationMasterModule from '@/components/modules/LocationMasterModule.vue'
 import BusinessProcessFlowchartModule from '@/components/modules/BusinessProcessFlowchartModule.vue'
 
@@ -119,6 +119,7 @@ const activeFiscalYear = ref(2026)
 const tnaViewMode = ref('list')
 const programViewMode = ref('list')
 const classViewMode = ref('list')
+const competencyViewMode = ref('dashboard') // 'dashboard' | 'dictionary' | 'employees' | 'master'
 const selectedTnaProposalId = ref(null)
 const selectedClassId = ref(null)
 const programModuleRef = ref(null)
@@ -150,11 +151,12 @@ function syncStateFromRoute() {
     }
   } else if (tab === 'program') {
     const viewParam = route.params.view
-    programViewMode.value = viewParam === 'bi-categories'
-      ? 'bi_categories'
-      : viewParam === 'competencies'
-        ? 'competencies'
-        : (viewParam || 'list')
+    programViewMode.value = viewParam === 'bi-categories' ? 'bi_categories' : (viewParam || 'list')
+  } else if (tab === 'competency') {
+    const viewParam = route.params.view
+    competencyViewMode.value = ['dictionary', 'employees', 'master', 'dashboard'].includes(viewParam)
+      ? viewParam
+      : 'dashboard'
   } else if (tab === 'class') {
     const view = route.meta?.view || 'list'
     classViewMode.value = view === 'create' ? 'list' : view
@@ -190,10 +192,15 @@ function buildUrlFromState() {
     if (programViewMode.value === 'create') return '/program/create'
     if (programViewMode.value === 'facilitator') return '/program/facilitator'
     if (programViewMode.value === 'bi_categories') return '/program/bi-categories'
-    if (programViewMode.value === 'competencies') return '/program/competencies'
     if (programViewMode.value === 'detail') return '/program/detail'
     if (programViewMode.value === 'edit') return '/program/edit'
     return '/program'
+  }
+  if (tab === 'competency') {
+    if (competencyViewMode.value && competencyViewMode.value !== 'dashboard') {
+      return `/competency/${competencyViewMode.value}`
+    }
+    return '/competency'
   }
   if (tab === 'class') {
     if (classViewMode.value === 'create') return '/class/create'
@@ -236,7 +243,7 @@ watch(rbacSubTab, (val) => {
   }
 })
 
-watch([activeTab, tnaViewMode, programViewMode, classViewMode, rbacSubTab, selectedTnaProposalId, selectedClassId], () => {
+watch([activeTab, tnaViewMode, programViewMode, classViewMode, competencyViewMode, rbacSubTab, selectedTnaProposalId, selectedClassId], () => {
   if (isSyncingFromRoute) return
   const targetPath = buildUrlFromState()
   if (route.path !== targetPath) {
@@ -297,6 +304,7 @@ const navigationModules = computed(() => [
   { id: 'program', name: l('Training Programs', 'Program Kerja') },
   { id: 'class', name: l('Class Schedule', 'Jadwal Kelas') },
   { id: 'participants', name: l('Participants', 'Peserta Pelatihan') },
+  { id: 'competency', name: l('Competencies & Matrix', 'Kompetensi & Agregasi') },
   { id: 'eval', name: l('Evaluation & Scores', 'Evaluasi & Nilai') },
   { id: 'task', name: l('Tasks', 'Penugasan') },
   { id: 'memo', name: l('Memos', 'Memo Kedinasan') },
@@ -318,8 +326,12 @@ const currentTabTitle = computed(() => {
     case 'program':
       if (programViewMode.value === 'facilitator') return l('Institutions & Facilitators', 'Lembaga & Fasilitator')
       if (programViewMode.value === 'bi_categories') return l('BI Regulatory Categories', 'Kategori Regulasi BI')
-      if (programViewMode.value === 'competencies') return l('Master Competencies & Levels', 'Master Kompetensi & Level')
       return l('Program Directory', 'Daftar Program')
+    case 'competency':
+      if (competencyViewMode.value === 'dictionary') return l('Competency Dictionary (By Position)', 'Kamus Kompetensi (Berdasarkan Jabatan)')
+      if (competencyViewMode.value === 'employees') return l('Employee Competencies & Training History', 'Kompetensi Karyawan & Riwayat Pelatihan')
+      if (competencyViewMode.value === 'master') return l('Master Competencies & Proficiency Levels', 'Master Kompetensi & Level Kemahiran')
+      return l('Competency Dashboard & Gap Aggregation', 'Dashboard Kompetensi & Agregasi Kesenjangan')
     case 'class':
       if (classViewMode.value === 'locations') return l('Training Rooms & Locations', 'Ruangan & Lokasi Pelatihan')
       if (classViewMode.value === 'materials') return l('Training Material Master Data', 'Master Data Materi Pelatihan')
@@ -350,8 +362,12 @@ const currentTabSubtitle = computed(() => {
     case 'program':
       if (programViewMode.value === 'facilitator') return l('Manage training partner institutions, external vendors, and internal instructors', 'Kelola basis data mitra lembaga pelatihan, vendor eksternal, institusi, dan instruktur')
       if (programViewMode.value === 'bi_categories') return l('Manage Bank Indonesia regulatory compliance classifications', 'Kelola klasifikasi kepatuhan regulasi Bank Indonesia')
-      if (programViewMode.value === 'competencies') return l('Manage bank competency standards and proficiency levels (Level 1 - 4)', 'Kelola standar kompetensi dan level kemahiran (Level 1 - 4) untuk program diklat')
       return l('Work Plan Catalog, Training Curriculum, and BI Mandatory Certifications', 'Katalog Program Kerja, Kurikulum Pelatihan, dan Sertifikasi Wajib Regulasi BI')
+    case 'competency':
+      if (competencyViewMode.value === 'dictionary') return l('Map required competency standards (A, B, C, D) and target levels per Job Position', 'Tetapkan standar kompetensi wajib beserta level target pada setiap Jabatan')
+      if (competencyViewMode.value === 'employees') return l('Manage employee achieved competencies synced automatically from passed training history', 'Kelola profil kompetensi karyawan yang terhubung otomatis dengan riwayat kelulusan pelatihan')
+      if (competencyViewMode.value === 'master') return l('Manage competency catalog and proficiency levels (Level 1 - 4)', 'Kelola katalog kompetensi dan skala level kemahiran (Level 1 - 4)')
+      return l('Live aggregation comparing Job Position standards against actual Employee competencies and training recommendations', 'Agregasi langsung antara standar kompetensi Jabatan vs kompetensi aktual Karyawan serta rekomendasi pelatihan')
     case 'class': return l('Training batch execution catalog, facilitators, schedules, and operational monitoring', 'Katalog pelaksanaan angkatan kelas pelatihan BWS, fasilitator, jadwal, dan pemantauan kelas')
     case 'participants': return l('Training participant roster, attendance records, and learning progress tracking', 'Basis data peserta pelatihan, kehadiran, dan pemantauan progres pembelajaran LIS')
     case 'eval': return l('Pre-test & post-test score summary and employee competency improvement analytics', 'Rekapitulasi nilai pra-tes & pasca-tes serta analisis peningkatan kompetensi pegawai')
@@ -975,19 +991,6 @@ const totalPendingApprovalsForUser = computed(() => {
                           <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
                         </button>
                       </li>
-                      <li>
-                        <button
-                          @click="activeTab = 'program'; programViewMode = 'competencies'"
-                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition"
-                          :class="activeTab === 'program' && programViewMode === 'competencies' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
-                        >
-                          <span class="flex items-center gap-2">
-                            <Award class="w-3.5 h-3.5" />
-                            {{ $l('Master Competencies', 'Master Kompetensi') }}
-                          </span>
-                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
-                        </button>
-                      </li>
                     </ul>
                   </div>
                 </div>
@@ -1119,6 +1122,81 @@ const totalPendingApprovalsForUser = computed(() => {
                         >
                           <Award class="w-3.5 h-3.5 text-gray-400" />
                           {{ $l('Evaluation Master & Categories', 'Master Evaluasi & Kategori') }}
+                        </button>
+                      </li>
+                    </ul>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Competency Management (Dashboard, Kamus Jabatan, Karyawan, Master) -->
+              <div class="relative group">
+                <button
+                  @click="activeTab = 'competency'; competencyViewMode = 'dashboard'"
+                  id="side-competency"
+                  class="side-btn w-10 h-10 rounded-full flex items-center justify-center transition"
+                  :class="activeTab === 'competency' ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
+                  :title="$l('Competency Management', 'Modul Kompetensi')"
+                >
+                  <BookOpenCheck class="w-4 h-4" />
+                </button>
+                <div class="absolute left-full top-0 pl-3 hidden group-hover:block z-50">
+                  <div class="bg-white rounded-2xl p-2.5 shadow-xl border border-gray-100 w-72">
+                    <div class="px-3 py-1.5 border-b border-gray-100 mb-1.5 flex items-center justify-between">
+                      <span class="text-[11px] font-bold uppercase tracking-wider text-[#0067AC]">{{ $l('Competency Module', 'Modul Kompetensi') }}</span>
+                      <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#EBF4FC] text-[#0067AC]">{{ $l('Matrix', 'Agregasi') }}</span>
+                    </div>
+                    <ul class="space-y-1 text-xs font-medium text-gray-600">
+                      <li>
+                        <button
+                          @click="activeTab = 'competency'; competencyViewMode = 'dashboard'"
+                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition"
+                          :class="activeTab === 'competency' && competencyViewMode === 'dashboard' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <span class="flex items-center gap-2">
+                            <PieChart class="w-3.5 h-3.5" />
+                            {{ $l('Competency Dashboard', 'Dashboard Kompetensi') }}
+                          </span>
+                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          @click="activeTab = 'competency'; competencyViewMode = 'dictionary'"
+                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition"
+                          :class="activeTab === 'competency' && competencyViewMode === 'dictionary' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <span class="flex items-center gap-2">
+                            <BookOpenCheck class="w-3.5 h-3.5" />
+                            {{ $l('Competency Dictionary (Position)', 'Kamus Kompetensi (Jabatan)') }}
+                          </span>
+                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          @click="activeTab = 'competency'; competencyViewMode = 'employees'"
+                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition"
+                          :class="activeTab === 'competency' && competencyViewMode === 'employees' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <span class="flex items-center gap-2">
+                            <Users2 class="w-3.5 h-3.5" />
+                            {{ $l('Employee Competencies', 'Kompetensi Karyawan') }}
+                          </span>
+                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          @click="activeTab = 'competency'; competencyViewMode = 'master'"
+                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition"
+                          :class="activeTab === 'competency' && competencyViewMode === 'master' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <span class="flex items-center gap-2">
+                            <Award class="w-3.5 h-3.5" />
+                            {{ $l('Master Competencies', 'Master Kompetensi') }}
+                          </span>
+                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
                         </button>
                       </li>
                     </ul>
@@ -1750,10 +1828,6 @@ const totalPendingApprovalsForUser = computed(() => {
                 v-else-if="programViewMode === 'bi_categories'"
                 @back="programViewMode = 'list'"
               />
-              <CompetencyMasterModule
-                v-else-if="programViewMode === 'competencies'"
-                @back="programViewMode = 'list'"
-              />
               <ProgramModule
                 v-else
                 ref="programModuleRef"
@@ -1763,6 +1837,11 @@ const totalPendingApprovalsForUser = computed(() => {
                 @open-class-detail="handleOpenClassDetailFromProgram"
               />
             </template>
+
+            <CompetencyModule
+              v-else-if="activeTab === 'competency'"
+              v-model:view-mode="competencyViewMode"
+            />
 
             <template v-else-if="activeTab === 'class'">
               <LocationMasterModule

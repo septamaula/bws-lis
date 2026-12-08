@@ -13,6 +13,7 @@ use App\Models\ProgramParticipant;
 use App\Models\TrainingClass;
 use App\Models\TrainingProgram;
 use App\Models\User;
+use App\Services\CompetencyAggregationService;
 use App\Services\ParticipantScoringService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
@@ -22,7 +23,10 @@ use Illuminate\Support\Facades\DB;
 
 class ClassApiController extends Controller
 {
-    public function __construct(private readonly ParticipantScoringService $scoring) {}
+    public function __construct(
+        private readonly ParticipantScoringService $scoring,
+        private readonly CompetencyAggregationService $competencySync,
+    ) {}
 
     /**
      * List all classes with filtering & summary statistics.
@@ -994,6 +998,9 @@ class ClassApiController extends Controller
             }
 
             $enrollment->update($updateData);
+            if ($evaluated['completion_status'] === 'PASSED') {
+                $this->competencySync->syncFromEnrollment($enrollment->fresh(), $request->user()?->id);
+            }
             $updated++;
         }
 
@@ -1241,6 +1248,10 @@ class ClassApiController extends Controller
                         $savedEnrollment = $existing;
                     } else {
                         $savedEnrollment = ClassEnrollment::create($payload);
+                    }
+
+                    if ($evaluated['completion_status'] === 'PASSED') {
+                        $this->competencySync->syncFromEnrollment($savedEnrollment, $request->user()?->id);
                     }
 
                     // Sync attendance sessions when no manual attendance records exist yet

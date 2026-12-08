@@ -54,4 +54,21 @@ class Karyawan extends Model
     {
         return $this->hasMany(ClassEnrollment::class, 'user_id', 'karyawan_id');
     }
+
+    /**
+     * Kompetensi aktual yang melekat pada karyawan
+     */
+    public function competencies()
+    {
+        return $this->hasMany(EmployeeCompetency::class, 'karyawan_id', 'karyawan_id');
+    }
+
+    /**
+     * Riwayat perubahan / perolehan kompetensi karyawan
+     */
+    public function competencyHistories()
+    {
+        return $this->hasMany(EmployeeCompetencyHistory::class, 'karyawan_id', 'karyawan_id')
+            ->orderByDesc('recorded_at');
+    }
 }

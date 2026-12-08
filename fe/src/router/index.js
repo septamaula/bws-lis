@@ -71,10 +71,20 @@ const router = createRouter({
       meta: { requiresAuth: true, tab: 'tna', view: 'edit' },
     },
     {
+      path: '/program/competencies',
+      redirect: '/competency/master',
+    },
+    {
       path: '/program/:view?',
       name: 'program',
       component: DashboardView,
       meta: { requiresAuth: true, tab: 'program' },
+    },
+    {
+      path: '/competency/:view?',
+      name: 'competency',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'competency' },
     },
     {
       path: '/class',

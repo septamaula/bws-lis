@@ -20,6 +20,12 @@ import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 import { useI18n } from '@/i18n'
 
 const { l } = useI18n()
+const props = defineProps({
+  embedded: {
+    type: Boolean,
+    default: false
+  }
+})
 const emit = defineEmits(['back'])
 
 const loading = ref(true)
@@ -226,10 +232,11 @@ async function handleDelete() {
 <template>
   <div class="space-y-6 w-full pb-12">
     <SubpageHeader
+      v-if="!embedded"
       :back-label="$l('Back to Program Directory', 'Kembali ke Daftar Program')"
       :title="$l('Master Competencies & Proficiency Levels', 'Master Kompetensi & Level Kemahiran')"
       :subtitle="$l('Manage competency catalog and proficiency levels (Level 1 - 4) linked to training programs', 'Kelola katalog kompetensi beserta level kemahiran (Level 1 - 4) untuk dipetakan pada program pelatihan')"
-      :badge="$l('Program Master Data', 'Master Data Program')"
+      :badge="$l('Competency Master Data', 'Master Data Kompetensi')"
       @back="emit('back')"
     >
       <template #actions>
@@ -242,6 +249,20 @@ async function handleDelete() {
         </button>
       </template>
     </SubpageHeader>
+
+    <div v-else class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-white rounded-3xl p-5 border border-gray-200/80 shadow-2xs">
+      <div>
+        <h3 class="text-sm font-extrabold text-gray-900">{{ $l('Competency Catalog & Proficiency Levels', 'Master Katalog Kompetensi & Level') }}</h3>
+        <p class="text-xs text-gray-500 mt-0.5">{{ $l('Define competency items and proficiency levels (Level 1 - 4) used across Position Dictionary, Employees, and Training Programs.', 'Kelola daftar kompetensi dan level kemahiran (Level 1 - 4) sebagai acuan Kamus Jabatan, Karyawan, dan Program Pelatihan.') }}</p>
+      </div>
+      <button
+        @click="openCreateModal"
+        class="bg-[#0067AC] hover:bg-[#00528c] text-white px-4 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer shrink-0 self-start sm:self-center"
+      >
+        <Plus class="w-3.5 h-3.5" />
+        <span>{{ $l('Add Competency', 'Tambah Kompetensi') }}</span>
+      </button>
+    </div>
 
     <!-- Feedback Banner -->
     <div

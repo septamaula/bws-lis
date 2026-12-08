@@ -142,7 +142,19 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/training-materials/{id}', [TrainingMaterialApiController::class, 'update']);
     Route::delete('/training-materials/{id}', [TrainingMaterialApiController::class, 'destroy']);
 
-    // Master Competencies (Master Kompetensi & Level)
+    // Master Competencies, Position Dictionary, Employee Competencies & Aggregation Dashboard
+    Route::get('/competencies/dashboard', [CompetencyApiController::class, 'dashboard']);
+    Route::get('/competencies/dictionary', [CompetencyApiController::class, 'dictionary']);
+    Route::post('/competencies/dictionary', [CompetencyApiController::class, 'upsertDictionary']);
+    Route::put('/competencies/dictionary/sync-position', [CompetencyApiController::class, 'syncPositionDictionary']);
+    Route::delete('/competencies/dictionary/{id}', [CompetencyApiController::class, 'destroyDictionaryItem']);
+    Route::get('/competencies/employees', [CompetencyApiController::class, 'employeeIndex']);
+    Route::get('/competencies/employees/{karyawanId}', [CompetencyApiController::class, 'employeeShow']);
+    Route::post('/competencies/employees/{karyawanId}', [CompetencyApiController::class, 'upsertEmployeeCompetency']);
+    Route::delete('/competencies/employees/{karyawanId}/items/{id}', [CompetencyApiController::class, 'destroyEmployeeCompetency']);
+    Route::post('/competencies/employees/{karyawanId}/sync-training', [CompetencyApiController::class, 'syncEmployeeTraining']);
+    Route::post('/competencies/sync-all-passed', [CompetencyApiController::class, 'syncAllPassed']);
+
     Route::get('/competencies', [CompetencyApiController::class, 'index']);
     Route::post('/competencies', [CompetencyApiController::class, 'store']);
     Route::put('/competencies/{id}', [CompetencyApiController::class, 'update']);
