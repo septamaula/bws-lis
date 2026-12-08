@@ -62,9 +62,9 @@ const isYearAlreadyRegistered = computed(() => {
 const form = ref({
   year: 2026,
   tna_status: 'Aktif',
-  minimum_regulator_investment: 1100000000,
+  minimum_regulator_investment: 0,
   investment_projection: 0,
-  strategic_objective: 'Akselerasi kapabilitas digital perbankan, kepatuhan regulasi BI, serta mitigasi risiko operasional.',
+  strategic_objective: '',
   department: 'Human Capital & Corporate Academy (Bank-Wide Plan)',
   items: []
 })
@@ -384,7 +384,7 @@ function addItemRow() {
     category_id: firstCat.id || null,
     category_name: firstCat.name,
     recommended_program: '',
-    budget: 50000000,
+    budget: 0,
     realization_amount: 0
   })
 }
@@ -397,61 +397,7 @@ function onCategoryChange(item) {
 }
 
 function removeItemRow(index) {
-  if (form.value.items.length <= 1) {
-    feedback.value = {
-      type: 'error',
-      message: l('TNA must include at least one training program.', 'TNA harus memiliki minimal satu program pelatihan.')
-    }
-    return
-  }
   form.value.items.splice(index, 1)
-}
-
-// Preset: Muat Contoh Lengkap 20 Program (Total Pagu: Rp 1.485.000.000)
-function loadPreset20Programs() {
-  form.value.items = [
-    // Operasional & Layanan Perbankan (Subtotal: Rp 260.000.000)
-    { category_name: 'Operasional & Layanan Perbankan', recommended_program: 'Frontliner, Teller & Service Excellence', budget: 65000000, realization_amount: 0 },
-    { category_name: 'Operasional & Layanan Perbankan', recommended_program: 'Back Office, Kliring & Sistem Pembayaran (SKNBI/FAST)', budget: 55000000, realization_amount: 0 },
-    { category_name: 'Operasional & Layanan Perbankan', recommended_program: 'Trade Finance & Transaksi Ekspor-Impor', budget: 65000000, realization_amount: 0 },
-    { category_name: 'Operasional & Layanan Perbankan', recommended_program: 'Treasury Operations & Pasar Uang', budget: 75000000, realization_amount: 0 },
-    // Kredit & Pembiayaan Komersial (Subtotal: Rp 310.000.000)
-    { category_name: 'Kredit & Pembiayaan Komersial', recommended_program: 'Analisis Kelayakan Kredit & Cashflow Modelling', budget: 95000000, realization_amount: 0 },
-    { category_name: 'Kredit & Pembiayaan Komersial', recommended_program: 'Mitigasi Risiko Kredit & Pencegahan NPL', budget: 70000000, realization_amount: 0 },
-    { category_name: 'Kredit & Pembiayaan Komersial', recommended_program: 'Restrukturisasi Kredit & Penyelamatan Aset (Remedial)', budget: 60000000, realization_amount: 0 },
-    { category_name: 'Kredit & Pembiayaan Komersial', recommended_program: 'Kredit Konsumer, KPR & Pembiayaan Pensiunan BWS', budget: 85000000, realization_amount: 0 },
-    // Manajemen Risiko, Kepatuhan & Regulasi OJK (Subtotal: Rp 290.000.000)
-    { category_name: 'Manajemen Risiko, Kepatuhan & Regulasi OJK', recommended_program: 'Sertifikasi Manajemen Risiko Perbankan (BSMR 1 - 4)', budget: 115000000, realization_amount: 0 },
-    { category_name: 'Manajemen Risiko, Kepatuhan & Regulasi OJK', recommended_program: 'APU-PPT (Anti Pencucian Uang & Pencegahan Terorisme)', budget: 60000000, realization_amount: 0 },
-    { category_name: 'Manajemen Risiko, Kepatuhan & Regulasi OJK', recommended_program: 'Audit Internal Perbankan & Investigasi Anti-Fraud', budget: 65000000, realization_amount: 0 },
-    { category_name: 'Manajemen Risiko, Kepatuhan & Regulasi OJK', recommended_program: 'Perlindungan Konsumen & Kerahasiaan Data (UU PDP)', budget: 50000000, realization_amount: 0 },
-    // Teknologi Informasi & Keamanan Siber (Subtotal: Rp 350.000.000)
-    { category_name: 'Teknologi Informasi & Keamanan Siber', recommended_program: 'Keamanan Siber Perbankan & Kepatuhan POJK 29/2022', budget: 110000000, realization_amount: 0 },
-    { category_name: 'Teknologi Informasi & Keamanan Siber', recommended_program: 'Core Banking Administration & Database Tuning', budget: 75000000, realization_amount: 0 },
-    { category_name: 'Teknologi Informasi & Keamanan Siber', recommended_program: 'Digital Banking, API Open Banking & SNAP BI', budget: 85000000, realization_amount: 0 },
-    { category_name: 'Teknologi Informasi & Keamanan Siber', recommended_program: 'IT Disaster Recovery & Business Continuity (BCM)', budget: 80000000, realization_amount: 0 },
-    // Kepemimpinan, Manajerial & Budaya Kerja (Subtotal: Rp 270.000.000)
-    { category_name: 'Kepemimpinan, Manajerial & Budaya Kerja', recommended_program: 'Officer Development Program (ODP) Corporate Academy', budget: 110000000, realization_amount: 0 },
-    { category_name: 'Kepemimpinan, Manajerial & Budaya Kerja', recommended_program: 'Branch Manager Leadership & P&L Business Mastery', budget: 75000000, realization_amount: 0 },
-    { category_name: 'Kepemimpinan, Manajerial & Budaya Kerja', recommended_program: 'Supervisory Coaching, Mentoring & People Development', budget: 50000000, realization_amount: 0 },
-    { category_name: 'Kepemimpinan, Manajerial & Budaya Kerja', recommended_program: 'Budaya Kerja Perbankan BWS & Integrity Excellence', budget: 35000000, realization_amount: 0 }
-  ]
-
-  // Filter preset items against active Master Categories and link category_id
-  if (categories.value.length > 0) {
-    const activeNames = new Set(activeCategories.value.map(c => c.name))
-    const filtered = form.value.items.filter(item => activeNames.has(item.category_name))
-    if (filtered.length > 0) {
-      form.value.items = filtered
-    }
-  }
-
-  form.value.items.forEach(item => {
-    const matched = activeCategories.value.find(c => c.name === item.category_name)
-    if (matched) {
-      item.category_id = matched.id
-    }
-  })
 }
 
 // Fetch Master Data on Mount
@@ -484,7 +430,7 @@ async function loadMasterData() {
 
       form.value.year = p.year || 2026
       form.value.tna_status = p.tna_status || 'Aktif'
-      form.value.minimum_regulator_investment = p.minimum_regulator_investment || 1000000000
+      form.value.minimum_regulator_investment = p.minimum_regulator_investment || 0
       form.value.strategic_objective = p.strategic_objective || ''
       form.value.department = p.department || 'Human Capital & Corporate Academy'
 
@@ -505,10 +451,10 @@ async function loadMasterData() {
           realization_amount: Number(it.realization_amount) || 0
         }))
       } else {
-        addItemRow()
+        form.value.items = []
       }
     } else {
-      loadPreset20Programs()
+      form.value.items = []
     }
   } catch (err) {
     feedback.value = {
@@ -752,7 +698,7 @@ async function submitForm() {
             <AppNumberInput
               v-model="form.minimum_regulator_investment"
               prefix="Rp"
-              placeholder="1.000.000.000"
+              placeholder="0"
             />
             <p class="text-[10px] text-gray-400 mt-1 font-mono">
               {{ $l('Banking Regulatory Allocation Rules', 'Ketentuan Alokasi & Regulasi Perbankan') }}
