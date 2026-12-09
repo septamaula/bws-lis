@@ -241,4 +241,46 @@ class TnaTransferAndCategoryMasterTest extends TestCase
             ],
         ])->assertStatus(422);
     }
+
+    public function test_tna_saves_and_updates_minimum_regulator_investment(): void
+    {
+        $admin = User::where('email', 'admin@bws.co.id')->firstOrFail();
+        Sanctum::actingAs($admin);
+
+        $cat = \App\Models\Category::firstOrFail();
+
+        $resCreate = $this->postJson('/api/tna', [
+            'year' => 2038,
+            'tna_status' => 'Aktif',
+            'minimum_regulator_investment' => 500000000,
+            'department' => 'Human Capital',
+            'items' => [
+                [
+                    'category_id' => $cat->id,
+                    'category_name' => $cat->name,
+                    'recommended_program' => 'Mandatory AML Training',
+                    'budget' => 600000000,
+                ],
+            ],
+        ])->assertStatus(201);
+
+        $proposalId = $resCreate->json('proposal.id');
+        $this->assertEquals(500000000.0, (float) $resCreate->json('proposal.minimum_regulator_investment'));
+
+        $resUpdate = $this->putJson("/api/tna/{$proposalId}", [
+            'year' => 2038,
+            'tna_status' => 'Aktif',
+            'minimum_regulator_investment' => 1250000000,
+            'items' => [
+                [
+                    'category_id' => $cat->id,
+                    'category_name' => $cat->name,
+                    'recommended_program' => 'Mandatory AML Training',
+                    'budget' => 1300000000,
+                ],
+            ],
+        ])->assertOk();
+
+        $this->assertEquals(1250000000.0, (float) $resUpdate->json('proposal.minimum_regulator_investment'));
+    }
 }

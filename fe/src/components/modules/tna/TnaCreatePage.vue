@@ -526,7 +526,7 @@ async function loadMasterData() {
 
       form.value.year = p.year || 2026
       form.value.tna_status = p.tna_status || 'Aktif'
-      form.value.minimum_regulator_investment = p.minimum_regulator_investment || 0
+      form.value.minimum_regulator_investment = Number(p.minimum_regulator_investment) || 0
       form.value.strategic_objective = p.strategic_objective || ''
       form.value.department = p.department || 'Human Capital & Corporate Academy'
 

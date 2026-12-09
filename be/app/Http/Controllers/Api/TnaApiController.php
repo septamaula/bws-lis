@@ -519,6 +519,7 @@ class TnaApiController extends Controller
             'department' => 'sometimes|required|string|max:100',
             'year' => 'sometimes|required|integer|min:2020|max:2040',
             'tna_status' => 'nullable|in:Aktif,Closed',
+            'minimum_regulator_investment' => 'nullable|numeric|min:0',
             'priority' => 'nullable|in:Critical,High,Medium,Low',
             'target_quarter' => 'nullable|string|max:50',
             'strategic_objective' => 'sometimes|required|string',
@@ -577,6 +578,9 @@ class TnaApiController extends Controller
             }
             if (isset($validated['tna_status'])) {
                 $proposal->tna_status = $validated['tna_status'];
+            }
+            if (array_key_exists('minimum_regulator_investment', $validated)) {
+                $proposal->minimum_regulator_investment = (float) ($validated['minimum_regulator_investment'] ?? 0);
             }
 
             // Handle Fiscal Year

@@ -290,7 +290,7 @@ async function downloadDocument() {
         <div>
           <span class="text-[11px] font-bold text-gray-400 uppercase tracking-wider block">{{ $l('Regulator Target (Min)', 'Target Minimum Regulator') }}</span>
           <span class="text-base font-extrabold text-[#0067AC] font-mono">
-            {{ formatRupiah(proposal.minimum_regulator_investment || 1000000000) }}
+            {{ formatRupiah(Number(proposal.minimum_regulator_investment ?? 0)) }}
           </span>
         </div>
       </div>
