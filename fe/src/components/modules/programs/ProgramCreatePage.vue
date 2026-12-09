@@ -74,6 +74,8 @@ const form = ref({
   category: 'Operasional & Layanan Perbankan',
   location: 'Ruang 1 - BWS Learning Center',
   facilitator: 'PT Mitra Konsultan Perbankan',
+  duration_hours: 16,
+  duration_days: 2,
   duration_text: '2 Hari (16 Jam)',
   start_date: '2026-03-10',
   end_date: '2026-03-11',
@@ -111,6 +113,18 @@ const existingDoc2 = ref(null)
 const doc1InputRef = ref(null)
 const doc2InputRef = ref(null)
 const approvalDocInputRef = ref(null)
+
+function calcInclusiveDays(start, end) {
+  if (!start || !end) return 1
+  const s = new Date(`${String(start).substring(0, 10)}T00:00:00`)
+  const e = new Date(`${String(end).substring(0, 10)}T00:00:00`)
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime()) || e < s) return 1
+  return Math.max(1, Math.round((e - s) / 86400000) + 1)
+}
+
+function onProgramDatesChange() {
+  form.value.duration_days = calcInclusiveDays(form.value.start_date, form.value.end_date)
+}
 
 function formatRupiah(num) {
   if (num === null || num === undefined) return 'Rp 0'
@@ -565,9 +579,11 @@ async function loadData() {
       form.value.category = p.category || (availableCategories.value[0] || 'Operasional & Layanan Perbankan')
       form.value.location = p.location || 'Ruang 1'
       form.value.facilitator = p.facilitator || ''
-      form.value.duration_text = p.duration_text || (p.duration_hours ? `${p.duration_hours} Jam` : '')
       form.value.start_date = p.start_date ? p.start_date.substring(0, 10) : ''
       form.value.end_date = p.end_date ? p.end_date.substring(0, 10) : ''
+      form.value.duration_hours = Number(p.duration_hours ?? 8)
+      form.value.duration_days = Number(p.duration_days ?? calcInclusiveDays(form.value.start_date, form.value.end_date))
+      form.value.duration_text = p.duration_text || `${form.value.duration_days} Hari (${form.value.duration_hours} Jam)`
       form.value.program_type = p.program_type || 'In-House Training'
       form.value.unit_initiator = p.unit_initiator || p.department || 'Divisi Operasional & Layanan'
       form.value.activity_type = p.activity_type || 'Pelatihan'
@@ -698,8 +714,12 @@ async function submitProgram() {
     formData.append('title', form.value.title)
     formData.append('category', form.value.category)
     formData.append('location', form.value.location)
+    const resolvedHours = Number(form.value.duration_hours || 8)
+    const resolvedDays = Math.max(1, parseInt(String(form.value.duration_days || 1), 10) || 1)
     formData.append('facilitator', form.value.facilitator || '')
-    formData.append('duration_text', form.value.duration_text || '')
+    formData.append('duration_hours', String(resolvedHours))
+    formData.append('duration_days', String(resolvedDays))
+    formData.append('duration_text', `${resolvedDays} Hari (${resolvedHours} Jam)`)
     formData.append('start_date', form.value.start_date || '')
     formData.append('end_date', form.value.end_date || '')
     formData.append('program_type', form.value.program_type || '')
@@ -799,9 +819,11 @@ async function submitProgram() {
         form.value.category = p.category || form.value.category
         form.value.location = p.location || form.value.location
         form.value.facilitator = p.facilitator || form.value.facilitator
-        form.value.duration_text = p.duration_text || form.value.duration_text
         form.value.start_date = p.start_date ? p.start_date.substring(0, 10) : ''
         form.value.end_date = p.end_date ? p.end_date.substring(0, 10) : ''
+        form.value.duration_hours = Number(p.duration_hours ?? form.value.duration_hours ?? 8)
+        form.value.duration_days = Number(p.duration_days ?? form.value.duration_days ?? 1)
+        form.value.duration_text = p.duration_text || `${form.value.duration_days} Hari (${form.value.duration_hours} Jam)`
         form.value.program_type = p.program_type || form.value.program_type
         form.value.unit_initiator = p.unit_initiator || form.value.unit_initiator
         form.value.activity_type = p.activity_type || form.value.activity_type
@@ -1091,34 +1113,59 @@ async function submitProgram() {
                 />
               </div>
 
-              <!-- Duration & Tanggal -->
-              <div class="grid grid-cols-2 gap-3">
-                <div>
+              <!-- Duration (Hours), Day, & Date Period -->
+              <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
+                <div class="sm:col-span-3">
                   <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
                     {{ $l('Duration', 'Durasi') }}
                   </label>
-                  <input
-                    v-model="form.duration_text"
-                    type="text"
-                    :placeholder="$l('2 Days (16 Hours)', '2 Hari (16 Jam)')"
-                    class="w-full bg-white text-xs text-gray-900 rounded-xl px-3.5 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none transition shadow-2xs font-mono"
-                  />
+                  <div class="relative">
+                    <input
+                      v-model.number="form.duration_hours"
+                      type="number"
+                      min="0.5"
+                      max="1000"
+                      step="0.5"
+                      placeholder="16"
+                      class="w-full bg-white text-xs text-[#0067AC] font-bold rounded-xl pl-3 pr-12 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none transition shadow-2xs font-mono"
+                    />
+                    <span class="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-gray-400 pointer-events-none">{{ $l('Hrs', 'Jam') }}</span>
+                  </div>
                 </div>
-                <div>
+                <div class="sm:col-span-3">
+                  <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
+                    {{ $l('Day', 'Hari (Day)') }}
+                  </label>
+                  <div class="relative">
+                    <input
+                      v-model.number="form.duration_days"
+                      type="number"
+                      min="1"
+                      max="365"
+                      step="1"
+                      placeholder="2"
+                      class="w-full bg-white text-xs text-gray-900 font-bold rounded-xl pl-3 pr-12 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none transition shadow-2xs font-mono"
+                    />
+                    <span class="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold text-gray-400 pointer-events-none">{{ $l('Days', 'Hari') }}</span>
+                  </div>
+                </div>
+                <div class="sm:col-span-6">
                   <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
                     {{ $l('Date Period', 'Periode Tanggal') }}
                   </label>
                   <div class="flex items-center gap-1">
                     <input
                       v-model="form.start_date"
+                      @change="onProgramDatesChange"
                       type="date"
-                      class="w-full bg-white text-[11px] font-mono text-gray-900 rounded-xl px-2 py-2 border border-gray-300 focus:outline-none"
+                      class="w-full bg-white text-[11px] font-mono text-gray-900 rounded-xl px-2 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none"
                     />
                     <span class="text-gray-400 text-[10px]">-</span>
                     <input
                       v-model="form.end_date"
+                      @change="onProgramDatesChange"
                       type="date"
-                      class="w-full bg-white text-[11px] font-mono text-gray-900 rounded-xl px-2 py-2 border border-gray-300 focus:outline-none"
+                      class="w-full bg-white text-[11px] font-mono text-gray-900 rounded-xl px-2 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none"
                     />
                   </div>
                 </div>

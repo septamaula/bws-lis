@@ -88,6 +88,8 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
             'title' => 'Cyber & Risk Governance Bootcamp',
             'category' => 'Teknologi Informasi & Keamanan Siber',
             'year' => 2026,
+            'duration_hours' => 16,
+            'duration_days' => 2,
             'target_positions' => ['IT Security Officer', 'Branch Manager'],
             'competencies' => [
                 ['id' => $compA->id, 'code' => $compA->code, 'name' => $compA->name, 'level' => 1],
@@ -130,6 +132,8 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
         $program = TrainingProgram::with('budgetItems')->findOrFail($programId);
 
         $this->assertEquals(5000000.0, (float) $program->total_budget);
+        $this->assertEquals(16.0, (float) $program->duration_hours);
+        $this->assertSame(2, $program->duration_days);
         $this->assertCount(2, $program->budgetItems);
         $this->assertSame(['IT Security Officer', 'Branch Manager'], $program->target_positions);
         $this->assertCount(2, $program->competencies);

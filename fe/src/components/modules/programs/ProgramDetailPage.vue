@@ -485,8 +485,10 @@ onMounted(() => {
             <Clock class="w-5 h-5" />
           </div>
           <div>
-            <p class="text-[11px] text-gray-400 font-medium">{{ $l('Training Duration', 'Durasi Pelatihan') }}</p>
-            <p class="text-base sm:text-lg font-extrabold text-[#0067AC]">{{ program.duration_hours }} {{ $l('Lesson Hours', 'Jam Pelajaran') }}</p>
+            <p class="text-[11px] text-gray-400 font-medium">{{ $l('Duration & Days', 'Durasi & Hari') }}</p>
+            <p class="text-base sm:text-lg font-extrabold text-[#0067AC]">
+              {{ program.duration_days || 1 }} {{ $l('Days', 'Hari') }} • {{ program.duration_hours || 8 }} {{ $l('Hours', 'Jam') }}
+            </p>
           </div>
         </div>
 
@@ -564,11 +566,14 @@ onMounted(() => {
           </div>
 
           <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-100 space-y-1">
-            <span class="text-gray-400 font-medium block">{{ $l('Period & Duration', 'Periode & Durasi') }}</span>
+            <span class="text-gray-400 font-medium block">{{ $l('Period, Duration & Days', 'Periode, Durasi & Hari') }}</span>
             <span class="font-bold text-[#002855] block">
               {{ program.start_date ? formatDateDisplay(program.start_date) : '-' }} {{ $l('to', 's/d') }} {{ program.end_date ? formatDateDisplay(program.end_date) : '-' }}
             </span>
-            <span class="text-gray-500 block">{{ $l('Duration:', 'Durasi:') }} {{ program.duration_text || (program.duration_hours + ' ' + $l('Hours', 'Jam')) }}</span>
+            <span class="text-gray-600 font-semibold block">
+              {{ $l('Duration:', 'Durasi:') }} <span class="font-mono text-[#0067AC]">{{ program.duration_hours || 8 }} {{ $l('Hours', 'Jam') }}</span> &bull;
+              {{ $l('Days:', 'Hari:') }} <span class="font-mono text-gray-900">{{ program.duration_days || 1 }} {{ $l('Days', 'Hari') }}</span>
+            </span>
           </div>
 
           <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-100 space-y-1">

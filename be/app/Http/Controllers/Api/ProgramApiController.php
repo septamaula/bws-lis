@@ -12,6 +12,7 @@ use App\Models\ProgramEmployeeBudget;
 use App\Models\ProgramParticipant;
 use App\Models\TrainingProgram;
 use App\Services\ProgramBudgetSyncService;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -192,7 +193,8 @@ class ProgramApiController extends Controller
             'start_date' => 'nullable|date',
             'end_date' => 'nullable|date',
             'facilitator' => 'nullable|string|max:150',
-            'duration_hours' => 'nullable|integer|min:1',
+            'duration_hours' => 'nullable|numeric|min:0.5|max:1000',
+            'duration_days' => 'nullable|integer|min:1|max:365',
             'duration_text' => 'nullable|string|max:100',
             'program_type' => 'nullable|string|max:100',
             'unit_initiator' => 'nullable|string|max:150',
@@ -360,7 +362,8 @@ class ProgramApiController extends Controller
                 'end_date' => $validated['end_date'] ?? null,
                 'facilitator' => $validated['facilitator'] ?? null,
                 'duration_hours' => $validated['duration_hours'] ?? 8,
-                'duration_text' => $validated['duration_text'] ?? null,
+                'duration_days' => $validated['duration_days'] ?? ((! empty($validated['start_date']) && ! empty($validated['end_date'])) ? max(1, Carbon::parse($validated['start_date'])->diffInDays(Carbon::parse($validated['end_date'])) + 1) : 1),
+                'duration_text' => $validated['duration_text'] ?? (($validated['duration_days'] ?? 1).' Hari ('.($validated['duration_hours'] ?? 8).' Jam)'),
                 'program_type' => $validated['program_type'] ?? 'In-House Training',
                 'unit_initiator' => $validated['unit_initiator'] ?? null,
                 'activity_type' => $validated['activity_type'] ?? 'Pelatihan',
@@ -539,7 +542,8 @@ class ProgramApiController extends Controller
             'participant_prerequisites' => 'nullable|string',
             'method' => 'nullable|string|max:50',
             'location' => 'nullable|string|max:255',
-            'duration_hours' => 'nullable|integer|min:1',
+            'duration_hours' => 'nullable|numeric|min:0.5|max:1000',
+            'duration_days' => 'nullable|integer|min:1|max:365',
             'duration_text' => 'nullable|string|max:100',
             'start_date' => 'nullable|date',
             'end_date' => 'nullable|date',
@@ -641,8 +645,15 @@ class ProgramApiController extends Controller
             if (isset($validated['duration_hours'])) {
                 $program->duration_hours = $validated['duration_hours'];
             }
+            if (isset($validated['duration_days'])) {
+                $program->duration_days = $validated['duration_days'];
+            }
             if ($request->has('duration_text')) {
                 $program->duration_text = $request->input('duration_text');
+            } elseif (isset($validated['duration_hours']) || isset($validated['duration_days'])) {
+                $dDays = $program->duration_days ?? 1;
+                $dHours = $program->duration_hours ?? 8;
+                $program->duration_text = "{$dDays} Hari ({$dHours} Jam)";
             }
             if ($request->has('start_date')) {
                 $program->start_date = $request->filled('start_date') ? $request->input('start_date') : null;

@@ -90,7 +90,7 @@ function buildDefaultBatchForm() {
   const progTitle = props.program?.title || 'Program Pelatihan'
   const startDate = props.program?.start_date ? String(props.program.start_date).substring(0, 10) : new Date().toISOString().substring(0, 10)
   const endDate = props.program?.end_date ? String(props.program.end_date).substring(0, 10) : startDate
-  const defaultDays = calcInclusiveDays(startDate, endDate)
+  const defaultDays = Number(props.program?.duration_days || calcInclusiveDays(startDate, endDate))
   const defaultHours = Number(props.program?.duration_hours || defaultDays * 8)
 
   form.value = {
