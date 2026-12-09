@@ -286,12 +286,21 @@ function removeProgramMaterialRow(idx) {
   programMaterials.value.splice(idx, 1)
 }
 
-function onProgramMaterialSelected(row, matId) {
-  const mat = masterMaterials.value.find(m => Number(m.id) === Number(matId))
-  if (!mat) return
-  row.training_material_id = mat.id
-  row.material_code = mat.code || row.material_code
-  row.material_name = mat.name
+function onProgramMaterialSelected(row, val) {
+  if (val === '' || val === null || val === undefined) {
+    row.training_material_id = ''
+    row.material_name = ''
+    return
+  }
+  const mat = masterMaterials.value.find(m => String(m.id) === String(val))
+  if (mat) {
+    row.training_material_id = mat.id
+    row.material_code = mat.code || row.material_code
+    row.material_name = mat.name
+  } else {
+    row.training_material_id = ''
+    row.material_name = String(val).trim()
+  }
 }
 
 function sanitizeDayKeydown(e) {
@@ -641,7 +650,7 @@ async function loadData() {
 
       if (Array.isArray(p.materials) && p.materials.length > 0) {
         programMaterials.value = p.materials.map((m, idx) => ({
-          training_material_id: m.training_material_id || masterMaterials.value.find(mm => mm.code === m.material_code || mm.name === m.material_name)?.id || '',
+          training_material_id: m.training_material_id || masterMaterials.value.find(mm => mm.name && m.material_name && mm.name.toLowerCase() === m.material_name.toLowerCase())?.id || '',
           material_code: m.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`,
           material_name: m.material_name || '',
           day: Math.max(1, parseInt(m.day ?? 1, 10) || 1),
@@ -870,6 +879,15 @@ async function submitProgram() {
 
         selectedPositions.value = Array.isArray(p.target_positions) ? [...p.target_positions] : []
         selectedCompetencies.value = Array.isArray(p.competencies) ? p.competencies.map(c => ({ ...c })) : []
+        if (Array.isArray(p.materials)) {
+          programMaterials.value = p.materials.map((m, idx) => ({
+            training_material_id: m.training_material_id || '',
+            material_code: m.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`,
+            material_name: m.material_name || '',
+            day: Math.max(1, parseInt(m.day ?? 1, 10) || 1),
+            trainer_name: m.trainer_name || null
+          }))
+        }
 
         if (Array.isArray(p.budget_items)) {
           customBudgetItems.value = p.budget_items
@@ -1464,10 +1482,12 @@ async function submitProgram() {
                   </td>
                   <td class="py-2.5 px-3">
                     <AppSearchableSelect
-                      :model-value="mat.training_material_id"
+                      :model-value="mat.training_material_id ? mat.training_material_id : (mat.material_name || '')"
                       :options="programMaterialSelectOptions"
-                      :placeholder="$l('-- Select Material --', '-- Pilih Materi --')"
-                      :search-placeholder="$l('Search material code or title...', 'Cari kode atau nama materi...')"
+                      allow-custom
+                      :custom-action-label="$l('Add material', 'Tambah materi')"
+                      :placeholder="$l('-- Select or Type Material --', '-- Pilih atau Ketik Materi --')"
+                      :search-placeholder="$l('Search code or type new material title...', 'Cari kode atau ketik nama materi baru...')"
                       input-class="bg-white border-gray-300 text-xs font-semibold text-gray-900 py-1.5"
                       @update:model-value="onProgramMaterialSelected(mat, $event)"
                     />
