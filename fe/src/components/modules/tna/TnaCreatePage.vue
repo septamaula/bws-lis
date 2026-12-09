@@ -128,34 +128,60 @@ function openImportModal() {
   importError.value = ''
   parsedItems.value = []
   importMode.value = 'replace'
+  if (importFileInputRef.value) importFileInputRef.value.value = ''
   showImportModal.value = true
+}
+
+function parseSpreadsheetAmount(raw) {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) ? raw : 0
+  }
+  const str = String(raw ?? '').trim()
+  if (!str) return 0
+  // Strip currency symbols/spaces, keep digits, dots, commas, minus
+  const cleaned = str.replace(/[^0-9.,-]/g, '')
+  // If multiple dots (e.g. 65.000.000) or dot followed by 3 digits at end (65.000), treat dot as thousand separator
+  if (/^\-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(cleaned)) {
+    return Number(cleaned.replace(/\./g, '').replace(',', '.')) || 0
+  }
+  // If comma thousand separators (e.g. 65,000,000 or 65,000,000.00)
+  if (/^\-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(cleaned)) {
+    return Number(cleaned.replace(/,/g, '')) || 0
+  }
+  // Single comma decimal (e.g. 65000000,50)
+  if (/^\-?\d+,\d{1,2}$/.test(cleaned)) {
+    return Number(cleaned.replace(',', '.')) || 0
+  }
+  return Number(cleaned.replace(/,/g, '')) || 0
 }
 
 function downloadTemplate() {
   const wsData = [
     [
       l('No', 'No'),
+      l('Main Category', 'Main Category'),
       l('Training Category', 'Kategori Pelatihan'),
       l('Training Program Title', 'Judul Program Pelatihan'),
       l('Investment Ceiling (IDR)', 'Pagu Investasi (Rp)'),
       l('Estimated Realization (IDR)', 'Estimasi Realisasi (Rp)')
     ],
-    [1, 'Operasional & Layanan Perbankan', 'Frontliner, Teller & Service Excellence', 65000000, 0],
-    [2, 'Operasional & Layanan Perbankan', 'Back Office, Kliring & Sistem Pembayaran (SKNBI/FAST)', 55000000, 0],
-    [3, 'Operasional & Layanan Perbankan', 'Trade Finance & Transaksi Ekspor-Impor', 65000000, 0],
-    [4, 'Kredit & Pembiayaan Komersial', 'Analisis Kelayakan Kredit & Cashflow Modelling', 95000000, 0],
-    [5, 'Kredit & Pembiayaan Komersial', 'Mitigasi Risiko Kredit & Pencegahan NPL', 70000000, 0],
-    [6, 'Manajemen Risiko, Kepatuhan & Regulasi OJK', 'Sertifikasi Manajemen Risiko Perbankan (BSMR 1 - 4)', 115000000, 0],
-    [7, 'Manajemen Risiko, Kepatuhan & Regulasi OJK', 'APU-PPT (Anti Pencucian Uang & Pencegahan Terorisme)', 60000000, 0],
-    [8, 'Teknologi Informasi & Keamanan Siber', 'Keamanan Siber Perbankan & Kepatuhan POJK 29/2022', 110000000, 0],
-    [9, 'Teknologi Informasi & Keamanan Siber', 'Digital Banking, API Open Banking & SNAP BI', 85000000, 0],
-    [10, 'Kepemimpinan, Manajerial & Budaya Kerja', 'Officer Development Program (ODP) Corporate Academy', 110000000, 0],
-    [11, 'Kepemimpinan, Manajerial & Budaya Kerja', 'Branch Manager Leadership & P&L Business Mastery', 75000000, 0]
+    [1, 'Operasional', 'Operasional & Layanan Perbankan', 'Frontliner, Teller & Service Excellence', 65000000, 0],
+    [2, 'Operasional', 'Operasional & Layanan Perbankan', 'Back Office, Kliring & Sistem Pembayaran (SKNBI/FAST)', 55000000, 0],
+    [3, 'Operasional', 'Operasional & Layanan Perbankan', 'Trade Finance & Transaksi Ekspor-Impor', 65000000, 0],
+    [4, 'Kredit', 'Kredit & Pembiayaan Komersial', 'Analisis Kelayakan Kredit & Cashflow Modelling', 95000000, 0],
+    [5, 'Kredit', 'Kredit & Pembiayaan Komersial', 'Mitigasi Risiko Kredit & Pencegahan NPL', 70000000, 0],
+    [6, 'Risiko & Kepatuhan', 'Manajemen Risiko, Kepatuhan & Regulasi OJK', 'Sertifikasi Manajemen Risiko Perbankan (BSMR 1 - 4)', 115000000, 0],
+    [7, 'Risiko & Kepatuhan', 'Manajemen Risiko, Kepatuhan & Regulasi OJK', 'APU-PPT (Anti Pencucian Uang & Pencegahan Terorisme)', 60000000, 0],
+    [8, 'IT', 'Teknologi Informasi & Keamanan Siber', 'Keamanan Siber Perbankan & Kepatuhan POJK 29/2022', 110000000, 0],
+    [9, 'IT', 'Teknologi Informasi & Keamanan Siber', 'Digital Banking, API Open Banking & SNAP BI', 85000000, 0],
+    [10, 'Kepemimpinan', 'Kepemimpinan, Manajerial & Budaya Kerja', 'Officer Development Program (ODP) Corporate Academy', 110000000, 0],
+    [11, 'Kepemimpinan', 'Kepemimpinan, Manajerial & Budaya Kerja', 'Branch Manager Leadership & P&L Business Mastery', 75000000, 0]
   ]
 
   const ws = XLSX.utils.aoa_to_sheet(wsData)
   ws['!cols'] = [
     { wch: 6 },
+    { wch: 22 },
     { wch: 45 },
     { wch: 55 },
     { wch: 24 },
@@ -172,14 +198,15 @@ function downloadCsvTemplate() {
   const wsData = [
     [
       l('No', 'No'),
+      l('Main Category', 'Main Category'),
       l('Training Category', 'Kategori Pelatihan'),
       l('Training Program Title', 'Judul Program Pelatihan'),
       l('Investment Ceiling (IDR)', 'Pagu Investasi (Rp)'),
       l('Estimated Realization (IDR)', 'Estimasi Realisasi (Rp)')
     ],
-    [1, 'Operasional & Layanan Perbankan', 'Frontliner, Teller & Service Excellence', 65000000, 0],
-    [2, 'Kredit & Pembiayaan Komersial', 'Analisis Kelayakan Kredit & Cashflow Modelling', 95000000, 0],
-    [3, 'Manajemen Risiko, Kepatuhan & Regulasi OJK', 'Sertifikasi Manajemen Risiko Perbankan (BSMR 1 - 4)', 115000000, 0]
+    [1, 'Operasional', 'Operasional & Layanan Perbankan', 'Frontliner, Teller & Service Excellence', 65000000, 0],
+    [2, 'Kredit', 'Kredit & Pembiayaan Komersial', 'Analisis Kelayakan Kredit & Cashflow Modelling', 95000000, 0],
+    [3, 'Risiko & Kepatuhan', 'Manajemen Risiko, Kepatuhan & Regulasi OJK', 'Sertifikasi Manajemen Risiko Perbankan (BSMR 1 - 4)', 115000000, 0]
   ]
   const ws = XLSX.utils.aoa_to_sheet(wsData)
   const csvContent = XLSX.utils.sheet_to_csv(ws)
@@ -197,6 +224,7 @@ function downloadCsvTemplate() {
 function handleImportFileChange(e) {
   const file = e.target?.files?.[0]
   if (file) processExcelFile(file)
+  if (e.target) e.target.value = ''
 }
 
 function handleFileDrop(e) {
@@ -253,18 +281,28 @@ async function processExcelFile(file) {
       }
     }
 
-    // Fallback if no explicit header found: assume col 1=Category, col 2=Program, col 3=Budget, col 4=Realization
+    // Fallback if no explicit header found: detect 5-col vs 6-col layout
     if (headerIdx === -1) {
       headerIdx = 0
-      colCat = 1
-      colProg = 2
-      colBudget = 3
-      colReal = 4
+      const firstRowLen = (rows[0] || []).length
+      if (firstRowLen >= 6) {
+        colMainCat = 1
+        colCat = 2
+        colProg = 3
+        colBudget = 4
+        colReal = 5
+      } else {
+        colCat = 1
+        colProg = 2
+        colBudget = 3
+        colReal = 4
+      }
     }
 
     const items = []
-    let currentCategory = categories.value[0]?.name || 'Operasional & Layanan Perbankan'
-    let currentMainCategory = resolveCategoryMainName(categories.value[0])
+    const catPool = activeCategories.value.length > 0 ? activeCategories.value : categories.value
+    let currentCategory = catPool[0]?.name || 'Operasional & Layanan Perbankan'
+    let currentMainCategory = resolveCategoryMainName(catPool[0])
 
     for (let r = headerIdx + 1; r < rows.length; r++) {
       const row = rows[r] || []
@@ -283,18 +321,18 @@ async function processExcelFile(file) {
         currentCategory = catVal
       }
 
-      // Match category from master
-      const matchedCat = categories.value.find(c =>
+      // Match category from active master categories
+      const matchedCat = catPool.find(c =>
         c.name.toLowerCase() === currentCategory.toLowerCase() ||
         c.name.toLowerCase().includes(currentCategory.toLowerCase()) ||
         currentCategory.toLowerCase().includes(c.name.toLowerCase())
       )
 
       const rawBudget = colBudget !== -1 ? row[colBudget] : 0
-      const numBudget = Number(String(rawBudget).replace(/[^0-9.-]+/g, '')) || 0
+      const numBudget = parseSpreadsheetAmount(rawBudget)
 
       const rawReal = colReal !== -1 ? row[colReal] : 0
-      const numReal = Number(String(rawReal).replace(/[^0-9.-]+/g, '')) || 0
+      const numReal = parseSpreadsheetAmount(rawReal)
 
       items.push({
         main_category: resolveCategoryMainName(matchedCat) || currentMainCategory,
@@ -1118,6 +1156,7 @@ async function submitForm() {
                 <thead class="sticky top-0 bg-[#F8FAFC] border-b border-gray-200 text-gray-500 font-bold uppercase tracking-wider text-[10px]">
                   <tr>
                     <th class="py-2 px-3 w-10 text-center">No</th>
+                    <th class="py-2 px-3">{{ $l('Main Category', 'Main Category') }}</th>
                     <th class="py-2 px-3">{{ $l('Category', 'Kategori') }}</th>
                     <th class="py-2 px-3">{{ $l('Training Program', 'Program Pelatihan') }}</th>
                     <th class="py-2 px-3 text-right">{{ $l('Budget', 'Pagu') }}</th>
@@ -1126,6 +1165,7 @@ async function submitForm() {
                 <tbody class="divide-y divide-gray-100">
                   <tr v-for="(p, pIdx) in parsedItems" :key="pIdx" class="hover:bg-blue-50/30">
                     <td class="py-2 px-3 text-center text-gray-400 font-mono">{{ pIdx + 1 }}</td>
+                    <td class="py-2 px-3 text-[#0067AC] font-bold truncate max-w-[110px]">{{ p.main_category || '-' }}</td>
                     <td class="py-2 px-3 text-gray-700 font-medium truncate max-w-[140px]">{{ p.category_name }}</td>
                     <td class="py-2 px-3 text-gray-900 font-medium">{{ p.recommended_program }}</td>
                     <td class="py-2 px-3 text-right font-mono text-gray-800 font-semibold">{{ formatRupiah(p.budget) }}</td>
