@@ -30,6 +30,14 @@ const props = defineProps({
     type: Boolean,
     default: false
   },
+  allowCustom: {
+    type: Boolean,
+    default: false
+  },
+  customActionLabel: {
+    type: String,
+    default: ''
+  },
   valueKey: {
     type: String,
     default: 'value'
@@ -200,8 +208,20 @@ function handleKeyDown(e) {
     e.preventDefault()
     if (highlightedIndex.value >= 0 && highlightedIndex.value < filteredOptions.value.length) {
       selectOption(filteredOptions.value[highlightedIndex.value])
+    } else if (props.allowCustom && searchQuery.value.trim()) {
+      selectCustomOption()
     }
   }
+}
+
+function selectCustomOption() {
+  const val = searchQuery.value.trim()
+  if (!val) return
+  emit('update:modelValue', val)
+  emit('change', val)
+  isOpen.value = false
+  searchQuery.value = ''
+  highlightedIndex.value = -1
 }
 
 onMounted(() => {
@@ -314,7 +334,15 @@ onBeforeUnmount(() => {
           </div>
 
           <div
-            v-if="filteredOptions.length === 0"
+            v-if="allowCustom && searchQuery.trim() && !filteredOptions.some(o => String(o.label).toLowerCase() === searchQuery.trim().toLowerCase())"
+            @click.stop="selectCustomOption"
+            class="px-3 py-2 text-xs cursor-pointer flex items-center gap-2 text-[#0067AC] bg-blue-50/60 hover:bg-blue-100/80 font-bold border-t border-blue-100 transition"
+          >
+            <span>+ {{ customActionLabel ? `${customActionLabel}: ` : '' }}"{{ searchQuery.trim() }}"</span>
+          </div>
+
+          <div
+            v-if="filteredOptions.length === 0 && !(allowCustom && searchQuery.trim())"
             class="px-3 py-4 text-center text-gray-400 text-xs italic"
           >
             {{ t('common.noResults') }}

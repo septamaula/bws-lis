@@ -149,6 +149,7 @@ const customBudgetItems = ref([])
 const masterKaryawan = ref([])
 const selectedPositions = ref([])
 const positionPicker = ref('')
+const manualPositionInput = ref('')
 
 const masterPositionOptions = computed(() => {
   const unique = new Set()
@@ -162,12 +163,24 @@ const masterPositionOptions = computed(() => {
     .map(pos => ({ value: pos, label: pos }))
 })
 
+function addPositionValue(raw) {
+  const clean = String(raw || '').trim()
+  if (!clean) return
+  if (!selectedPositions.value.some(p => p.toLowerCase() === clean.toLowerCase())) {
+    selectedPositions.value.push(clean)
+  }
+}
+
 function onPositionSelected(val) {
   if (!val) return
-  if (!selectedPositions.value.includes(val)) {
-    selectedPositions.value.push(val)
-  }
+  addPositionValue(val)
   positionPicker.value = ''
+}
+
+function addManualPosition() {
+  if (!manualPositionInput.value.trim()) return
+  addPositionValue(manualPositionInput.value)
+  manualPositionInput.value = ''
 }
 
 function removeSelectedPosition(idx) {
@@ -1279,15 +1292,36 @@ async function submitProgram() {
               </p>
             </div>
 
-            <div>
+            <div class="space-y-2.5">
               <AppSearchableSelect
                 :model-value="positionPicker"
                 :options="masterPositionOptions"
-                :placeholder="$l('-- Add Target Position (Jabatan) --', '-- Tambah Jabatan Sasaran --')"
-                :search-placeholder="$l('Search job title...', 'Cari nama jabatan...')"
+                allow-custom
+                :custom-action-label="$l('Add position', 'Tambah jabatan')"
+                :placeholder="$l('-- Select or Type Target Position (Jabatan) --', '-- Pilih atau Ketik Jabatan Sasaran --')"
+                :search-placeholder="$l('Search or type new job title...', 'Cari atau ketik nama jabatan baru...')"
                 input-class="bg-white border-gray-300 text-xs font-semibold text-gray-900 py-2"
                 @update:model-value="onPositionSelected"
               />
+
+              <div class="flex items-center gap-2">
+                <input
+                  v-model="manualPositionInput"
+                  type="text"
+                  @keydown.enter.prevent="addManualPosition"
+                  :placeholder="$l('Or type custom job position manually...', 'Atau ketik jabatan manual jika belum ada di master...')"
+                  class="flex-1 bg-white text-xs text-gray-800 font-medium rounded-xl px-3 py-2 border border-gray-300 focus:border-[#0067AC] focus:outline-none transition shadow-2xs"
+                />
+                <button
+                  type="button"
+                  @click="addManualPosition"
+                  :disabled="!manualPositionInput.trim()"
+                  class="px-3.5 py-2 rounded-xl bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-bold flex items-center gap-1 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+                >
+                  <Plus class="w-3.5 h-3.5" />
+                  <span>{{ $l('Add', 'Tambah') }}</span>
+                </button>
+              </div>
             </div>
 
             <div class="flex flex-wrap gap-2 min-h-[44px] items-start">
