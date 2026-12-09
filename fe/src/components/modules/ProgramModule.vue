@@ -36,10 +36,14 @@ const props = defineProps({
   viewMode: {
     type: String,
     default: 'list'
+  },
+  selectedProgramId: {
+    type: [Number, String],
+    default: undefined
   }
 })
 
-const emit = defineEmits(['open-class-create', 'open-class-detail', 'update:viewMode'])
+const emit = defineEmits(['open-class-create', 'open-class-detail', 'update:viewMode', 'update:selectedProgramId'])
 
 // Sub-View Modes: 'list' | 'create' | 'detail' | 'edit'
 const internalViewMode = ref('list')
@@ -50,13 +54,22 @@ const programViewMode = computed({
     emit('update:viewMode', val)
   }
 })
-const selectedProgramId = ref(null)
+const internalProgramId = ref(null)
+const activeProgramId = computed({
+  get: () => props.selectedProgramId !== undefined ? props.selectedProgramId : internalProgramId.value,
+  set: (val) => {
+    internalProgramId.value = val
+    emit('update:selectedProgramId', val)
+  }
+})
+const postCreateSuccessMessage = ref('')
 
 watch(
   () => props.viewMode,
   (newMode) => {
     if (newMode === 'create') {
-      selectedProgramId.value = null
+      activeProgramId.value = null
+      postCreateSuccessMessage.value = ''
     }
   }
 )
@@ -168,36 +181,41 @@ const programColumns = computed(() => [
 ])
 
 function openCreate() {
-  selectedProgramId.value = null
+  postCreateSuccessMessage.value = ''
+  activeProgramId.value = null
   programViewMode.value = 'create'
 }
 
 function openDetail(id) {
-  selectedProgramId.value = id
+  postCreateSuccessMessage.value = ''
+  activeProgramId.value = id
   programViewMode.value = 'detail'
 }
 
 function openEdit(id) {
-  selectedProgramId.value = id
+  postCreateSuccessMessage.value = ''
+  activeProgramId.value = id
   programViewMode.value = 'edit'
 }
 
 function handleProgramCreated(payload) {
   const newId = typeof payload === 'object' ? payload?.program?.id || payload?.id : null
-  flashSuccess.value =
+  const msg =
     (typeof payload === 'object' ? payload?.message : payload) ||
     l('Work program has been saved.', 'Program kerja berhasil disimpan.')
 
   if (newId) {
-    selectedProgramId.value = newId
+    postCreateSuccessMessage.value = msg
+    activeProgramId.value = Number(newId)
     programViewMode.value = 'edit'
   } else {
+    flashSuccess.value = msg
     programViewMode.value = 'list'
+    setTimeout(() => {
+      flashSuccess.value = ''
+    }, 5000)
   }
   fetchPrograms()
-  setTimeout(() => {
-    flashSuccess.value = ''
-  }, 5000)
 }
 
 function confirmDelete(program) {
@@ -243,18 +261,19 @@ defineExpose({
     <!-- Sub-View: Create or Edit Page -->
     <ProgramCreatePage
       v-if="programViewMode === 'create' || programViewMode === 'edit'"
-      :key="selectedProgramId || 'create'"
-      :edit-program-id="selectedProgramId"
-      @back="programViewMode = 'list'"
+      :key="programViewMode === 'edit' ? `edit-${activeProgramId || 'new'}` : 'create'"
+      :edit-program-id="programViewMode === 'edit' ? activeProgramId : null"
+      :initial-success-message="programViewMode === 'edit' ? postCreateSuccessMessage : ''"
+      @back="postCreateSuccessMessage = ''; activeProgramId = null; programViewMode = 'list'"
       @created="handleProgramCreated"
       @open-class-detail="(id) => emit('open-class-detail', id)"
     />
 
     <!-- Sub-View: Detail Page -->
     <ProgramDetailPage
-      v-else-if="programViewMode === 'detail' && selectedProgramId"
-      :program-id="selectedProgramId"
-      @back="programViewMode = 'list'"
+      v-else-if="programViewMode === 'detail' && activeProgramId"
+      :program-id="activeProgramId"
+      @back="activeProgramId = null; programViewMode = 'list'"
       @edit="openEdit"
       @open-class-create="(id) => emit('open-class-create', id)"
       @open-class-detail="(id) => emit('open-class-detail', id)"

@@ -175,7 +175,7 @@ class ProgramApiController extends Controller
     public function store(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'program_code' => 'nullable|string|max:50',
+            'program_code' => 'nullable|string|max:50|unique:training_programs,program_code',
             'title' => 'required|string|max:255',
             'category' => 'required|string|max:100',
             'tna_proposal_id' => 'nullable|exists:tna_proposals,id',

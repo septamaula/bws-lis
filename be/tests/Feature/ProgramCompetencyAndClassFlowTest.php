@@ -129,7 +129,15 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
 
         $resStore->assertStatus(201);
         $programId = $resStore->json('program.id');
+        $this->assertNotNull($programId);
         $program = TrainingProgram::with('budgetItems')->findOrFail($programId);
+
+        // Ensure newly created ID can be immediately loaded for post-save Edit mode
+        $this->getJson("/api/programs/{$programId}")
+            ->assertOk()
+            ->assertJsonPath('program.id', $programId)
+            ->assertJsonPath('program.duration_hours', 16)
+            ->assertJsonPath('program.duration_days', 2);
 
         $this->assertEquals(5000000.0, (float) $program->total_budget);
         $this->assertEquals(16.0, (float) $program->duration_hours);

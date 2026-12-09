@@ -75,10 +75,40 @@ const router = createRouter({
       redirect: '/competency/master',
     },
     {
-      path: '/program/:view?',
+      path: '/program',
       name: 'program',
       component: DashboardView,
-      meta: { requiresAuth: true, tab: 'program' },
+      meta: { requiresAuth: true, tab: 'program', view: 'list' },
+    },
+    {
+      path: '/program/create',
+      name: 'program-create',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'program', view: 'create' },
+    },
+    {
+      path: '/program/facilitator',
+      name: 'program-facilitator',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'program', view: 'facilitator' },
+    },
+    {
+      path: '/program/bi-categories',
+      name: 'program-bi-categories',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'program', view: 'bi_categories' },
+    },
+    {
+      path: '/program/:id',
+      name: 'program-detail',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'program', view: 'detail' },
+    },
+    {
+      path: '/program/:id/edit',
+      name: 'program-edit',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'program', view: 'edit' },
     },
     {
       path: '/competency/:view?',

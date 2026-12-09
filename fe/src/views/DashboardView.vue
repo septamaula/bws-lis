@@ -121,6 +121,7 @@ const programViewMode = ref('list')
 const classViewMode = ref('list')
 const competencyViewMode = ref('dashboard') // 'dashboard' | 'dictionary' | 'employees' | 'master'
 const selectedTnaProposalId = ref(null)
+const selectedProgramId = ref(null)
 const selectedClassId = ref(null)
 const programModuleRef = ref(null)
 const classModuleRef = ref(null)
@@ -150,8 +151,13 @@ function syncStateFromRoute() {
       selectedTnaProposalId.value = null
     }
   } else if (tab === 'program') {
-    const viewParam = route.params.view
-    programViewMode.value = viewParam === 'bi-categories' ? 'bi_categories' : (viewParam || 'list')
+    const view = route.meta?.view || 'list'
+    programViewMode.value = view
+    if ((view === 'detail' || view === 'edit') && route.params.id) {
+      selectedProgramId.value = Number(route.params.id)
+    } else if (['list', 'create', 'facilitator', 'bi_categories'].includes(view)) {
+      selectedProgramId.value = null
+    }
   } else if (tab === 'competency') {
     const viewParam = route.params.view
     competencyViewMode.value = ['dictionary', 'employees', 'master', 'dashboard'].includes(viewParam)
@@ -192,8 +198,8 @@ function buildUrlFromState() {
     if (programViewMode.value === 'create') return '/program/create'
     if (programViewMode.value === 'facilitator') return '/program/facilitator'
     if (programViewMode.value === 'bi_categories') return '/program/bi-categories'
-    if (programViewMode.value === 'detail') return '/program/detail'
-    if (programViewMode.value === 'edit') return '/program/edit'
+    if (programViewMode.value === 'detail' && selectedProgramId.value) return `/program/${selectedProgramId.value}`
+    if (programViewMode.value === 'edit' && selectedProgramId.value) return `/program/${selectedProgramId.value}/edit`
     return '/program'
   }
   if (tab === 'competency') {
@@ -243,7 +249,7 @@ watch(rbacSubTab, (val) => {
   }
 })
 
-watch([activeTab, tnaViewMode, programViewMode, classViewMode, competencyViewMode, rbacSubTab, selectedTnaProposalId, selectedClassId], () => {
+watch([activeTab, tnaViewMode, programViewMode, classViewMode, competencyViewMode, rbacSubTab, selectedTnaProposalId, selectedProgramId, selectedClassId], () => {
   if (isSyncingFromRoute) return
   const targetPath = buildUrlFromState()
   if (route.path !== targetPath) {
@@ -1834,6 +1840,7 @@ const totalPendingApprovalsForUser = computed(() => {
                 v-else
                 ref="programModuleRef"
                 v-model:view-mode="programViewMode"
+                v-model:selected-program-id="selectedProgramId"
                 :training-programs="trainingPrograms"
                 @open-class-create="handleOpenClassCreateFromProgram"
                 @open-class-detail="handleOpenClassDetailFromProgram"

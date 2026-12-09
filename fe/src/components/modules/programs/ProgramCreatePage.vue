@@ -41,6 +41,10 @@ const props = defineProps({
   editProgramId: {
     type: [Number, String],
     default: null
+  },
+  initialSuccessMessage: {
+    type: String,
+    default: ''
   }
 })
 
@@ -59,7 +63,10 @@ const employeeBudgetSummary = ref({
 const employeeBudgetRefreshKey = ref(0)
 const loadingInit = ref(true)
 const isSubmitting = ref(false)
-const feedback = ref({ type: '', message: '' })
+const feedback = ref({
+  type: props.initialSuccessMessage ? 'success' : '',
+  message: props.initialSuccessMessage || ''
+})
 
 // Master data
 const tnaProposals = ref([])
@@ -547,11 +554,11 @@ async function loadData() {
   loadingInit.value = true
   try {
     const [resCats, resTna, resFac, resBi, resLoc, resMats, resKar, resComp] = await Promise.all([
-      apiClient.get('/categories'),
-      apiClient.get('/tna'),
-      apiClient.get('/facilitators'),
-      apiClient.get('/bi-categories'),
-      apiClient.get('/training-locations'),
+      apiClient.get('/categories').catch(() => ({ data: { categories: [] } })),
+      apiClient.get('/tna').catch(() => ({ data: { proposals: [] } })),
+      apiClient.get('/facilitators').catch(() => ({ data: { facilitators: [] } })),
+      apiClient.get('/bi-categories').catch(() => ({ data: { categories: [] } })),
+      apiClient.get('/training-locations').catch(() => ({ data: { locations: [] } })),
       apiClient.get('/training-materials').catch(() => ({ data: { materials: [] } })),
       apiClient.get('/karyawan').catch(() => ({ data: { karyawans: [] } })),
       apiClient.get('/competencies', { params: { active_only: 1 } }).catch(() => ({ data: { competencies: [] } }))
@@ -677,14 +684,17 @@ onMounted(() => {
 async function submitProgram() {
   if (!form.value.tna_proposal_id) {
     feedback.value = { type: 'error', message: l('Please select an Active TNA Document first.', 'Silakan pilih Dokumen TNA Aktif terlebih dahulu.') }
+    window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
   if (!form.value.category) {
     feedback.value = { type: 'error', message: l('TNA Category must be selected from the active TNA.', 'Kategori TNA wajib dipilih dari TNA aktif.') }
+    window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
-  if (!form.value.title) {
+  if (!form.value.title?.trim()) {
     feedback.value = { type: 'error', message: l('Program Name is required.', 'Nama Program wajib diisi.') }
+    window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
 
@@ -700,6 +710,7 @@ async function submitProgram() {
         'Mohon isi nama komponen biaya untuk setiap baris biaya tambahan yang memiliki nominal.'
       )
     }
+    window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
 
@@ -866,14 +877,18 @@ async function submitProgram() {
         headers: { 'Content-Type': 'multipart/form-data' }
       })
       emit('created', {
-        message: res.data?.message || l('Work program has been saved.', 'Program kerja berhasil disimpan.'),
+        message: res.data?.message || l('Work program has been saved. Now in Edit mode to configure Classes & Employee Budgets.', 'Program kerja berhasil disimpan. Sekarang berada di Mode Ubah untuk mengelola Class & Budget per Karyawan.'),
         program: res.data?.program || null
       })
+      window.scrollTo({ top: 0, behavior: 'smooth' })
     }
   } catch (err) {
+    const firstFieldError = err.response?.data?.errors
+      ? Object.values(err.response.data.errors).flat()[0]
+      : null
     feedback.value = {
       type: 'error',
-      message: err.response?.data?.message || l('Failed to save work program.', 'Gagal menyimpan program kerja.')
+      message: firstFieldError || err.response?.data?.message || l('Failed to save work program.', 'Gagal menyimpan program kerja.')
     }
     window.scrollTo({ top: 0, behavior: 'smooth' })
   } finally {
@@ -2018,8 +2033,9 @@ async function submitProgram() {
             :disabled="isSubmitting"
             class="px-8 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md hover:shadow-lg transition flex items-center gap-2 cursor-pointer disabled:opacity-50 uppercase tracking-wider"
           >
-            <Send class="w-4 h-4" />
-            <span>{{ isSubmitting ? $l('PROCESSING...', 'MEMPROSES...') : $l('SUBMIT', 'KIRIM USULAN') }}</span>
+            <Save v-if="isEditMode" class="w-4 h-4" />
+            <Send v-else class="w-4 h-4" />
+            <span>{{ isSubmitting ? $l('PROCESSING...', 'MEMPROSES...') : (isEditMode ? $l('SAVE CHANGES', 'SIMPAN PERUBAHAN') : $l('SAVE & CONTINUE TO EDIT', 'SIMPAN & MASUK MODE EDIT')) }}</span>
           </button>
         </div>
 
