@@ -77,6 +77,7 @@ const loading = ref(false)
 const classes = ref([])
 const programs = ref([])
 const tnaList = ref([])
+const fiscalYears = ref([])
 const feedbackMessage = ref('')
 const feedbackType = ref('success')
 
@@ -90,6 +91,7 @@ const stats = ref({
 })
 
 // Filters
+const filterYear = ref('')
 const filterTnaId = ref('')
 const filterProgramId = ref('')
 const filterStatus = ref('')
@@ -100,15 +102,35 @@ const showDeleteModal = ref(false)
 const classToDelete = ref(null)
 const isDeleting = ref(false)
 
-// Programs filtered by selected TNA for dropdown
+const yearOptions = computed(() => [
+  { value: '', label: l('-- All Fiscal Years --', '-- Seluruh Tahun Anggaran --') },
+  ...fiscalYears.value.map(fy => ({
+    value: fy.year,
+    label: `${fy.year} — ${fy.status === 'AKTIF' ? l('Active', 'Aktif') : (fy.status === 'PERENCANAAN' ? l('Planning', 'Perencanaan') : l('Closed / Inactive', 'Tutup Buku / Non-Aktif'))}`,
+    subLabel: `Status: ${fy.status}${fy.is_active ? ' • Default' : ''}`
+  }))
+])
+
+const availableFilteredTnas = computed(() => {
+  if (!filterYear.value) return tnaList.value
+  return tnaList.value.filter(t => Number(t.year) === Number(filterYear.value))
+})
+
+// Programs filtered by selected Year & TNA for dropdown
 const availableFilteredPrograms = computed(() => {
-  if (!filterTnaId.value) return programs.value
-  return programs.value.filter(p => Number(p.tna_proposal_id) === Number(filterTnaId.value))
+  let list = programs.value
+  if (filterYear.value) {
+    list = list.filter(p => Number(p.year) === Number(filterYear.value) || Number(p.tna_proposal?.year) === Number(filterYear.value))
+  }
+  if (filterTnaId.value) {
+    list = list.filter(p => Number(p.tna_proposal_id) === Number(filterTnaId.value))
+  }
+  return list
 })
 
 const tnaOptions = computed(() => [
   { value: '', label: l('-- All TNA Proposals --', '-- Seluruh Usulan TNA --') },
-  ...tnaList.value.map(t => ({
+  ...availableFilteredTnas.value.map(t => ({
     value: t.id,
     label: `[${t.document_number || 'TNA-' + t.year}] ${t.title || 'TNA ' + t.year} (${t.tna_status === 'Closed' ? l('Closed', 'Ditutup') : l('Active', 'Aktif')})`
   }))
@@ -183,6 +205,7 @@ async function fetchClasses() {
   loading.value = true
   try {
     const params = {}
+    if (filterYear.value) params.year = filterYear.value
     if (filterTnaId.value) params.tna_id = filterTnaId.value
     if (filterProgramId.value) params.program_id = filterProgramId.value
     if (filterStatus.value) params.dual_control_status = filterStatus.value
@@ -195,6 +218,15 @@ async function fetchClasses() {
     console.error('Failed to fetch classes:', err)
   } finally {
     loading.value = false
+  }
+}
+
+async function fetchFiscalYears() {
+  try {
+    const { data } = await apiClient.get('/fiscal-years')
+    fiscalYears.value = data.years || []
+  } catch (err) {
+    console.error('Failed to fetch fiscal years:', err)
   }
 }
 
@@ -216,12 +248,19 @@ async function fetchTnaList() {
   }
 }
 
+function onFilterYearChange() {
+  filterTnaId.value = ''
+  filterProgramId.value = ''
+  fetchClasses()
+}
+
 function onFilterTnaChange() {
   filterProgramId.value = ''
   fetchClasses()
 }
 
 function resetFilters() {
+  filterYear.value = ''
   filterTnaId.value = ''
   filterProgramId.value = ''
   filterStatus.value = ''
@@ -294,6 +333,7 @@ async function executeDelete() {
 
 onMounted(() => {
   fetchClasses()
+  fetchFiscalYears()
   fetchPrograms()
   fetchTnaList()
 })
@@ -395,7 +435,19 @@ defineExpose({
 
       <!-- Filters Strip -->
       <div class="bg-white p-4 rounded-3xl border border-gray-100 shadow-2xs">
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+          <!-- Filter Year (Fiscal Year Master) -->
+          <div>
+            <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('Fiscal Year (Master)', 'Filter Tahun (Master)') }}</label>
+            <AppSearchableSelect
+              v-model="filterYear"
+              :options="yearOptions"
+              :placeholder="$l('-- All Fiscal Years --', '-- Seluruh Tahun Anggaran --')"
+              :search-placeholder="$l('Search fiscal year...', 'Cari tahun anggaran...')"
+              @change="onFilterYearChange"
+            />
+          </div>
+
           <!-- Filter TNA -->
           <div>
             <label class="block text-[11px] font-bold text-gray-600 mb-1">{{ $l('TNA Proposal Filter', 'Filter Usulan TNA') }}</label>
@@ -441,7 +493,7 @@ defineExpose({
                 @change="fetchClasses"
               />
               <button
-                v-if="filterTnaId || filterProgramId || filterStatus || filterMethod"
+                v-if="filterYear || filterTnaId || filterProgramId || filterStatus || filterMethod"
                 @click="resetFilters"
                 type="button"
                 class="p-2 rounded-xl text-gray-400 hover:text-[#0067AC] hover:bg-blue-50 transition cursor-pointer shrink-0"
@@ -505,6 +557,12 @@ defineExpose({
               </span>
               <span>•</span>
               <span class="font-medium text-gray-600">{{ row.enrolled_count || 0 }} {{ $l('Participants', 'Peserta') }}</span>
+              <template v-if="row.duration_days || row.duration_hours">
+                <span>•</span>
+                <span class="font-mono font-semibold text-[#0067AC]">
+                  {{ row.duration_days || 1 }} {{ $l('Days', 'Hari') }} / {{ row.duration_hours || 8 }} {{ $l('Hrs', 'Jam') }}
+                </span>
+              </template>
             </div>
           </div>
         </template>

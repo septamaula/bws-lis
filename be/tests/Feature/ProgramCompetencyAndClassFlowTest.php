@@ -163,16 +163,30 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
         $this->assertSame(['IT Infrastructure Lead'], $program->target_positions);
         $this->assertCount(1, $program->competencies);
 
-        // 3. Create multiple Classes linked to this Program with explicit max_quota (jumlah murid)
-        $this->postJson('/api/classes', [
+        // 3. Create multiple Classes linked to this Program with explicit max_quota, duration_hours, and duration_days
+        $resCls1 = $this->postJson('/api/classes', [
             'program_id' => $programId,
             'batch_name' => 'Batch 1 — Kantor Pusat',
             'method' => 'In-Classroom',
             'start_date' => '2026-08-10',
             'end_date' => '2026-08-12',
+            'duration_hours' => 24,
+            'duration_days' => 3,
             'location_or_url' => 'BWS Corporate Learning Center',
             'max_quota' => 30,
-        ])->assertStatus(201)->assertJsonPath('class.max_quota', 30);
+        ])->assertStatus(201)
+            ->assertJsonPath('class.max_quota', 30)
+            ->assertJsonPath('class.duration_hours', 24)
+            ->assertJsonPath('class.duration_days', 3);
+
+        $cls1Id = $resCls1->json('class.id');
+
+        $this->putJson("/api/classes/{$cls1Id}", [
+            'duration_hours' => 18.5,
+            'duration_days' => 4,
+        ])->assertOk()
+            ->assertJsonPath('class.duration_hours', 18.5)
+            ->assertJsonPath('class.duration_days', 4);
 
         $this->postJson('/api/classes', [
             'program_id' => $programId,
@@ -180,6 +194,8 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
             'method' => 'Virtual',
             'start_date' => '2026-08-20',
             'end_date' => '2026-08-22',
+            'duration_hours' => 16,
+            'duration_days' => 2,
             'location_or_url' => 'https://zoom.us/j/bws-batch-2',
             'max_quota' => 45,
         ])->assertStatus(201)->assertJsonPath('class.max_quota', 45);
@@ -188,6 +204,12 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
         $classes = $resDetail->json('program.classes');
         $this->assertCount(2, $classes);
         $this->assertEqualsCanonicalizing([30, 45], array_column($classes, 'max_quota'));
+
+        // Verify /api/classes?year=... filter from Fiscal Year Master
+        $ids2026 = collect($this->getJson('/api/classes?year=2026')->assertOk()->json('classes'))->pluck('id')->all();
+        $this->assertContains($cls1Id, $ids2026);
+        $ids2099 = collect($this->getJson('/api/classes?year=2099')->assertOk()->json('classes'))->pluck('id')->all();
+        $this->assertNotContains($cls1Id, $ids2099);
 
         // 4. Verify sequential DB-based next-code generation D{YY}_{NNN}
         TrainingProgram::create([

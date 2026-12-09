@@ -46,8 +46,20 @@ const existingAttachment = ref(null)
 
 // Master Data State
 const loadingMasters = ref(true)
+const mainCategories = ref([])
 const categories = ref([])
 const fiscalYears = ref([])
+
+function resolveCategoryMainName(cat) {
+  if (!cat) return ''
+  if (cat.main_category) return cat.main_category
+  if (cat.main_category_ref?.name) return cat.main_category_ref.name
+  if (cat.main_category_id) {
+    const matchedMain = mainCategories.value.find(m => Number(m.id) === Number(cat.main_category_id))
+    if (matchedMain) return matchedMain.name
+  }
+  return ''
+}
 
 const selectedFiscalYear = computed(() => {
   return fiscalYears.value.find(y => Number(y.year) === Number(form.value.year))
@@ -220,13 +232,17 @@ async function processExcelFile(file) {
 
     // Find header row
     let headerIdx = -1
-    let colCat = -1, colProg = -1, colBudget = -1, colReal = -1
+    let colMainCat = -1, colCat = -1, colProg = -1, colBudget = -1, colReal = -1
 
     for (let r = 0; r < Math.min(rows.length, 40); r++) {
       const row = rows[r] || []
       for (let c = 0; c < row.length; c++) {
         const val = String(row[c] || '').toLowerCase().trim()
-        if (val.includes('kategori') || val.includes('category')) colCat = c
+        if (val.includes('main category') || val.includes('main_category') || val.includes('kategori utama')) {
+          colMainCat = c
+        } else if (val.includes('kategori') || val.includes('category')) {
+          colCat = c
+        }
         if (val.includes('program') || val.includes('training') || val.includes('judul')) colProg = c
         if (val.includes('pagu') || val.includes('investasi') || val.includes('investment') || val.includes('budget') || val.includes('biaya')) colBudget = c
         if (val.includes('realis') || val.includes('realiz')) colReal = c
@@ -248,6 +264,7 @@ async function processExcelFile(file) {
 
     const items = []
     let currentCategory = categories.value[0]?.name || 'Operasional & Layanan Perbankan'
+    let currentMainCategory = resolveCategoryMainName(categories.value[0])
 
     for (let r = headerIdx + 1; r < rows.length; r++) {
       const row = rows[r] || []
@@ -255,6 +272,11 @@ async function processExcelFile(file) {
 
       const progVal = colProg !== -1 ? String(row[colProg] || '').trim() : ''
       if (!progVal || progVal.toLowerCase() === 'total' || progVal.toLowerCase().startsWith('subtotal')) continue
+
+      const mainCatVal = colMainCat !== -1 ? String(row[colMainCat] || '').trim() : ''
+      if (mainCatVal && mainCatVal.toLowerCase() !== 'total' && !mainCatVal.toLowerCase().startsWith('subtotal')) {
+        currentMainCategory = mainCatVal
+      }
 
       const catVal = colCat !== -1 ? String(row[colCat] || '').trim() : ''
       if (catVal && catVal.toLowerCase() !== 'total' && !catVal.toLowerCase().startsWith('subtotal')) {
@@ -275,6 +297,7 @@ async function processExcelFile(file) {
       const numReal = Number(String(rawReal).replace(/[^0-9.-]+/g, '')) || 0
 
       items.push({
+        main_category: resolveCategoryMainName(matchedCat) || currentMainCategory,
         category_id: matchedCat?.id || null,
         category_name: matchedCat?.name || currentCategory,
         recommended_program: progVal,
@@ -357,9 +380,10 @@ function removeFile() {
 }
 
 const itemColumns = computed(() => [
-  { key: 'category_name', label: l('Category', 'Kategori'), width: '32%' },
+  { key: 'main_category', label: l('Main Category', 'Main Category'), width: '18%' },
+  { key: 'category_name', label: l('Category', 'Kategori'), width: '24%' },
   { key: 'recommended_program', label: l('Training Program', 'Program Pelatihan') },
-  { key: 'budget', label: l('Investment (Projection)', 'Proyeksi Investasi'), align: 'right', width: '220px' },
+  { key: 'budget', label: l('Investment (Projection)', 'Proyeksi Investasi'), align: 'right', width: '210px' },
   { key: 'action', label: l('Action', 'Aksi'), align: 'center', width: '60px' }
 ])
 
@@ -381,6 +405,7 @@ function addItemRow() {
     return
   }
   form.value.items.push({
+    main_category: resolveCategoryMainName(firstCat),
     category_id: firstCat.id || null,
     category_name: firstCat.name,
     recommended_program: '',
@@ -389,10 +414,41 @@ function addItemRow() {
   })
 }
 
+function getCategoryOptionsForRow(item) {
+  const filtered = item?.main_category
+    ? activeCategories.value.filter(c => resolveCategoryMainName(c).toLowerCase() === item.main_category.toLowerCase())
+    : activeCategories.value
+  const source = filtered.length > 0 ? filtered : activeCategories.value
+  return source.map(c => ({
+    value: c.name,
+    label: c.name,
+    subLabel: [
+      resolveCategoryMainName(c) ? `${l('Main:', 'Induk:')} ${resolveCategoryMainName(c)}` : null,
+      c.code ? l(`Code: ${c.code}`, `Kode: ${c.code}`) : null
+    ].filter(Boolean).join(' • ')
+  }))
+}
+
+function onMainCategoryChange(item) {
+  if (!item.main_category) {
+    return
+  }
+  const matchingCats = activeCategories.value.filter(
+    c => resolveCategoryMainName(c).toLowerCase() === item.main_category.toLowerCase()
+  )
+  const currentStillMatches = matchingCats.some(c => c.name === item.category_name)
+  if (!currentStillMatches) {
+    const firstMatch = matchingCats[0]
+    item.category_id = firstMatch ? firstMatch.id : null
+    item.category_name = firstMatch ? firstMatch.name : ''
+  }
+}
+
 function onCategoryChange(item) {
   const matched = categories.value.find(c => c.name === item.category_name)
   if (matched) {
     item.category_id = matched.id
+    item.main_category = resolveCategoryMainName(matched)
   }
 }
 
@@ -404,10 +460,12 @@ function removeItemRow(index) {
 async function loadMasterData() {
   loadingMasters.value = true
   try {
-    const [resCats, resYears] = await Promise.all([
+    const [resMainCats, resCats, resYears] = await Promise.all([
+      apiClient.get('/main-categories'),
       apiClient.get('/categories'),
       apiClient.get('/fiscal-years')
     ])
+    mainCategories.value = resMainCats.data.main_categories || []
     categories.value = resCats.data.categories || []
     fiscalYears.value = resYears.data.years || []
 
@@ -443,13 +501,20 @@ async function loadMasterData() {
       }
 
       if (p.items && p.items.length > 0) {
-        form.value.items = p.items.map(it => ({
-          category_id: it.category_id || null,
-          category_name: it.category_name || it.category?.name || 'Operasional & Layanan Perbankan',
-          recommended_program: it.recommended_program || it.sub_category_name || 'Program Pelatihan',
-          budget: Number(it.budget || it.estimated_cost) || 0,
-          realization_amount: Number(it.realization_amount) || 0
-        }))
+        form.value.items = p.items.map(it => {
+          const catName = it.category_name || it.category?.name || 'Operasional & Layanan Perbankan'
+          const matchedCat = categories.value.find(
+            c => (it.category_id && Number(c.id) === Number(it.category_id)) || c.name === catName
+          )
+          return {
+            main_category: resolveCategoryMainName(matchedCat || it.category),
+            category_id: it.category_id || matchedCat?.id || null,
+            category_name: catName,
+            recommended_program: it.recommended_program || it.sub_category_name || 'Program Pelatihan',
+            budget: Number(it.budget || it.estimated_cost) || 0,
+            realization_amount: Number(it.realization_amount) || 0
+          }
+        })
       } else {
         form.value.items = []
       }
@@ -483,12 +548,34 @@ const tnaStatusOptions = computed(() => [
   { value: 'Closed', label: l('Closed (Cycle Completed / Archive)', 'Ditutup (Siklus Selesai / Arsip)') }
 ])
 
+const mainCategorySelectOptions = computed(() => {
+  const activeMains = mainCategories.value.filter(m => m.is_active !== false)
+  if (activeMains.length > 0) {
+    return activeMains.map(m => {
+      const count = activeCategories.value.filter(c =>
+        (c.main_category_id && Number(c.main_category_id) === Number(m.id)) ||
+        (resolveCategoryMainName(c).toLowerCase() === m.name.toLowerCase())
+      ).length
+      return {
+        value: m.name,
+        label: m.name,
+        subLabel: [
+          m.code ? `${l('Code:', 'Kode:')} ${m.code}` : null,
+          `${count} ${l('Categories', 'Kategori')}`
+        ].filter(Boolean).join(' • ')
+      }
+    })
+  }
+  const uniqueNames = [...new Set(activeCategories.value.map(c => resolveCategoryMainName(c)).filter(Boolean))]
+  return uniqueNames.map(name => ({ value: name, label: name }))
+})
+
 const categorySelectOptions = computed(() => {
   return activeCategories.value.map(c => ({
     value: c.name,
     label: c.name,
     subLabel: [
-      c.main_category ? `${l('Main:', 'Induk:')} ${c.main_category}` : null,
+      resolveCategoryMainName(c) ? `${l('Main:', 'Induk:')} ${resolveCategoryMainName(c)}` : null,
       c.code ? l(`Code: ${c.code}`, `Kode: ${c.code}`) : null
     ].filter(Boolean).join(' • ')
   }))
@@ -770,11 +857,24 @@ async function submitForm() {
                   {{ idx + 1 }}
                 </td>
 
-                <!-- Category (Master Data Select) -->
-                <td class="py-2.5 px-3 min-w-[220px]">
+                <!-- Main Category (Master Data Select) -->
+                <td class="py-2.5 px-3 min-w-[170px]">
+                  <AppSearchableSelect
+                    v-model="item.main_category"
+                    :options="mainCategorySelectOptions"
+                    clearable
+                    @change="onMainCategoryChange(item)"
+                    :placeholder="$l('All Main...', 'Semua Induk...')"
+                    :search-placeholder="$l('Search main category...', 'Cari main category...')"
+                    input-class="bg-white rounded-lg px-2.5 py-1.5 border-gray-200 font-bold text-[#0067AC]"
+                  />
+                </td>
+
+                <!-- Category (Master Data Select, filtered by Main Category if picked) -->
+                <td class="py-2.5 px-3 min-w-[210px]">
                   <AppSearchableSelect
                     v-model="item.category_name"
-                    :options="categorySelectOptions"
+                    :options="getCategoryOptionsForRow(item)"
                     @change="onCategoryChange(item)"
                     :placeholder="$l('Select Training Category...', 'Pilih Kategori Diklat...')"
                     :search-placeholder="$l('Search category...', 'Cari kategori...')"
@@ -817,7 +917,7 @@ async function submitForm() {
               </tr>
 
               <tr v-if="form.items.length === 0">
-                <td colspan="5" class="py-8 text-center text-gray-400">
+                <td colspan="6" class="py-8 text-center text-gray-400">
                   {{ $l('No program rows added yet. Click the "Add Row" button above.', 'Belum ada baris program. Klik tombol "Tambah Baris" di atas.') }}
                 </td>
               </tr>
@@ -826,7 +926,7 @@ async function submitForm() {
             <!-- Table Footer -->
             <template #tfoot>
               <tr class="bg-[#f8faf9] border-t-2 border-gray-300 font-extrabold text-xs">
-                <td colspan="3" class="py-3.5 px-4 text-right text-gray-800 uppercase tracking-wider">
+                <td colspan="4" class="py-3.5 px-4 text-right text-gray-800 uppercase tracking-wider">
                   {{ $l('Total Investment (Projection):', 'Total Proyeksi Investasi:') }}
                 </td>
                 <td class="py-3.5 px-4 text-right font-mono text-sm text-[#0067AC]">

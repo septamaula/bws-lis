@@ -39,6 +39,15 @@ class ClassApiController extends Controller
         $query = TrainingClass::with(['program.tnaProposal', 'tnaProposal', 'facilitator', 'maker', 'checker'])
             ->withCount(['enrollments', 'sessions']);
 
+        if ($request->filled('year') && $request->year !== 'ALL') {
+            $year = (int) $request->year;
+            $query->where(function ($q) use ($year) {
+                $q->whereHas('tnaProposal', fn ($tq) => $tq->where('year', $year))
+                    ->orWhereHas('program', fn ($pq) => $pq->where('year', $year))
+                    ->orWhereYear('start_date', $year);
+            });
+        }
+
         if ($request->filled('tna_id') && $request->tna_id !== 'ALL') {
             $tnaId = (int) $request->tna_id;
             $query->where(function ($q) use ($tnaId) {
@@ -207,6 +216,8 @@ class ClassApiController extends Controller
             'start_date' => 'required|date',
             'end_date' => 'required|date|after_or_equal:start_date',
             'daily_schedule' => 'nullable|string|max:100',
+            'duration_hours' => 'nullable|numeric|min:0.5|max:1000',
+            'duration_days' => 'nullable|integer|min:1|max:365',
             'location_or_url' => 'required|string',
             'max_quota' => 'required|integer|min:1|max:200',
             'facilitator_id' => 'nullable|exists:users,id',
@@ -245,6 +256,14 @@ class ClassApiController extends Controller
 
         $dualControlStatus = $autoApprove ? 'APPROVED' : 'PENDING_CHECKER';
 
+        $defaultDays = max(1, Carbon::parse($validated['start_date'])->diffInDays(Carbon::parse($validated['end_date'])) + 1);
+        $durationDays = isset($validated['duration_days']) && $validated['duration_days'] !== null
+            ? (int) $validated['duration_days']
+            : $defaultDays;
+        $durationHours = isset($validated['duration_hours']) && $validated['duration_hours'] !== null
+            ? (float) $validated['duration_hours']
+            : (float) ($program->duration_hours ?? ($durationDays * 8));
+
         $class = TrainingClass::create([
             'program_id' => $program->id,
             'tna_proposal_id' => $validated['tna_proposal_id'] ?? $program->tna_proposal_id,
@@ -255,6 +274,8 @@ class ClassApiController extends Controller
             'start_date' => $validated['start_date'],
             'end_date' => $validated['end_date'],
             'daily_schedule' => $validated['daily_schedule'] ?? '08:30 - 16:30 WIB',
+            'duration_hours' => $durationHours,
+            'duration_days' => $durationDays,
             'location_or_url' => $validated['location_or_url'],
             'max_quota' => $validated['max_quota'],
             'enrolled_count' => 0,
@@ -348,6 +369,8 @@ class ClassApiController extends Controller
             'start_date' => 'sometimes|required|date',
             'end_date' => 'sometimes|required|date|after_or_equal:start_date',
             'daily_schedule' => 'nullable|string|max:100',
+            'duration_hours' => 'nullable|numeric|min:0.5|max:1000',
+            'duration_days' => 'nullable|integer|min:1|max:365',
             'location_or_url' => 'sometimes|required|string',
             'max_quota' => 'sometimes|required|integer|min:1',
             'facilitator_id' => 'nullable|exists:users,id',

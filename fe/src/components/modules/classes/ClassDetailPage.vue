@@ -1727,6 +1727,14 @@ onMounted(() => {
                 <span class="font-bold text-gray-800 text-sm">{{ trainingClass.daily_schedule || '08:30 - 16:30 WIB' }}</span>
               </div>
               <div>
+                <span class="text-gray-400 block font-medium">{{ $l('Duration (Hours)', 'Durasi (Jam)') }}</span>
+                <span class="font-bold text-[#0067AC] font-mono text-sm">{{ trainingClass.duration_hours ?? trainingClass.program?.duration_hours ?? 8 }} {{ $l('Hours', 'Jam') }}</span>
+              </div>
+              <div>
+                <span class="text-gray-400 block font-medium">{{ $l('Total Days', 'Jumlah Hari (Day)') }}</span>
+                <span class="font-bold text-gray-800 font-mono text-sm">{{ trainingClass.duration_days ?? 1 }} {{ $l('Days', 'Hari') }}</span>
+              </div>
+              <div>
                 <span class="text-gray-400 block font-medium">{{ $l('Instructor / Trainer', 'Pengajar / Instruktur') }}</span>
                 <span class="font-bold text-[#0067AC] text-sm">{{ trainingClass.trainer_name || $l('BWS Trainer Team', 'Tim Pengajar BWS') }}</span>
               </div>

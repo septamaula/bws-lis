@@ -68,6 +68,8 @@ const form = ref({
   start_date: '',
   end_date: '',
   daily_schedule: '08:30 - 16:30 WIB',
+  duration_hours: 8,
+  duration_days: 1,
   location_or_url: '',
   trainer_name: '',
   max_quota: 25,
@@ -75,11 +77,21 @@ const form = ref({
   notes: ''
 })
 
+function calcInclusiveDays(start, end) {
+  if (!start || !end) return 1
+  const s = new Date(`${String(start).substring(0, 10)}T00:00:00`)
+  const e = new Date(`${String(end).substring(0, 10)}T00:00:00`)
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime()) || e < s) return 1
+  return Math.max(1, Math.round((e - s) / 86400000) + 1)
+}
+
 function buildDefaultBatchForm() {
   const nextBatchNum = classes.value.length + 1
   const progTitle = props.program?.title || 'Program Pelatihan'
   const startDate = props.program?.start_date ? String(props.program.start_date).substring(0, 10) : new Date().toISOString().substring(0, 10)
   const endDate = props.program?.end_date ? String(props.program.end_date).substring(0, 10) : startDate
+  const defaultDays = calcInclusiveDays(startDate, endDate)
+  const defaultHours = Number(props.program?.duration_hours || defaultDays * 8)
 
   form.value = {
     batch_name: `Batch ${nextBatchNum} — ${progTitle}`,
@@ -88,6 +100,8 @@ function buildDefaultBatchForm() {
     start_date: startDate,
     end_date: endDate,
     daily_schedule: '08:30 - 16:30 WIB',
+    duration_hours: defaultHours,
+    duration_days: defaultDays,
     location_or_url: props.program?.location || 'BWS Corporate Learning Center',
     trainer_name: props.program?.facilitator || 'Tim Fasilitator BWS',
     max_quota: Number(props.program?.target_participants_count || 25),
@@ -96,6 +110,10 @@ function buildDefaultBatchForm() {
   }
   selectedParticipantNiks.value = []
   studentSearch.value = ''
+}
+
+function onBatchDatesChange() {
+  form.value.duration_days = calcInclusiveDays(form.value.start_date, form.value.end_date)
 }
 
 async function openCreatePanel() {
@@ -262,6 +280,8 @@ async function submitNewClass() {
       start_date: form.value.start_date,
       end_date: form.value.end_date,
       daily_schedule: form.value.daily_schedule?.trim() || '08:30 - 16:30 WIB',
+      duration_hours: Number(form.value.duration_hours || 8),
+      duration_days: parseInt(String(form.value.duration_days || 1), 10) || 1,
       location_or_url: form.value.location_or_url.trim(),
       trainer_name: form.value.trainer_name?.trim() || null,
       max_quota: quota,
@@ -496,6 +516,7 @@ onMounted(() => {
           <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Start Date', 'Tanggal Mulai') }} *</label>
           <input
             v-model="form.start_date"
+            @change="onBatchDatesChange"
             type="date"
             class="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 font-semibold text-gray-900 focus:border-[#0067AC] focus:outline-none"
           />
@@ -505,6 +526,7 @@ onMounted(() => {
           <label class="block font-bold text-gray-700 mb-1.5">{{ $l('End Date', 'Tanggal Selesai') }} *</label>
           <input
             v-model="form.end_date"
+            @change="onBatchDatesChange"
             type="date"
             class="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 font-semibold text-gray-900 focus:border-[#0067AC] focus:outline-none"
           />
@@ -519,6 +541,36 @@ onMounted(() => {
             max="100"
             class="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 font-mono font-bold text-gray-900 focus:border-[#0067AC] focus:outline-none"
           />
+        </div>
+
+        <div>
+          <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Duration (Hours)', 'Durasi (Jam)') }} *</label>
+          <div class="relative">
+            <input
+              v-model.number="form.duration_hours"
+              type="number"
+              min="0.5"
+              max="1000"
+              step="0.5"
+              class="w-full pl-3.5 pr-16 py-2.5 rounded-xl border border-gray-300 font-mono font-bold text-[#0067AC] focus:border-[#0067AC] focus:outline-none"
+            />
+            <span class="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-gray-400 pointer-events-none">{{ $l('Hours', 'Jam') }}</span>
+          </div>
+        </div>
+
+        <div>
+          <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Total Days', 'Jumlah Hari (Day)') }} *</label>
+          <div class="relative">
+            <input
+              v-model.number="form.duration_days"
+              type="number"
+              min="1"
+              max="365"
+              step="1"
+              class="w-full pl-3.5 pr-14 py-2.5 rounded-xl border border-gray-300 font-mono font-bold text-gray-900 focus:border-[#0067AC] focus:outline-none"
+            />
+            <span class="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-gray-400 pointer-events-none">{{ $l('Days', 'Hari') }}</span>
+          </div>
         </div>
 
         <div class="md:col-span-2">
@@ -689,6 +741,9 @@ onMounted(() => {
                 <p class="text-[11px] text-gray-500 font-mono flex items-center gap-1 mt-0.5">
                   <Clock class="w-3 h-3 text-gray-400" />
                   <span>{{ cls.daily_schedule || '08:30 - 16:30 WIB' }}</span>
+                </p>
+                <p v-if="cls.duration_days || cls.duration_hours" class="text-[10px] font-bold text-[#0067AC] font-mono mt-0.5">
+                  {{ cls.duration_days || 1 }} {{ $l('Days', 'Hari') }} • {{ cls.duration_hours || 8 }} {{ $l('Hours', 'Jam') }}
                 </p>
               </td>
               <td class="py-3.5 px-4">

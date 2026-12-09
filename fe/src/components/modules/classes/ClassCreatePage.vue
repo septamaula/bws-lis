@@ -32,6 +32,7 @@ import {
   Layers,
   FileSpreadsheet,
   Download,
+  Presentation,
   X
 } from 'lucide-vue-next'
 import * as XLSX from 'xlsx'
@@ -60,6 +61,11 @@ const isEditMode = computed(() => !!props.editClassId)
 const loadingInit = ref(true)
 const isSubmitting = ref(false)
 const feedback = ref({ type: '', message: '' })
+const loadedClassStatus = ref('APPROVED')
+
+// Tabbed Navigation UI (Matches ClassDetailPage View Details layout)
+// 'overview' | 'materials' | 'evaluation' | 'documentation' | 'roster'
+const activeTab = ref('overview')
 
 // Master data lists
 const tnaProposals = ref([])
@@ -86,6 +92,8 @@ const form = ref({
   start_date: new Date().toISOString().substring(0, 10),
   end_date: new Date(Date.now() + 2 * 86400000).toISOString().substring(0, 10),
   daily_schedule: '08:30 - 16:30 WIB',
+  duration_hours: 8,
+  duration_days: 1,
   location_or_url: 'Ruang 1 - BWS Corporate Learning Center',
   max_quota: 25,
   trainer_name: 'PT Mitra Konsultan Perbankan',
@@ -365,6 +373,22 @@ const selectedProgram = computed(() => {
 const availableNominations = computed(() => {
   return selectedProgram.value?.participants || []
 })
+
+const uploadedPhotosCount = computed(() =>
+  form.value.documentation_photos.filter(p => Boolean(p.file_name || p.file_path || p.preview_url)).length
+)
+
+function calcInclusiveDays(start, end) {
+  if (!start || !end) return 1
+  const s = new Date(`${String(start).substring(0, 10)}T00:00:00`)
+  const e = new Date(`${String(end).substring(0, 10)}T00:00:00`)
+  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime()) || e < s) return 1
+  return Math.max(1, Math.round((e - s) / 86400000) + 1)
+}
+
+function onDatesChanged() {
+  form.value.duration_days = calcInclusiveDays(form.value.start_date, form.value.end_date)
+}
 
 function formatRupiah(num) {
   if (num === null || num === undefined) return 'Rp 0'
@@ -1003,6 +1027,7 @@ async function loadData() {
     if (isEditMode.value) {
       const { data } = await apiClient.get(`/classes/${props.editClassId}`)
       const c = data.class
+      loadedClassStatus.value = c.dual_control_status || 'APPROVED'
       form.value.tna_id = c.tna_proposal_id || c.program?.tna_proposal_id || null
       form.value.program_id = c.program_id
       form.value.class_code = c.class_code || ''
@@ -1012,6 +1037,8 @@ async function loadData() {
       form.value.start_date = c.start_date ? c.start_date.substring(0, 10) : ''
       form.value.end_date = c.end_date ? c.end_date.substring(0, 10) : ''
       form.value.daily_schedule = c.daily_schedule || '08:30 - 16:30 WIB'
+      form.value.duration_hours = c.duration_hours ?? c.program?.duration_hours ?? 8
+      form.value.duration_days = c.duration_days ?? calcInclusiveDays(form.value.start_date, form.value.end_date)
       form.value.location_or_url = c.location_or_url || 'Ruang 1'
       form.value.max_quota = c.max_quota || 25
       form.value.trainer_name = c.trainer_name || ''
@@ -1132,31 +1159,37 @@ onMounted(() => {
 // Submit Form
 async function submitForm() {
   if (!form.value.program_id) {
+    activeTab.value = 'overview'
     feedback.value = { type: 'error', message: l('Please select a parent Training Program first.', 'Silakan pilih Program Pelatihan induk terlebih dahulu.') }
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
   if (!form.value.batch_name) {
+    activeTab.value = 'overview'
     feedback.value = { type: 'error', message: l('Class batch name is required (e.g. Batch 1).', 'Nama angkatan kelas wajib diisi (mis. Angkatan 1).') }
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
   if (!form.value.pic_name) {
+    activeTab.value = 'overview'
     feedback.value = { type: 'error', message: l('Class Coordinator PIC must be selected from Employee Master.', 'Penanggung Jawab Kelas wajib dipilih dari Master Pegawai.') }
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
   if (!form.value.start_date || !form.value.end_date) {
+    activeTab.value = 'overview'
     feedback.value = { type: 'error', message: l('Class start date and end date are required.', 'Tanggal mulai dan selesai kelas wajib diisi.') }
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
   if (!form.value.location_or_url) {
+    activeTab.value = 'overview'
     feedback.value = { type: 'error', message: l('Location / Room must be selected from Room Master.', 'Lokasi / Ruangan kelas wajib dipilih dari Master Ruangan.') }
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
   if (!form.value.trainer_name) {
+    activeTab.value = 'overview'
     feedback.value = { type: 'error', message: l('Facilitator / Institution must be selected from Facilitator Master.', 'Fasilitator / Lembaga pelatihan wajib dipilih dari Master Fasilitator.') }
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
@@ -1183,6 +1216,8 @@ async function submitForm() {
       start_date: form.value.start_date,
       end_date: form.value.end_date,
       daily_schedule: form.value.daily_schedule,
+      duration_hours: Number(form.value.duration_hours || 8),
+      duration_days: parseInt(String(form.value.duration_days || 1), 10) || 1,
       location_or_url: form.value.location_or_url,
       max_quota: form.value.max_quota,
       trainer_name: form.value.trainer_name,
@@ -1236,14 +1271,134 @@ async function submitForm() {
 <template>
   <div class="flex flex-col gap-6 w-full pb-20">
 
-    <!-- Subpage Navigation Header -->
+    <!-- Subpage Navigation Header (Aligned with View Details Layout) -->
     <SubpageHeader
       :back-label="$l('Back to Class List', 'Kembali ke Daftar Kelas')"
-      :title="isEditMode ? $l(`Edit Class Batch: ${form.class_code}`, `Ubah Angkatan Kelas: ${form.class_code}`) : $l('Create New Training Class Form', 'Formulir Buat Kelas Pelatihan Baru')"
-      :subtitle="$l('Banking training class configuration, TNA & program selection, session agenda, documents, photos, and evaluation', 'Pengaturan kelas diklat perbankan, pemilihan TNA & program, agenda materi, dokumen, dokumentasi foto, dan evaluasi')"
-      :badge="isEditMode ? $l('Edit Class Mode', 'Mode Ubah Kelas') : $l('Create Class Batch', 'Buat Angkatan Kelas')"
+      :title="isEditMode ? (form.batch_name || $l(`Edit Class Batch: ${form.class_code}`, `Ubah Angkatan Kelas: ${form.class_code}`)) : $l('Create New Training Class Form', 'Formulir Buat Kelas Pelatihan Baru')"
+      :subtitle="selectedProgram ? $l(`Program: ${selectedProgram.title || ''} • ${selectedProgram.category || ''} • Method: ${form.method || ''}`, `Program: ${selectedProgram.title || ''} • ${selectedProgram.category || ''} • Metode: ${form.method || ''}`) : $l('Banking training class configuration, TNA & program selection, session agenda, documents, photos, and evaluation', 'Pengaturan kelas diklat perbankan, pemilihan TNA & program, agenda materi, dokumen, dokumentasi foto, dan evaluasi')"
+      :badge="form.class_code || (isEditMode ? $l('Edit Class Mode', 'Mode Ubah Kelas') : $l('Create Class Batch', 'Buat Angkatan Kelas'))"
+      :status-badge="isEditMode ? (loadedClassStatus === 'APPROVED' ? $l('Edit Mode • Authorized', 'Mode Ubah • Terotorisasi') : $l('Edit Mode • Pending Checker', 'Mode Ubah • Menunggu Verifikator')) : undefined"
+      :status-class="loadedClassStatus === 'APPROVED' ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-amber-50 text-amber-700 border-amber-200'"
       @back="emit('back')"
-    />
+    >
+      <template #actions>
+        <button
+          type="button"
+          :disabled="isSubmitting"
+          @click="submitForm"
+          class="px-4 py-2 rounded-full bg-[#0067AC] hover:bg-[#00558F] text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
+        >
+          <Save class="w-3.5 h-3.5" />
+          <span>{{ isSubmitting ? $l('Saving...', 'Menyimpan...') : (isEditMode ? $l('Save Changes', 'Simpan Perubahan') : $l('Save Class', 'Simpan Kelas')) }}</span>
+        </button>
+      </template>
+    </SubpageHeader>
+
+    <!-- KPI Ribbon & Tab Navigation Card (Matching View Details UI/UX) -->
+    <div class="bg-white p-5 rounded-3xl border border-gray-100 shadow-2xs space-y-4">
+      <!-- Metric KPI Ribbon Strip -->
+      <div class="grid grid-cols-2 md:grid-cols-5 gap-3 text-xs">
+        <div class="bg-blue-50/50 p-3 rounded-2xl border border-blue-100/60">
+          <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Participant Capacity', 'Kapasitas Peserta') }}</span>
+          <span class="text-base font-extrabold text-[#002855]">
+            {{ form.enrolled_participants.length }} / {{ form.max_quota || 0 }} {{ $l('Seats', 'Kursi') }}
+          </span>
+        </div>
+
+        <div class="bg-purple-50/50 p-3 rounded-2xl border border-purple-100/60">
+          <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Delivery Method', 'Metode Pelaksanaan') }}</span>
+          <span class="text-base font-extrabold text-purple-800 truncate block">
+            {{ form.method || 'In-Classroom' }}
+          </span>
+        </div>
+
+        <div class="bg-emerald-50/50 p-3 rounded-2xl border border-emerald-100/60">
+          <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Duration & Days', 'Durasi & Hari') }}</span>
+          <span class="text-base font-extrabold text-emerald-700 font-mono">
+            {{ form.duration_days || 1 }} {{ $l('Days', 'Hari') }} • {{ form.duration_hours || 8 }} {{ $l('Hrs', 'Jam') }}
+          </span>
+        </div>
+
+        <div class="bg-amber-50/50 p-3 rounded-2xl border border-amber-100/60">
+          <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Materials & Docs', 'Materi & Dokumen') }}</span>
+          <span class="text-base font-extrabold text-amber-700 font-mono">
+            {{ form.sessions.length }} {{ $l('Mat', 'Mat') }} • {{ form.documents.length }} {{ $l('Doc', 'Dok') }}
+          </span>
+        </div>
+
+        <div class="bg-teal-50/50 p-3 rounded-2xl border border-teal-100/60">
+          <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Passing Grade', 'Nilai Lulus') }}</span>
+          <span class="text-base font-extrabold text-teal-800 font-mono">
+            {{ form.passing_grade || 70 }} / 100
+          </span>
+        </div>
+      </div>
+
+      <!-- Sub-Tab Navigation Header -->
+      <div class="flex items-center gap-2 pt-2 border-t border-gray-100 overflow-x-auto">
+        <button
+          type="button"
+          @click="activeTab = 'overview'"
+          class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer"
+          :class="activeTab === 'overview' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'"
+        >
+          <BookOpen class="w-3.5 h-3.5" />
+          <span>{{ $l('Overview & Class Info', 'Ikhtisar & Info Kelas') }}</span>
+        </button>
+
+        <button
+          type="button"
+          @click="activeTab = 'materials'"
+          class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer"
+          :class="activeTab === 'materials' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'"
+        >
+          <FileText class="w-3.5 h-3.5" />
+          <span>{{ $l('Materials & Documents', 'Materi & Dokumen') }}</span>
+          <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="activeTab === 'materials' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'">
+            {{ form.sessions.length }}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          @click="activeTab = 'evaluation'"
+          class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer"
+          :class="activeTab === 'evaluation' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'"
+        >
+          <Award class="w-3.5 h-3.5" />
+          <span>{{ $l('Class Evaluation & Exams', 'Evaluasi Kelas') }}</span>
+          <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="activeTab === 'evaluation' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'">
+            {{ $l('Pass:', 'Lulus:') }} {{ form.passing_grade || 70 }}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          @click="activeTab = 'documentation'"
+          class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer"
+          :class="activeTab === 'documentation' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'"
+        >
+          <Image class="w-3.5 h-3.5" />
+          <span>{{ $l('Documentation Photos', 'Dokumentasi Foto') }}</span>
+          <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="activeTab === 'documentation' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'">
+            {{ uploadedPhotosCount }}/10
+          </span>
+        </button>
+
+        <button
+          type="button"
+          @click="activeTab = 'roster'"
+          class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer"
+          :class="activeTab === 'roster' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'"
+        >
+          <Users class="w-3.5 h-3.5" />
+          <span>{{ $l('Participant Roster', 'Daftar Peserta') }}</span>
+          <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="activeTab === 'roster' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'">
+            {{ form.enrolled_participants.length }}
+          </span>
+        </button>
+      </div>
+    </div>
 
     <!-- Feedback Message Banner -->
     <div
@@ -1260,6 +1415,11 @@ async function submitForm() {
 
     <!-- MAIN FORM BODY -->
     <form @submit.prevent="submitForm" class="flex flex-col gap-6">
+
+      <!-- ========================================== -->
+      <!-- TAB 1: OVERVIEW & CORE CLASS INFO          -->
+      <!-- ========================================== -->
+      <div v-show="activeTab === 'overview'" class="flex flex-col gap-6">
 
       <!-- ========================================== -->
       <!-- SECTION 1: PILIH TNA & PROGRAM KERJA INDUK -->
@@ -1428,6 +1588,7 @@ async function submitForm() {
             </label>
             <input
               v-model="form.start_date"
+              @change="onDatesChanged"
               type="date"
               required
               class="w-full bg-white text-xs font-mono text-gray-900 rounded-xl px-3.5 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none transition shadow-2xs"
@@ -1441,9 +1602,73 @@ async function submitForm() {
             </label>
             <input
               v-model="form.end_date"
+              @change="onDatesChanged"
               type="date"
               required
               class="w-full bg-white text-xs font-mono text-gray-900 rounded-xl px-3.5 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none transition shadow-2xs"
+            />
+          </div>
+
+          <!-- Daily Schedule -->
+          <div>
+            <label class="block font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+              {{ $l('Daily Schedule', 'Jam Pelaksanaan') }}
+            </label>
+            <input
+              v-model="form.daily_schedule"
+              type="text"
+              placeholder="08:30 - 16:30 WIB"
+              class="w-full bg-white text-xs font-mono font-semibold text-gray-900 rounded-xl px-3.5 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none transition shadow-2xs"
+            />
+          </div>
+
+          <!-- Duration (Hours) -->
+          <div>
+            <label class="block font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+              {{ $l('Duration (Hours)', 'Durasi (Jam)') }} <span class="text-rose-500">*</span>
+            </label>
+            <div class="relative">
+              <input
+                v-model.number="form.duration_hours"
+                type="number"
+                min="0.5"
+                max="1000"
+                step="0.5"
+                class="w-full bg-white text-xs font-mono font-bold text-[#0067AC] rounded-xl pl-3.5 pr-16 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none transition shadow-2xs"
+              />
+              <span class="absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-gray-400 pointer-events-none">{{ $l('Hours', 'Jam') }}</span>
+            </div>
+          </div>
+
+          <!-- Total Days (Day) -->
+          <div>
+            <label class="block font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+              {{ $l('Total Days (Day)', 'Jumlah Hari (Day)') }} <span class="text-rose-500">*</span>
+            </label>
+            <div class="relative">
+              <input
+                v-model.number="form.duration_days"
+                type="number"
+                min="1"
+                max="365"
+                step="1"
+                class="w-full bg-white text-xs font-mono font-bold text-gray-900 rounded-xl pl-3.5 pr-14 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none transition shadow-2xs"
+              />
+              <span class="absolute right-3.5 top-1/2 -translate-y-1/2 text-[11px] font-bold text-gray-400 pointer-events-none">{{ $l('Days', 'Hari') }}</span>
+            </div>
+          </div>
+
+          <!-- Passing Grade -->
+          <div>
+            <label class="block font-bold text-gray-700 uppercase tracking-wider mb-1.5">
+              {{ $l('Passing Grade', 'Nilai Kelulusan Minimal') }}
+            </label>
+            <input
+              v-model.number="form.passing_grade"
+              type="number"
+              min="0"
+              max="100"
+              class="w-full bg-white text-xs font-mono font-bold text-emerald-700 rounded-xl px-3.5 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none transition shadow-2xs"
             />
           </div>
 
@@ -1503,6 +1728,13 @@ async function submitForm() {
 
         </div>
       </div>
+
+      </div><!-- END TAB 1: OVERVIEW & CORE CLASS INFO -->
+
+      <!-- ========================================== -->
+      <!-- TAB 2: MATERIALS & DOCUMENTS               -->
+      <!-- ========================================== -->
+      <div v-show="activeTab === 'materials'" class="flex flex-col gap-6">
 
       <!-- ========================================== -->
       <!-- SECTION 3: TRAINING MATERIALS              -->
@@ -1721,10 +1953,12 @@ async function submitForm() {
         </div>
       </div>
 
+      </div><!-- END TAB 2: MATERIALS & DOCUMENTS -->
+
       <!-- ========================================== -->
-      <!-- SECTION 5: UPLOAD DOCUMENTATION (FOTO 1-10)-->
+      <!-- TAB 4: DOCUMENTATION PHOTOS (FOTO 1-10)    -->
       <!-- ========================================== -->
-      <div class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs flex flex-col gap-4">
+      <div v-show="activeTab === 'documentation'" class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs flex flex-col gap-4">
         <div class="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-gray-100">
           <div class="flex items-center gap-2.5">
             <div class="w-9 h-9 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center font-bold">
@@ -1793,9 +2027,9 @@ async function submitForm() {
       </div>
 
       <!-- ========================================== -->
-      <!-- SECTION 6: EVALUATION (SS2 9 QUESTIONNAIRE)-->
+      <!-- TAB 3: EVALUATION (SS2 9 QUESTIONNAIRE)    -->
       <!-- ========================================== -->
-      <div class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs flex flex-col gap-4">
+      <div v-show="activeTab === 'evaluation'" class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs flex flex-col gap-4">
         <div class="flex items-center justify-between flex-wrap gap-3 pb-3 border-b border-gray-100">
           <div class="flex items-center gap-2.5">
             <div class="w-9 h-9 rounded-2xl bg-rose-50 text-rose-700 flex items-center justify-center font-bold">
@@ -1878,9 +2112,9 @@ async function submitForm() {
       </div>
 
       <!-- ========================================== -->
-      <!-- SECTION 7: PESERTA DIKLAT (ENROLLMENT)     -->
+      <!-- TAB 5: PESERTA DIKLAT (ROSTER)             -->
       <!-- ========================================== -->
-      <div class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs flex flex-col gap-4">
+      <div v-show="activeTab === 'roster'" class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs flex flex-col gap-4">
         <div class="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-gray-100">
           <div class="flex items-center gap-2.5">
             <div class="w-9 h-9 rounded-2xl bg-teal-50 text-teal-700 flex items-center justify-center font-bold">
