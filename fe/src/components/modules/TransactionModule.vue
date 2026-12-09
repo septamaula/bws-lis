@@ -1,5 +1,5 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import {
   Receipt,
   Plus,
@@ -7,9 +7,14 @@ import {
   CheckCircle,
   Clock,
   Wallet,
-  FileCheck
+  FileCheck,
+  Download,
+  XCircle,
+  Layers,
+  Users
 } from 'lucide-vue-next'
 import DataTable from '@/components/DataTable.vue'
+import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
 
 const { l } = useI18n()
@@ -30,6 +35,28 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['open-voucher-modal', 'approve-voucher'])
+const downloadingId = ref(null)
+
+async function downloadReceipt(row) {
+  if (!row.receipt_file_path) return
+  downloadingId.value = row.id
+  try {
+    const response = await apiClient.get(`/transactions/${row.id}/receipt`, {
+      responseType: 'blob'
+    })
+    const blob = new Blob([response.data], { type: response.headers['content-type'] || 'application/octet-stream' })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.setAttribute('download', row.receipt_file_name || `${row.trx_number}_receipt`)
+    document.body.appendChild(link)
+    link.click()
+    link.parentNode.removeChild(link)
+    window.URL.revokeObjectURL(url)
+  } finally {
+    downloadingId.value = null
+  }
+}
 
 function formatRupiah(num) {
   if (num === null || num === undefined) return 'Rp 0'
@@ -132,13 +159,59 @@ const transactionColumns = computed(() => [
       <!-- Custom Cell: Voucher Code -->
       <template #cell-trx_number="{ row }">
         <span class="font-mono text-xs font-bold text-[#0067AC] block">{{ row.trx_number }}</span>
-        <span class="text-[10px] text-gray-400">{{ $l('Attachment:', 'Lampiran:') }} {{ row.receipt_attachment_url ? $l('Valid Receipt', 'Kwitansi Sah') : $l('None', 'Belum Ada') }}</span>
+        <button
+          v-if="row.receipt_file_path"
+          type="button"
+          @click="downloadReceipt(row)"
+          :disabled="downloadingId === row.id"
+          class="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 hover:text-emerald-900 mt-0.5 cursor-pointer"
+        >
+          <Download class="w-3 h-3" />
+          <span class="truncate max-w-[140px]">{{ row.receipt_file_name || $l('Download Receipt', 'Unduh Bukti') }}</span>
+        </button>
+        <span v-else class="text-[10px] text-gray-400">
+          {{ $l('Attachment:', 'Lampiran:') }} {{ row.receipt_attachment_url ? $l('Valid Receipt', 'Kwitansi Sah') : $l('None', 'Belum Ada') }}
+        </span>
       </template>
 
       <!-- Custom Cell: Description -->
       <template #cell-description="{ row }">
+        <div class="flex flex-wrap items-center gap-1.5 mb-1">
+          <span
+            v-if="row.claim_scope === 'BULKY'"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-indigo-50 text-indigo-700 border border-indigo-200"
+          >
+            <Layers class="w-2.5 h-2.5" />
+            <span>BULKY PROGRAM</span>
+          </span>
+          <span
+            v-else-if="row.claim_scope === 'EMPLOYEE'"
+            class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[9px] font-extrabold bg-[#EBF4FC] text-[#0067AC] border border-blue-200"
+          >
+            <Users class="w-2.5 h-2.5" />
+            <span>PER KARYAWAN: {{ row.enrollment?.participant_name || '-' }}</span>
+          </span>
+          <span
+            v-if="row.training_program || row.training_class?.program"
+            class="text-[10px] font-mono font-bold text-gray-500"
+          >
+            {{ (row.training_program || row.training_class?.program)?.program_code }}
+          </span>
+        </div>
         <p class="font-bold text-xs text-gray-900 leading-tight">{{ row.description }}</p>
-        <p class="text-[10px] text-gray-400 mt-0.5">{{ row.training_class?.program?.title || $l('L&D Operational Expense', 'Biaya Operasional L&D') }}</p>
+        <p class="text-[10px] text-gray-400 mt-0.5">
+          {{ (row.training_program || row.training_class?.program)?.title || $l('L&D Operational Expense', 'Biaya Operasional L&D') }}
+          <span v-if="row.training_class"> • {{ row.training_class.class_code }}</span>
+        </p>
+        <div v-if="Array.isArray(row.claim_lines) && row.claim_lines.length > 0" class="flex flex-wrap gap-1 mt-1">
+          <span
+            v-for="(cl, idx) in row.claim_lines"
+            :key="idx"
+            class="px-1.5 py-0.5 rounded bg-gray-100 text-[9px] font-semibold text-gray-700"
+          >
+            {{ cl.label }}: {{ formatRupiah(cl.claim_amount) }}
+          </span>
+        </div>
       </template>
 
       <!-- Custom Cell: Category -->
@@ -152,32 +225,45 @@ const transactionColumns = computed(() => [
       <template #cell-status="{ row }">
         <span
           class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full whitespace-nowrap"
-          :class="row.status === 'APPROVED' ? 'bg-emerald-50 text-[#0067AC]' : 'bg-amber-50 text-amber-700'"
+          :class="row.status === 'APPROVED' ? 'bg-emerald-50 text-emerald-700' : row.status === 'REJECTED' ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-700'"
         >
           <span
             class="w-1.5 h-1.5 rounded-full shrink-0"
-            :class="row.status === 'APPROVED' ? 'bg-[#0067AC]' : 'bg-amber-500'"
+            :class="row.status === 'APPROVED' ? 'bg-emerald-500' : row.status === 'REJECTED' ? 'bg-rose-500' : 'bg-amber-500'"
           ></span>
-          {{ row.status === 'APPROVED' ? $l('Approved by Checker', 'Disetujui Verifikator') : $l('Pending Approval', 'Menunggu Persetujuan') }}
+          {{ row.status === 'APPROVED' ? $l('Approved by Checker', 'Disetujui Verifikator') : row.status === 'REJECTED' ? $l('Rejected', 'Ditolak') : $l('Pending Approval', 'Menunggu Persetujuan') }}
         </span>
       </template>
 
       <!-- Action Column Slot -->
       <template #action="{ row }">
-        <button
-          v-if="row.status === 'PENDING_APPROVAL' && isCheckerRole"
-          @click="emit('approve-voucher', row)"
-          class="px-3 py-1.5 rounded-full bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs transition shadow-2xs"
-          :title="$l('Authorize this fund disbursement', 'Otorisasi pencairan dana ini')"
-        >
-          {{ $l('Authorize', 'Otorisasi') }}
-        </button>
-        <span v-else-if="row.status === 'APPROVED'" class="text-[11px] text-[#0067AC] font-semibold">
+        <div v-if="row.status === 'PENDING_APPROVAL' && isCheckerRole" class="inline-flex items-center gap-1.5">
+          <button
+            @click="emit('approve-voucher', row, 'APPROVED')"
+            class="px-3 py-1.5 rounded-full bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-xs transition shadow-2xs cursor-pointer"
+            :title="$l('Authorize this fund disbursement', 'Otorisasi pencairan dana ini')"
+          >
+            {{ $l('Authorize', 'Otorisasi') }}
+          </button>
+          <button
+            @click="emit('approve-voucher', row, 'REJECTED')"
+            class="p-1.5 rounded-full bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 transition cursor-pointer"
+            :title="$l('Reject claim and release budget balance', 'Tolak klaim & kembalikan sisa budget')"
+          >
+            <XCircle class="w-3.5 h-3.5" />
+          </button>
+        </div>
+        <span v-else-if="row.status === 'APPROVED'" class="text-[11px] text-emerald-700 font-semibold">
           {{ $l('Disbursed', 'Terbayar') }}
         </span>
+        <span v-else-if="row.status === 'REJECTED'" class="text-[11px] text-rose-600 font-semibold">
+          {{ $l('Released', 'Dikembalikan') }}
+        </span>
         <button
-          v-else
-          class="px-3 py-1.5 rounded-full bg-[#f4f6f5] hover:bg-gray-200 text-gray-800 text-xs font-semibold transition"
+          v-else-if="row.receipt_file_path"
+          type="button"
+          @click="downloadReceipt(row)"
+          class="px-3 py-1.5 rounded-full bg-[#f4f6f5] hover:bg-gray-200 text-gray-800 text-xs font-semibold transition cursor-pointer"
         >
           {{ $l('Receipt', 'Bukti') }}
         </button>

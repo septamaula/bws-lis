@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\FinancialTransaction;
 use App\Models\ProgramBudgetItem;
 use App\Models\ProgramEmployeeBudget;
 use App\Models\TrainingProgram;
@@ -234,5 +235,201 @@ class ProgramBudgetSyncService
                 'per_key' => $perKeySummary,
             ],
         ];
+    }
+
+    /**
+     * Calculate claimable Bulky & Per-Employee budget balances (preventing double-claims).
+     * Non-rejected claims (PENDING_APPROVAL, APPROVED, DISBURSED) count against remaining claimable balance.
+     *
+     * @return array<string, mixed>
+     */
+    public function getClaimableSummary(TrainingProgram $program): array
+    {
+        $empPayload = $this->getEmployeeBudgetPayload($program);
+        $schema = $empPayload['schema'];
+        $schemaByKey = collect($schema)->keyBy('key');
+        $bulkyPerKey = $empPayload['summary']['per_key'] ?? [];
+
+        // Load active (non-rejected) claims for this program
+        $activeClaims = FinancialTransaction::where('training_program_id', $program->id)
+            ->whereIn('claim_scope', ['BULKY', 'EMPLOYEE'])
+            ->where('status', '!=', 'REJECTED')
+            ->get();
+
+        $bulkyPendingByKey = [];
+        $bulkyApprovedByKey = [];
+        $empPendingByKey = []; // [enrollmentId][budgetKey] => amount
+        $empApprovedByKey = [];
+
+        foreach ($activeClaims as $trx) {
+            $isPending = $trx->status === 'PENDING_APPROVAL';
+            $lines = is_array($trx->claim_lines) && count($trx->claim_lines) > 0
+                ? $trx->claim_lines
+                : [['budget_key' => $trx->budget_key, 'claim_amount' => (float) $trx->amount]];
+
+            foreach ($lines as $line) {
+                $key = $line['budget_key'] ?? null;
+                $amt = (float) ($line['claim_amount'] ?? $line['amount'] ?? 0);
+                if (! $key || $amt <= 0) {
+                    continue;
+                }
+
+                if ($trx->claim_scope === 'BULKY') {
+                    if ($isPending) {
+                        $bulkyPendingByKey[$key] = ($bulkyPendingByKey[$key] ?? 0.0) + $amt;
+                    } else {
+                        $bulkyApprovedByKey[$key] = ($bulkyApprovedByKey[$key] ?? 0.0) + $amt;
+                    }
+                } elseif ($trx->claim_scope === 'EMPLOYEE' && $trx->class_enrollment_id) {
+                    $eId = (int) $trx->class_enrollment_id;
+                    if ($isPending) {
+                        $empPendingByKey[$eId][$key] = ($empPendingByKey[$eId][$key] ?? 0.0) + $amt;
+                    } else {
+                        $empApprovedByKey[$eId][$key] = ($empApprovedByKey[$eId][$key] ?? 0.0) + $amt;
+                    }
+                }
+            }
+        }
+
+        $bulkyClaims = [];
+        $bulkyClaimedTotal = 0.0;
+        $bulkyRemainingTotal = 0.0;
+
+        foreach ($schema as $col) {
+            $k = $col['key'];
+            $base = (float) ($bulkyPerKey[$k]['bulky'] ?? 0);
+            $pending = (float) ($bulkyPendingByKey[$k] ?? 0);
+            $approved = (float) ($bulkyApprovedByKey[$k] ?? 0);
+            $claimed = $pending + $approved;
+            $remaining = max(0.0, $base - $claimed);
+
+            $bulkyClaimedTotal += $claimed;
+            $bulkyRemainingTotal += $remaining;
+
+            $bulkyClaims[] = [
+                'key' => $k,
+                'label_en' => $col['label_en'],
+                'label_id' => $col['label_id'],
+                'is_custom' => (bool) $col['is_custom'],
+                'program_budget_item_id' => $col['program_budget_item_id'],
+                'base_budget' => $base,
+                'claimed_pending' => $pending,
+                'claimed_approved' => $approved,
+                'total_claimed' => $claimed,
+                'remaining_claimable' => $remaining,
+            ];
+        }
+
+        $employeeClasses = [];
+        $employeeClaimedTotal = 0.0;
+        $employeeRemainingTotal = 0.0;
+
+        foreach ($empPayload['classes'] as $cls) {
+            $enrollList = [];
+            foreach ($cls['enrollments'] as $enroll) {
+                $eId = (int) $enroll['class_enrollment_id'];
+                $items = [];
+                $allocSum = 0.0;
+                $claimedSum = 0.0;
+                $remSum = 0.0;
+
+                foreach ($enroll['budgets'] as $k => $allocAmt) {
+                    $base = (float) $allocAmt;
+                    $pending = (float) ($empPendingByKey[$eId][$k] ?? 0);
+                    $approved = (float) ($empApprovedByKey[$eId][$k] ?? 0);
+                    $claimed = $pending + $approved;
+                    $remaining = max(0.0, $base - $claimed);
+
+                    if ($base <= 0 && $claimed <= 0) {
+                        continue;
+                    }
+
+                    $colMeta = $schemaByKey->get($k);
+                    $allocSum += $base;
+                    $claimedSum += $claimed;
+                    $remSum += $remaining;
+
+                    $items[] = [
+                        'key' => $k,
+                        'label_en' => $colMeta['label_en'] ?? $k,
+                        'label_id' => $colMeta['label_id'] ?? $k,
+                        'is_custom' => (bool) ($colMeta['is_custom'] ?? false),
+                        'base_budget' => $base,
+                        'claimed_pending' => $pending,
+                        'claimed_approved' => $approved,
+                        'total_claimed' => $claimed,
+                        'remaining_claimable' => $remaining,
+                    ];
+                }
+
+                $employeeClaimedTotal += $claimedSum;
+                $employeeRemainingTotal += $remSum;
+
+                $enrollList[] = [
+                    'class_enrollment_id' => $eId,
+                    'nik' => $enroll['nik'],
+                    'participant_name' => $enroll['participant_name'],
+                    'position' => $enroll['position'],
+                    'department' => $enroll['department'],
+                    'items' => $items,
+                    'total_allocated' => $allocSum,
+                    'total_claimed' => $claimedSum,
+                    'total_remaining' => $remSum,
+                ];
+            }
+
+            $employeeClasses[] = [
+                'id' => $cls['id'],
+                'class_code' => $cls['class_code'],
+                'batch_name' => $cls['batch_name'],
+                'method' => $cls['method'],
+                'enrollments' => $enrollList,
+            ];
+        }
+
+        return [
+            'program' => [
+                'id' => $program->id,
+                'program_code' => $program->program_code,
+                'title' => $program->title,
+                'total_budget' => (float) $program->total_budget,
+                'realization_amount' => (float) ($program->realization_amount ?? 0),
+            ],
+            'bulky_claims' => $bulkyClaims,
+            'employee_classes' => $employeeClasses,
+            'totals' => [
+                'bulky_budget' => (float) ($empPayload['summary']['bulky_total'] ?? 0),
+                'bulky_claimed' => $bulkyClaimedTotal,
+                'bulky_remaining' => $bulkyRemainingTotal,
+                'employee_budget' => (float) ($empPayload['summary']['employee_total'] ?? 0),
+                'employee_claimed' => $employeeClaimedTotal,
+                'employee_remaining' => $employeeRemainingTotal,
+                'grand_budget' => (float) ($empPayload['summary']['grand_total'] ?? 0),
+                'grand_claimed' => $bulkyClaimedTotal + $employeeClaimedTotal,
+                'grand_remaining' => $bulkyRemainingTotal + $employeeRemainingTotal,
+            ],
+        ];
+    }
+
+    /**
+     * Recompute program realization_amount from APPROVED/DISBURSED financial transactions.
+     */
+    public function recalculateProgramRealization(TrainingProgram $program): float
+    {
+        $classIds = $program->classes()->pluck('id')->all();
+
+        $totalApproved = (float) FinancialTransaction::whereIn('status', ['APPROVED', 'DISBURSED'])
+            ->where(function ($q) use ($program, $classIds) {
+                $q->where('training_program_id', $program->id);
+                if (! empty($classIds)) {
+                    $q->orWhereIn('training_class_id', $classIds);
+                }
+            })
+            ->sum('amount');
+
+        $program->realization_amount = $totalApproved;
+        $program->save();
+
+        return $totalApproved;
     }
 }

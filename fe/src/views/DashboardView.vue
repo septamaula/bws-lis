@@ -531,12 +531,14 @@ async function handleApproveClass(cls) {
   }
 }
 
-async function handleApproveVoucher(voucher) {
+async function handleApproveVoucher(voucher, decision = 'APPROVED') {
   flashError.value = ''
   try {
     const { data } = await apiClient.post(`/transactions/${voucher.id}/approve`, {
-      decision: 'APPROVED',
-      checker_notes: l('Disbursement approved by Checker.', 'Otorisasi pencairan disetujui Pemeriksa.')
+      decision,
+      checker_notes: decision === 'REJECTED'
+        ? l('Disbursement rejected by Checker.', 'Otorisasi pencairan ditolak Pemeriksa.')
+        : l('Disbursement approved by Checker.', 'Otorisasi pencairan disetujui Pemeriksa.')
     })
     flashSuccess.value = data.message
     await fetchDashboard()

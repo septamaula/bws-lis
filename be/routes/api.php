@@ -202,6 +202,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/evaluation-questions/{id}', [EvaluationMasterApiController::class, 'destroyQuestion']);
 
     // Financial Vouchers & Dual Control
+    Route::get('/transactions/claimable', [OperationApiController::class, 'claimableBudgets']);
+    Route::get('/transactions/{id}/receipt', [OperationApiController::class, 'downloadReceipt']);
     Route::post('/transactions', [OperationApiController::class, 'storeTransaction']);
     Route::post('/transactions/{id}/approve', [OperationApiController::class, 'approveTransaction']);
 

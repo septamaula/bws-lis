@@ -1,10 +1,23 @@
 <script setup>
-import { reactive, ref, computed } from 'vue'
-import { X, Receipt, Scale, Paperclip } from 'lucide-vue-next'
+import { ref, computed, watch } from 'vue'
+import {
+  X,
+  Receipt,
+  Scale,
+  Paperclip,
+  FileUp,
+  CheckCircle2,
+  AlertCircle,
+  Wallet,
+  Users,
+  Layers
+} from 'lucide-vue-next'
 import apiClient from '@/api/client'
+import AppSearchableSelect from '@/components/AppSearchableSelect.vue'
+import AppNumberInput from '@/components/AppNumberInput.vue'
 import { useI18n } from '@/i18n'
 
-const { l, t } = useI18n()
+const { l, locale } = useI18n()
 
 const props = defineProps({
   show: Boolean,
@@ -15,45 +28,249 @@ const props = defineProps({
 })
 
 const emit = defineEmits(['close', 'submitted'])
-const loading = ref(false)
+
+const loadingPrograms = ref(false)
+const loadingClaimable = ref(false)
+const submitting = ref(false)
 const errorMessage = ref('')
 
-const classOptions = computed(() => [
-  { value: null, label: l('-- General L&D Operational Expense --', '-- Biaya Operasional Umum L&D --') },
-  ...props.classes.map(c => ({
-    value: c.id,
-    label: `${c.batch_name} - ${c.program?.title || ''}`,
-    subLabel: c.class_code ? `${l('Code:', 'Kode:')} ${c.class_code}` : ''
-  }))
-])
+const programs = ref([])
+const claimable = ref(null) // { program, bulky_claims, employee_classes, totals }
 
-const voucherCategoryOptions = computed(() => [
-  { value: 'Certification Fee', label: l('Official Certification Exam', 'Ujian Sertifikasi Resmi') },
-  { value: 'Vendor Fee', label: l('Institution / Vendor Fee', 'Biaya Lembaga / Vendor') },
-  { value: 'Facilitator Honorarium', label: l('Instructor Honorarium', 'Honorarium Instruktur') },
-  { value: 'Venue & Catering', label: l('Venue & Catering', 'Akomodasi & Konsumsi') },
-  { value: 'Learning Materials', label: l('Learning Modules & Materials', 'Materi & Modul Ajar') }
-])
+// Claim Form State
+const claimScope = ref('BULKY') // 'BULKY' | 'EMPLOYEE'
+const selectedProgramId = ref(null)
+const selectedClassId = ref(null)
+const selectedEnrollmentId = ref(null)
+const description = ref('')
+const receiptFile = ref(null)
+const receiptInputRef = ref(null)
 
-const form = reactive({
-  training_class_id: null,
-  amount: 42000000,
-  category: 'Certification Fee',
-  description: 'Risk Management Certification Exam SMR Level 2 Reimbursement (12 Participants)',
-  receipt_attachment_url: 'Kwitansi_Resmi_LSPP_BWS2026.pdf'
-})
+// Editable claim amounts keyed by budget_key
+const claimAmounts = ref({})
 
-async function submit() {
-  loading.value = true
+function formatRupiah(num) {
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    maximumFractionDigits: 0
+  }).format(Number(num || 0))
+}
+
+function labelForItem(item) {
+  return locale.value === 'en' ? (item.label_en || item.key) : (item.label_id || item.key)
+}
+
+async function loadPrograms() {
+  loadingPrograms.value = true
   errorMessage.value = ''
   try {
-    await apiClient.post('/transactions', form)
-    emit('submitted', l('Disbursement voucher has been submitted to Checker.', 'Voucher pencairan berhasil dikirim ke Verifikator.'))
+    const { data } = await apiClient.get('/transactions/claimable')
+    programs.value = data.programs || []
+    if (!selectedProgramId.value && programs.value.length > 0) {
+      const firstWithBudget = programs.value.find(p => Number(p.total_budget || 0) > 0) || programs.value[0]
+      selectedProgramId.value = firstWithBudget.id
+    } else if (selectedProgramId.value) {
+      await loadProgramClaimable(selectedProgramId.value)
+    }
+  } catch (err) {
+    errorMessage.value = err.response?.data?.message || l('Failed to load programs for budget claim.', 'Gagal memuat daftar program untuk klaim anggaran.')
+  } finally {
+    loadingPrograms.value = false
+  }
+}
+
+async function loadProgramClaimable(programId) {
+  if (!programId) {
+    claimable.value = null
+    return
+  }
+  loadingClaimable.value = true
+  errorMessage.value = ''
+  claimAmounts.value = {}
+  selectedClassId.value = null
+  selectedEnrollmentId.value = null
+
+  try {
+    const { data } = await apiClient.get('/transactions/claimable', {
+      params: { program_id: programId }
+    })
+    claimable.value = data.claimable || null
+
+    if (claimable.value?.employee_classes?.length > 0) {
+      selectedClassId.value = claimable.value.employee_classes[0].id
+      const firstWithItems = claimable.value.employee_classes[0].enrollments?.find(e => e.items?.length > 0)
+        || claimable.value.employee_classes[0].enrollments?.[0]
+      selectedEnrollmentId.value = firstWithItems?.class_enrollment_id || null
+    }
+  } catch (err) {
+    errorMessage.value = err.response?.data?.message || l('Failed to load claimable budget balances.', 'Gagal memuat sisa anggaran yang dapat diklaim.')
+  } finally {
+    loadingClaimable.value = false
+  }
+}
+
+watch(
+  () => props.show,
+  (isOpen) => {
+    if (isOpen) {
+      errorMessage.value = ''
+      description.value = ''
+      receiptFile.value = null
+      claimAmounts.value = {}
+      loadPrograms()
+    }
+  }
+)
+
+watch(selectedProgramId, (newId) => {
+  if (props.show && newId) {
+    loadProgramClaimable(newId)
+  }
+})
+
+watch(claimScope, () => {
+  claimAmounts.value = {}
+  errorMessage.value = ''
+})
+
+watch(selectedClassId, (newClsId) => {
+  claimAmounts.value = {}
+  if (!claimable.value) return
+  const cls = (claimable.value.employee_classes || []).find(c => Number(c.id) === Number(newClsId))
+  const firstEnroll = cls?.enrollments?.find(e => e.items?.length > 0) || cls?.enrollments?.[0]
+  selectedEnrollmentId.value = firstEnroll?.class_enrollment_id || null
+})
+
+watch(selectedEnrollmentId, () => {
+  claimAmounts.value = {}
+})
+
+const programOptions = computed(() =>
+  programs.value.map(p => ({
+    value: p.id,
+    label: `${p.program_code} — ${p.title}`,
+    subLabel: `${l('Total Budget:', 'Total RAB:')} ${formatRupiah(p.total_budget)} • ${p.classes_count || 0} Class`
+  }))
+)
+
+const classOptions = computed(() =>
+  (claimable.value?.employee_classes || []).map(c => ({
+    value: c.id,
+    label: `${c.class_code} — ${c.batch_name}`,
+    subLabel: `${c.enrollments?.length || 0} ${l('Enrolled', 'Peserta')}`
+  }))
+)
+
+const selectedClassObj = computed(() =>
+  (claimable.value?.employee_classes || []).find(c => Number(c.id) === Number(selectedClassId.value)) || null
+)
+
+const enrollmentOptions = computed(() =>
+  (selectedClassObj.value?.enrollments || []).map(e => ({
+    value: e.class_enrollment_id,
+    label: `${e.participant_name} (${e.nik || '-'})`,
+    subLabel: `${e.position || '-'} • ${l('Remaining:', 'Sisa:')} ${formatRupiah(e.total_remaining)}`
+  }))
+)
+
+const selectedEnrollmentObj = computed(() =>
+  (selectedClassObj.value?.enrollments || []).find(e => Number(e.class_enrollment_id) === Number(selectedEnrollmentId.value)) || null
+)
+
+// Rows shown in the claim table depending on claimScope
+const activeBudgetLines = computed(() => {
+  if (!claimable.value) return []
+  if (claimScope.value === 'BULKY') {
+    return (claimable.value.bulky_claims || []).filter(
+      item => Number(item.base_budget) > 0 || Number(item.total_claimed) > 0
+    )
+  }
+  return selectedEnrollmentObj.value?.items || []
+})
+
+const totalClaimAmount = computed(() =>
+  activeBudgetLines.value.reduce((acc, row) => acc + Number(claimAmounts.value[row.key] || 0), 0)
+)
+
+const hasExceededLine = computed(() =>
+  activeBudgetLines.value.some(row => Number(claimAmounts.value[row.key] || 0) > Number(row.remaining_claimable || 0))
+)
+
+function fillFullRemaining(row) {
+  claimAmounts.value[row.key] = Number(row.remaining_claimable || 0)
+}
+
+function onReceiptFileChange(e) {
+  const f = e.target?.files?.[0]
+  if (f) {
+    receiptFile.value = f
+    errorMessage.value = ''
+  }
+}
+
+async function submit() {
+  errorMessage.value = ''
+
+  if (!selectedProgramId.value) {
+    errorMessage.value = l('Please select a Training Program first.', 'Silakan pilih Program Pelatihan terlebih dahulu.')
+    return
+  }
+  if (claimScope.value === 'EMPLOYEE' && (!selectedClassId.value || !selectedEnrollmentId.value)) {
+    errorMessage.value = l('Please select Class Batch and Employee first.', 'Silakan pilih Batch Kelas dan Karyawan terlebih dahulu.')
+    return
+  }
+
+  const lines = activeBudgetLines.value
+    .map(row => ({
+      budget_key: row.key,
+      amount: Number(claimAmounts.value[row.key] || 0)
+    }))
+    .filter(l => l.amount > 0)
+
+  if (lines.length === 0) {
+    errorMessage.value = l('Please enter a claim amount (> Rp 0) for at least one budget component.', 'Masukkan nominal klaim (> Rp 0) minimal pada 1 komponen budget.')
+    return
+  }
+
+  if (hasExceededLine.value) {
+    errorMessage.value = l('One or more claim amounts exceed the remaining unclaimed budget.', 'Nominal klaim melebihi sisa anggaran yang masih tersedia (anti double-claim).')
+    return
+  }
+
+  if (!description.value?.trim()) {
+    errorMessage.value = l('Transaction details / purpose are required.', 'Rincian transaksi / keperluan klaim wajib diisi.')
+    return
+  }
+
+  if (!receiptFile.value) {
+    errorMessage.value = l('Receipt / invoice proof file (PDF/JPG/PNG) must be uploaded.', 'Berkas bukti kwitansi / nota (PDF/JPG/PNG) wajib diunggah.')
+    return
+  }
+
+  submitting.value = true
+  try {
+    const formData = new FormData()
+    formData.append('claim_scope', claimScope.value)
+    formData.append('training_program_id', String(selectedProgramId.value))
+    if (selectedClassId.value) formData.append('training_class_id', String(selectedClassId.value))
+    if (claimScope.value === 'EMPLOYEE' && selectedEnrollmentId.value) {
+      formData.append('class_enrollment_id', String(selectedEnrollmentId.value))
+    }
+    formData.append('description', description.value.trim())
+    formData.append('claim_lines', JSON.stringify(lines))
+    formData.append('receipt_file', receiptFile.value)
+
+    const { data } = await apiClient.post('/transactions', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+
+    emit('submitted', data.message || l('Budget claim voucher has been submitted to Checker.', 'Voucher klaim budget berhasil dikirim ke Verifikator.'))
     emit('close')
   } catch (err) {
     errorMessage.value = err.response?.data?.message || l('Failed to submit disbursement voucher.', 'Gagal mengajukan voucher pencairan.')
   } finally {
-    loading.value = false
+    submitting.value = false
   }
 }
 </script>
@@ -62,65 +279,244 @@ async function submit() {
   <div v-if="show" class="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4">
     <div class="fixed inset-0 bg-slate-950/70 backdrop-blur-xs transition-opacity" @click="emit('close')"></div>
 
-    <div class="relative bg-white rounded-3xl max-w-lg w-full p-6 shadow-2xl border border-gray-100 flex flex-col gap-5 z-10 animate-scaleIn">
-      <div class="flex items-center justify-between pb-3 border-b border-gray-100">
-        <div class="flex items-center gap-2.5">
+    <div class="relative bg-white rounded-3xl max-w-4xl w-full max-h-[92vh] flex flex-col shadow-2xl border border-gray-100 z-10 animate-scaleIn overflow-hidden">
+      <!-- Modal Header -->
+      <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-[#F8FAFC]">
+        <div class="flex items-center gap-3">
           <div class="w-9 h-9 rounded-full bg-emerald-50 text-[#0067AC] flex items-center justify-center font-bold">
             <Receipt class="w-4 h-4" />
           </div>
           <div>
-            <h3 class="font-bold text-base text-gray-900">{{ $l('Fund Claim / Disbursement Voucher Form', 'Formulir Pengajuan Klaim / Voucher Dana') }}</h3>
-            <p class="text-xs text-gray-400">{{ $l('Training Fund Disbursement & Dual-Control Checker Verification', 'Pencairan Dana Diklat & Verifikasi Kontrol Ganda') }}</p>
+            <h3 class="font-bold text-base text-gray-900">{{ $l('Budget Claim & Reimbursement Voucher', 'Klaim Anggaran & Voucher Pencairan Dana') }}</h3>
+            <p class="text-xs text-gray-500">{{ $l('Claim Bulky Program Budget or Per-Employee Class Budget with receipt proof (anti double-claim)', 'Klaim budget Bulky Program atau Per-Karyawan per Kelas beserta bukti kwitansi (anti klaim ganda)') }}</p>
           </div>
         </div>
-        <button @click="emit('close')" class="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center transition">
+        <button @click="emit('close')" class="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center transition cursor-pointer">
           <X class="w-4 h-4" />
         </button>
       </div>
 
-      <div v-if="errorMessage" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs">
-        {{ errorMessage }}
-      </div>
-
-      <form @submit.prevent="submit" class="space-y-4 text-xs">
-        <div>
-          <label class="block font-semibold text-gray-700 mb-1">{{ $l('Select Related Class', 'Pilih Kelas Terkait') }}</label>
-          <AppSearchableSelect
-            v-model="form.training_class_id"
-            :options="classOptions"
-            :placeholder="$l('Select Related Class...', 'Pilih Kelas Terkait...')"
-            :search-placeholder="$l('Search batch / program...', 'Cari angkatan / program...')"
-            input-class="bg-[#f4f6f5] rounded-xl px-3 py-2 border-transparent"
-          />
+      <!-- Scrollable Modal Body -->
+      <form @submit.prevent="submit" class="p-6 overflow-y-auto space-y-5 text-xs">
+        <div v-if="errorMessage" class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 flex items-center gap-2 font-semibold">
+          <AlertCircle class="w-4 h-4 shrink-0 text-rose-600" />
+          <span>{{ errorMessage }}</span>
         </div>
 
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block font-semibold text-gray-700 mb-1">{{ $l('Cost Category', 'Kategori Biaya') }}</label>
+        <!-- Step 1: Program & Claim Scope Selector -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+          <div class="lg:col-span-7">
+            <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Select Training Program', 'Pilih Program Pelatihan') }} *</label>
             <AppSearchableSelect
-              v-model="form.category"
-              :options="voucherCategoryOptions"
-              :placeholder="$l('Select Cost Category...', 'Pilih Kategori Biaya...')"
-              :search-placeholder="$l('Search category...', 'Cari kategori...')"
-              input-class="bg-[#f4f6f5] rounded-xl px-3 py-2 border-transparent"
+              v-model="selectedProgramId"
+              :options="programOptions"
+              :placeholder="$l('-- Select Training Program --', '-- Pilih Program Pelatihan --')"
+              :search-placeholder="$l('Search program code or title...', 'Cari kode atau judul program...')"
+              input-class="bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border-transparent font-semibold text-gray-900"
             />
           </div>
-          <div>
-            <label class="block font-semibold text-gray-700 mb-1">{{ $l('Amount (IDR)', 'Nominal Biaya (IDR)') }}</label>
-            <AppNumberInput v-model="form.amount" prefix="Rp" :min="10000" placeholder="10.000" required />
+
+          <div class="lg:col-span-5">
+            <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Claim Source Scope', 'Jenis Sumber Klaim Budget') }} *</label>
+            <div class="grid grid-cols-2 gap-1.5 p-1 bg-gray-100 rounded-xl">
+              <button
+                type="button"
+                @click="claimScope = 'BULKY'"
+                class="px-3 py-2 rounded-lg font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                :class="claimScope === 'BULKY' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:text-gray-900'"
+              >
+                <Layers class="w-3.5 h-3.5" />
+                <span>{{ $l('Bulky (Front Tab)', 'Bulky (Tab Depan)') }}</span>
+              </button>
+              <button
+                type="button"
+                @click="claimScope = 'EMPLOYEE'"
+                class="px-3 py-2 rounded-lg font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                :class="claimScope === 'EMPLOYEE' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:text-gray-900'"
+              >
+                <Users class="w-3.5 h-3.5" />
+                <span>{{ $l('Per Employee / Class', 'Per Karyawan / Kelas') }}</span>
+              </button>
+            </div>
           </div>
         </div>
 
-        <div>
-          <label class="block font-semibold text-gray-700 mb-1">{{ $l('Transaction Details / Purpose', 'Rincian Transaksi / Keperluan') }}</label>
-          <textarea v-model="form.description" rows="2" class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-transparent focus:border-[#0067AC] focus:outline-none" required></textarea>
+        <!-- Program Remaining Balance Strip -->
+        <div v-if="claimable" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="p-3 rounded-2xl bg-[#F8FAFC] border border-gray-200">
+            <p class="text-[10px] font-bold uppercase text-gray-500">{{ $l('Bulky Remaining', 'Sisa Bulky Program') }}</p>
+            <p class="text-sm font-extrabold font-mono text-gray-900 mt-0.5">{{ formatRupiah(claimable.totals?.bulky_remaining) }}</p>
+            <p class="text-[10px] text-gray-400">{{ $l('Claimed:', 'Diklaim:') }} {{ formatRupiah(claimable.totals?.bulky_claimed) }} / {{ formatRupiah(claimable.totals?.bulky_budget) }}</p>
+          </div>
+          <div class="p-3 rounded-2xl bg-[#F8FAFC] border border-gray-200">
+            <p class="text-[10px] font-bold uppercase text-gray-500">{{ $l('Per-Employee Remaining', 'Sisa Budget Karyawan') }}</p>
+            <p class="text-sm font-extrabold font-mono text-[#0067AC] mt-0.5">{{ formatRupiah(claimable.totals?.employee_remaining) }}</p>
+            <p class="text-[10px] text-gray-400">{{ $l('Claimed:', 'Diklaim:') }} {{ formatRupiah(claimable.totals?.employee_claimed) }} / {{ formatRupiah(claimable.totals?.employee_budget) }}</p>
+          </div>
+          <div class="p-3 rounded-2xl bg-[#EBF4FC] border border-blue-200">
+            <p class="text-[10px] font-bold uppercase text-[#002855]">{{ $l('Total Unclaimed Program RAB', 'Total Sisa Bisa Diklaim') }}</p>
+            <p class="text-sm font-extrabold font-mono text-[#002855] mt-0.5">{{ formatRupiah(claimable.totals?.grand_remaining) }}</p>
+            <p class="text-[10px] text-[#0067AC]">{{ $l('Includes pending checker queue', 'Sudah dikurangi antrean pending') }}</p>
+          </div>
         </div>
 
-        <div>
-          <label class="block font-semibold text-gray-700 mb-1">{{ $l('Receipt Proof File (PDF/JPG)', 'Berkas Bukti Kwitansi (PDF/JPG)') }}</label>
-          <div class="flex items-center gap-2">
-            <Paperclip class="w-4 h-4 text-[#0067AC]" />
-            <input type="text" v-model="form.receipt_attachment_url" class="flex-1 bg-[#f4f6f5] rounded-xl px-3 py-2 border border-transparent focus:border-[#0067AC] focus:outline-none" />
+        <!-- EMPLOYEE SCOPE PICKERS: Class Batch -> Enrolled Employee -->
+        <div v-if="claimScope === 'EMPLOYEE' && claimable" class="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-2xl bg-blue-50/50 border border-blue-100">
+          <div>
+            <label class="block font-bold text-[#002855] mb-1.5">{{ $l('Class Batch', 'Pilih Batch Kelas') }} *</label>
+            <AppSearchableSelect
+              v-model="selectedClassId"
+              :options="classOptions"
+              :placeholder="$l('-- Select Class Batch --', '-- Pilih Batch Kelas --')"
+              :search-placeholder="$l('Search class batch...', 'Cari batch kelas...')"
+              input-class="bg-white rounded-xl px-3 py-2 border-blue-200 font-semibold text-gray-900"
+            />
+          </div>
+
+          <div>
+            <label class="block font-bold text-[#002855] mb-1.5">{{ $l('Employee / Student in Class', 'Pilih Karyawan Peserta Kelas') }} *</label>
+            <AppSearchableSelect
+              v-model="selectedEnrollmentId"
+              :options="enrollmentOptions"
+              :placeholder="$l('-- Select Employee --', '-- Pilih Karyawan --')"
+              :search-placeholder="$l('Search name or NIK...', 'Cari nama atau NIK...')"
+              input-class="bg-white rounded-xl px-3 py-2 border-blue-200 font-semibold text-gray-900"
+            />
+          </div>
+        </div>
+
+        <!-- Claimable Budget Table -->
+        <div class="border border-gray-200 rounded-2xl overflow-hidden">
+          <div class="px-4 py-3 bg-[#F8FAFC] border-b border-gray-200 flex items-center justify-between">
+            <span class="font-bold text-gray-800 flex items-center gap-1.5">
+              <Wallet class="w-4 h-4 text-[#0067AC]" />
+              <span>
+                {{ claimScope === 'BULKY'
+                  ? $l('Bulky Program Budget Components', 'Rincian Budget Bulky (Tab Depan Program)')
+                  : $l(`Employee Allocated Budget: ${selectedEnrollmentObj?.participant_name || '-'}`, `Alokasi Budget Karyawan: ${selectedEnrollmentObj?.participant_name || '-'}`) }}
+              </span>
+            </span>
+            <span class="font-mono font-extrabold text-[#002855]">
+              {{ $l('Current Claim Total:', 'Total Klaim Ini:') }} {{ formatRupiah(totalClaimAmount) }}
+            </span>
+          </div>
+
+          <div v-if="loadingClaimable || loadingPrograms" class="p-6 text-center text-gray-400">
+            {{ $l('Loading claimable budget lines...', 'Memuat saldo budget yang dapat diklaim...') }}
+          </div>
+
+          <div v-else-if="activeBudgetLines.length === 0" class="p-6 text-center text-gray-400">
+            {{ claimScope === 'BULKY'
+              ? $l('This program has no Bulky budget configured on Tab 1 yet.', 'Program ini belum memiliki nominal budget Bulky pada Tab Depan.')
+              : $l('Selected employee has no allocated per-employee budget in Tab 3 yet.', 'Karyawan ini belum memiliki alokasi budget pada Tab Budget per Karyawan.') }}
+          </div>
+
+          <div v-else class="overflow-x-auto max-h-60 overflow-y-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead class="bg-gray-50 text-[10px] font-bold text-gray-600 uppercase border-b border-gray-200 sticky top-0 z-10">
+                <tr>
+                  <th class="py-2.5 px-3">{{ $l('Budget Component', 'Komponen Biaya') }}</th>
+                  <th class="py-2.5 px-3 text-right">{{ $l('Budget Cap', 'Pagu Budget') }}</th>
+                  <th class="py-2.5 px-3 text-right">{{ $l('Claimed', 'Sudah Diklaim') }}</th>
+                  <th class="py-2.5 px-3 text-right">{{ $l('Remaining', 'Sisa Klaim') }}</th>
+                  <th class="py-2.5 px-3 w-52 text-right">{{ $l('Claim Amount', 'Nominal Klaim Ini') }}</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                <tr v-for="row in activeBudgetLines" :key="row.key" class="hover:bg-blue-50/15">
+                  <td class="py-2.5 px-3">
+                    <div class="flex items-center gap-1.5">
+                      <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="row.is_custom ? 'bg-emerald-500' : 'bg-[#0067AC]'"></span>
+                      <span class="font-bold text-gray-900">{{ labelForItem(row) }}</span>
+                    </div>
+                  </td>
+                  <td class="py-2.5 px-3 text-right font-mono text-gray-700">{{ formatRupiah(row.base_budget) }}</td>
+                  <td class="py-2.5 px-3 text-right font-mono">
+                    <span class="text-gray-700">{{ formatRupiah(row.total_claimed) }}</span>
+                    <span v-if="row.claimed_pending > 0" class="block text-[9px] text-amber-600 font-semibold">
+                      ({{ $l('Pending:', 'Antrean:') }} {{ formatRupiah(row.claimed_pending) }})
+                    </span>
+                  </td>
+                  <td class="py-2.5 px-3 text-right font-mono font-bold" :class="row.remaining_claimable > 0 ? 'text-emerald-700' : 'text-gray-400'">
+                    {{ formatRupiah(row.remaining_claimable) }}
+                  </td>
+                  <td class="py-2.5 px-3">
+                    <div v-if="row.remaining_claimable > 0" class="flex items-center gap-1.5">
+                      <div class="flex-1">
+                        <AppNumberInput
+                          v-model="claimAmounts[row.key]"
+                          prefix="Rp"
+                          size="sm"
+                          align="right"
+                          placeholder="0"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        @click="fillFullRemaining(row)"
+                        class="px-2 py-1.5 rounded-lg bg-[#EBF4FC] hover:bg-[#d5e9f8] text-[#0067AC] text-[10px] font-bold shrink-0 cursor-pointer"
+                        :title="$l('Claim full remaining balance', 'Klaim penuh sisa saldo')"
+                      >
+                        Full
+                      </button>
+                    </div>
+                    <div v-else class="text-right">
+                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                        <CheckCircle2 class="w-3 h-3" />
+                        <span>{{ $l('Fully Claimed', 'Sudah Diklaim Penuh') }}</span>
+                      </span>
+                    </div>
+                    <p
+                      v-if="Number(claimAmounts[row.key] || 0) > Number(row.remaining_claimable || 0)"
+                      class="text-[10px] text-rose-600 font-bold text-right mt-0.5"
+                    >
+                      {{ $l('Exceeds remaining balance!', 'Melebihi sisa anggaran!') }}
+                    </p>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Description & Receipt File Proof Upload -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div>
+            <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Transaction Details / Purpose', 'Rincian Transaksi / Keperluan') }} *</label>
+            <textarea
+              v-model="description"
+              rows="2"
+              :placeholder="$l('e.g. Hotel & airfare reimbursement for Batch 1...', 'mis. Klaim akomodasi hotel & transportasi Batch 1...')"
+              class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:bg-white focus:border-[#0067AC] focus:outline-none"
+              required
+            ></textarea>
+          </div>
+
+          <div>
+            <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Upload Receipt / Invoice Proof (PDF/JPG/PNG)', 'Unggah Bukti Kwitansi / Nota (PDF/JPG/PNG)') }} *</label>
+            <input
+              ref="receiptInputRef"
+              type="file"
+              accept=".pdf,.jpg,.jpeg,.png"
+              @change="onReceiptFileChange"
+              class="hidden"
+            />
+            <div class="p-3 rounded-xl bg-[#f4f6f5] border border-dashed border-gray-300 flex items-center justify-between gap-2">
+              <div class="flex items-center gap-2 min-w-0">
+                <Paperclip class="w-4 h-4 text-[#0067AC] shrink-0" />
+                <span class="truncate font-semibold" :class="receiptFile ? 'text-gray-900' : 'text-gray-400'">
+                  {{ receiptFile ? receiptFile.name : $l('No receipt file uploaded yet', 'Belum ada berkas bukti diunggah') }}
+                </span>
+              </div>
+              <button
+                type="button"
+                @click="receiptInputRef?.click()"
+                class="px-3 py-1.5 rounded-xl bg-white hover:bg-gray-50 border border-gray-300 font-bold text-gray-700 flex items-center gap-1 shrink-0 cursor-pointer"
+              >
+                <FileUp class="w-3.5 h-3.5 text-[#0067AC]" />
+                <span>{{ $l('Upload', 'Pilih Berkas') }}</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -128,20 +524,24 @@ async function submit() {
           <Scale class="w-4 h-4 text-[#0067AC] shrink-0 mt-0.5" />
           <p class="text-[11px] leading-tight">
             <template v-if="$locale === 'en'">
-              <strong>Banking Compliance Standard:</strong> Makers are strictly prohibited from approving their own transactions. This voucher will be routed to the Checker queue.
+              <strong>Anti Double-Claim & Four-Eyes Control:</strong> Claims are validated against remaining unclaimed Bulky or Per-Employee budget balances (including pending Checker queue), and Makers cannot approve their own claims.
             </template>
             <template v-else>
-              <strong>Kepatuhan Standar Perbankan:</strong> Pembuat dilarang menyetujui transaksi miliknya sendiri. Voucher akan diteruskan ke antrean Verifikator.
+              <strong>Kendali Anti Klaim Ganda & Kontrol Ganda:</strong> Nominal klaim divalidasi langsung terhadap sisa saldo Bulky maupun Per-Karyawan (termasuk antrean pending Verifikator), dan pengaju tidak dapat menyetujui klaimnya sendiri.
             </template>
           </p>
         </div>
 
         <div class="flex items-center justify-end gap-3 pt-3 border-t border-gray-100">
-          <button type="button" @click="emit('close')" class="px-4 py-2 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold transition">
+          <button type="button" @click="emit('close')" class="px-4 py-2 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-semibold transition cursor-pointer">
             {{ $t('common.cancel') }}
           </button>
-          <button type="submit" :disabled="loading" class="px-5 py-2 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white font-semibold transition shadow-sm disabled:opacity-50">
-            {{ loading ? $l('Submitting...', 'Mengirim...') : $l('Submit Voucher to Checker', 'Kirim Voucher ke Verifikator') }}
+          <button
+            type="submit"
+            :disabled="submitting || totalClaimAmount <= 0 || hasExceededLine"
+            class="px-5 py-2.5 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white font-bold transition shadow-sm disabled:opacity-50 cursor-pointer"
+          >
+            {{ submitting ? $l('Submitting...', 'Mengirim...') : $l('Submit Claim Voucher', 'Ajukan Klaim ke Verifikator') }}
           </button>
         </div>
       </form>

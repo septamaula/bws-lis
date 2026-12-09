@@ -56,7 +56,7 @@ class DashboardApiController extends Controller
             ->orderByDesc('id')
             ->get();
 
-        $financials = FinancialTransaction::with(['trainingClass.program', 'maker', 'checker'])
+        $financials = FinancialTransaction::with(['trainingProgram', 'trainingClass.program', 'enrollment', 'maker', 'checker'])
             ->orderByDesc('id')
             ->get();
 
