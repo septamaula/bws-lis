@@ -51,6 +51,11 @@ const props = defineProps({
   embedded: {
     type: Boolean,
     default: false
+  },
+  // Optional extra classes on table scroll wrapper (e.g. min-h-[260px])
+  containerClass: {
+    type: String,
+    default: ''
   }
 })
 
@@ -88,7 +93,7 @@ defineEmits(['row-click'])
     </div>
 
     <!-- Table Container -->
-    <div class="overflow-x-auto w-full">
+    <div class="overflow-x-auto w-full" :class="containerClass">
       <table class="w-full text-left border-collapse text-xs">
         
         <!-- Standard Header -->
