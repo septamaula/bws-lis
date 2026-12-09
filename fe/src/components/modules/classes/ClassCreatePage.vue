@@ -988,14 +988,15 @@ function addQuickKaryawan() {
 async function loadData() {
   loadingInit.value = true
   try {
-    const [resTna, resProg, resFac, resKaryawan, resLoc, resEvalMaster, resMaterials] = await Promise.all([
+    const [resTna, resProg, resFac, resKaryawan, resLoc, resEvalMaster, resMaterials, resClassDetail] = await Promise.all([
       apiClient.get('/tna'),
       apiClient.get('/programs'),
       apiClient.get('/facilitators'),
       apiClient.get('/karyawan'),
       apiClient.get('/training-locations'),
       apiClient.get('/evaluation-questions').catch(() => ({ data: {} })),
-      apiClient.get('/training-materials').catch(() => ({ data: { materials: [] } }))
+      apiClient.get('/training-materials').catch(() => ({ data: { materials: [] } })),
+      isEditMode.value ? apiClient.get(`/classes/${props.editClassId}`) : Promise.resolve(null)
     ])
     masterMaterials.value = resMaterials.data?.materials || []
     if (resEvalMaster.data?.categories?.length) {
@@ -1024,8 +1025,8 @@ async function loadData() {
     masterPegawai.value = resKaryawan.data?.karyawans || []
     masterLocations.value = resLoc.data?.locations || []
 
-    if (isEditMode.value) {
-      const { data } = await apiClient.get(`/classes/${props.editClassId}`)
+    if (isEditMode.value && resClassDetail?.data) {
+      const { data } = resClassDetail
       const c = data.class
       loadedClassStatus.value = c.dual_control_status || 'APPROVED'
       form.value.tna_id = c.tna_proposal_id || c.program?.tna_proposal_id || null
@@ -1294,6 +1295,13 @@ async function submitForm() {
       </template>
     </SubpageHeader>
 
+    <!-- Loading State (Prevents empty-form flicker) -->
+    <div v-if="loadingInit" class="bg-white rounded-3xl p-12 text-center border border-gray-100 shadow-2xs">
+      <div class="inline-block animate-spin w-8 h-8 border-4 border-[#0067AC] border-t-transparent rounded-full mb-3"></div>
+      <p class="text-xs text-gray-500 font-semibold">{{ $l('Loading class batch configuration and master data...', 'Memuat konfigurasi angkatan kelas dan data master...') }}</p>
+    </div>
+
+    <template v-else>
     <!-- KPI Ribbon & Tab Navigation Card (Matching View Details UI/UX) -->
     <div class="bg-white p-5 rounded-3xl border border-gray-100 shadow-2xs space-y-4">
       <!-- Metric KPI Ribbon Strip -->
@@ -2250,6 +2258,7 @@ async function submitForm() {
       </div>
 
     </form>
+    </template>
 
     <!-- Modal Pilih dari Master Pegawai -->
     <div

@@ -575,7 +575,7 @@ function onTnaItemSelect() {
 async function loadData() {
   loadingInit.value = true
   try {
-    const [resCats, resTna, resFac, resBi, resLoc, resMats, resKar, resComp] = await Promise.all([
+    const [resCats, resTna, resFac, resBi, resLoc, resMats, resKar, resComp, resProgDetail] = await Promise.all([
       apiClient.get('/categories').catch(() => ({ data: { categories: [] } })),
       apiClient.get('/tna').catch(() => ({ data: { proposals: [] } })),
       apiClient.get('/facilitators').catch(() => ({ data: { facilitators: [] } })),
@@ -583,7 +583,8 @@ async function loadData() {
       apiClient.get('/training-locations').catch(() => ({ data: { locations: [] } })),
       apiClient.get('/training-materials').catch(() => ({ data: { materials: [] } })),
       apiClient.get('/karyawan').catch(() => ({ data: { karyawans: [] } })),
-      apiClient.get('/competencies', { params: { active_only: 1 } }).catch(() => ({ data: { competencies: [] } }))
+      apiClient.get('/competencies', { params: { active_only: 1 } }).catch(() => ({ data: { competencies: [] } })),
+      isEditMode.value ? apiClient.get(`/programs/${props.editProgramId}`) : Promise.resolve(null)
     ])
     categories.value = resCats.data.categories || []
     tnaProposals.value = resTna.data.proposals || []
@@ -594,8 +595,8 @@ async function loadData() {
     masterKaryawan.value = resKar.data?.karyawans || []
     masterCompetencies.value = resComp.data?.competencies || []
 
-    if (isEditMode.value) {
-      const { data } = await apiClient.get(`/programs/${props.editProgramId}`)
+    if (isEditMode.value && resProgDetail?.data) {
+      const { data } = resProgDetail
       const p = data.program
       loadedProgram.value = p
       if (data.employee_budget_summary) {
@@ -956,6 +957,13 @@ async function submitProgram() {
       </button>
     </div>
 
+    <!-- Loading Skeleton State (Prevents empty-form flicker) -->
+    <div v-if="loadingInit" class="bg-white rounded-3xl p-12 text-center border border-gray-100 shadow-2xs">
+      <div class="inline-block animate-spin w-8 h-8 border-4 border-[#0067AC] border-t-transparent rounded-full mb-3"></div>
+      <p class="text-xs text-gray-500 font-semibold">{{ $l('Loading work program details and master data...', 'Memuat rincian program kerja dan data master...') }}</p>
+    </div>
+
+    <template v-else>
     <!-- Edit Mode Tabs: Program Info & Budget vs Class Management -->
     <div
       v-if="isEditMode"
@@ -2096,6 +2104,7 @@ async function submitProgram() {
       </div>
 
     </div>
+    </template>
 
   </div>
 </template>

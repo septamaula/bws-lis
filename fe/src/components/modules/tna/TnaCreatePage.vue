@@ -498,10 +498,11 @@ function removeItemRow(index) {
 async function loadMasterData() {
   loadingMasters.value = true
   try {
-    const [resMainCats, resCats, resYears] = await Promise.all([
+    const [resMainCats, resCats, resYears, resProposal] = await Promise.all([
       apiClient.get('/main-categories'),
       apiClient.get('/categories'),
-      apiClient.get('/fiscal-years')
+      apiClient.get('/fiscal-years'),
+      isEditMode.value ? apiClient.get(`/tna/${props.editProposalId}`) : Promise.resolve(null)
     ])
     mainCategories.value = resMainCats.data.main_categories || []
     categories.value = resCats.data.categories || []
@@ -519,8 +520,8 @@ async function loadMasterData() {
       }
     }
 
-    if (isEditMode.value) {
-      const { data } = await apiClient.get(`/tna/${props.editProposalId}`)
+    if (isEditMode.value && resProposal?.data) {
+      const { data } = resProposal
       const p = data.proposal
       editingProposal.value = p
 
@@ -738,8 +739,14 @@ async function submitForm() {
       </button>
     </div>
 
+    <!-- Loading State (Prevents empty-form flicker) -->
+    <div v-if="loadingMasters" class="bg-white rounded-3xl p-12 text-center border border-gray-100 shadow-2xs">
+      <div class="inline-block animate-spin w-8 h-8 border-4 border-[#0067AC] border-t-transparent rounded-full mb-3"></div>
+      <p class="text-xs text-gray-500 font-semibold">{{ $l('Loading TNA proposal and master data...', 'Memuat data usulan TNA dan master...') }}</p>
+    </div>
+
     <!-- MAIN FORM CONTAINER: Create/Edit TNA -->
-    <div class="bg-white rounded-3xl border border-gray-200/90 shadow-sm overflow-hidden">
+    <div v-else class="bg-white rounded-3xl border border-gray-200/90 shadow-sm overflow-hidden">
 
       <!-- Form Body -->
       <div class="p-6 md:p-8 flex flex-col gap-6">
