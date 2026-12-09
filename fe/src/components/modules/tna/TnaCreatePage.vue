@@ -683,8 +683,9 @@ async function submitForm() {
       formData.append(`items[${idx}][realization_amount]`, it.realization_amount)
     })
 
+    const wasEdit = isEditMode.value
     let res
-    if (isEditMode.value) {
+    if (wasEdit) {
       formData.append('_method', 'PUT')
       res = await apiClient.post(`/tna/${props.editProposalId}`, formData, {
         headers: { 'Content-Type': 'multipart/form-data' }
@@ -695,7 +696,11 @@ async function submitForm() {
       })
     }
 
-    emit('created', l('TNA document has been saved.', 'Dokumen TNA berhasil disimpan.'))
+    emit('created', {
+      message: l('TNA document has been saved.', 'Dokumen TNA berhasil disimpan.'),
+      proposal: res.data?.proposal || null,
+      wasEdit
+    })
   } catch (err) {
     const msg = err.response?.data?.message || l('Failed to save TNA proposal.', 'Gagal menyimpan usulan TNA.')
     feedback.value = { type: 'error', message: msg }

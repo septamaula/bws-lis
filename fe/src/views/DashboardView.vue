@@ -272,9 +272,19 @@ function openTnaTransfer(proposalId) {
   tnaViewMode.value = 'budget_transfer'
 }
 
-function handleTnaCreated(message) {
-  flashSuccess.value = message
-  if (tnaViewMode.value === 'edit') {
+function handleTnaCreated(payload) {
+  const isObj = typeof payload === 'object' && payload !== null
+  const msg = isObj
+    ? (payload.message || l('TNA document has been saved.', 'Dokumen TNA berhasil disimpan.'))
+    : payload
+  const newId = isObj ? (payload.proposal?.id || payload.id) : null
+  const wasEdit = isObj ? !!payload.wasEdit : (tnaViewMode.value === 'edit')
+
+  flashSuccess.value = msg
+  if (!wasEdit && newId) {
+    selectedTnaProposalId.value = Number(newId)
+    tnaViewMode.value = 'edit'
+  } else if (wasEdit) {
     tnaViewMode.value = 'detail'
   } else {
     tnaViewMode.value = 'list'
@@ -1798,6 +1808,7 @@ const totalPendingApprovalsForUser = computed(() => {
               />
               <TnaCreatePage
                 v-else-if="tnaViewMode === 'create' || tnaViewMode === 'edit'"
+                :key="tnaViewMode === 'edit' ? `tna-edit-${selectedTnaProposalId || 'new'}` : 'tna-create'"
                 :edit-proposal-id="tnaViewMode === 'edit' ? selectedTnaProposalId : null"
                 @back="tnaViewMode = (tnaViewMode === 'edit' ? 'detail' : 'list')"
                 @created="handleTnaCreated"
