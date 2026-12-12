@@ -17,8 +17,10 @@ import apiClient from '@/api/client'
 import SubpageHeader from '@/components/SubpageHeader.vue'
 import { useI18n } from '@/i18n'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l } = useI18n()
+const { confirmAction } = useConfirm()
 
 const emit = defineEmits(['back'])
 
@@ -140,6 +142,13 @@ async function handleSave() {
     feedbackMsg.value = l('Material name is required.', 'Nama materi wajib diisi.')
     return
   }
+
+  const ok = await confirmAction({
+    title: editingItem.value ? l('Save Material Changes?', 'Simpan Perubahan Materi?') : l('Save New Material?', 'Simpan Materi Baru?'),
+    message: l('Are you sure you want to save this material data?', 'Apakah Anda yakin ingin menyimpan data materi ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan')
+  })
+  if (!ok) return
 
   isSubmitting.value = true
   try {

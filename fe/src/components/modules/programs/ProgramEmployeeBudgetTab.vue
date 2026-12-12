@@ -14,8 +14,10 @@ import {
 import apiClient from '@/api/client'
 import AppNumberInput from '@/components/AppNumberInput.vue'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l, locale } = useI18n()
+const { confirmAction } = useConfirm()
 
 const props = defineProps({
   programId: {
@@ -142,6 +144,12 @@ function applyQuickFillToVisible() {
 }
 
 async function saveEmployeeBudgets() {
+  const ok = await confirmAction({
+    title: l('Save Employee Budgets?', 'Simpan Anggaran Peserta?'),
+    message: l('Are you sure you want to save the per-employee budget breakdown?', 'Apakah Anda yakin ingin menyimpan rincian anggaran per peserta ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan')
+  })
+  if (!ok) return
   saving.value = true
   feedback.value = { type: '', message: '' }
 

@@ -18,9 +18,11 @@ import {
 import apiClient from '@/api/client'
 import SubpageHeader from '@/components/SubpageHeader.vue'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const { l } = useI18n()
+const { confirmAction } = useConfirm()
 
 const emit = defineEmits(['back'])
 
@@ -158,6 +160,14 @@ async function handleSubmit() {
     feedbackMsg.value = l('Room name is required.', 'Nama ruangan wajib diisi.')
     return
   }
+
+  const ok = await confirmAction({
+    title: editingItem.value ? l('Update Location?', 'Perbarui Lokasi?') : l('Save Location?', 'Simpan Lokasi?'),
+    message: l(`Are you sure you want to save room "${form.value.name}"?`, `Apakah Anda yakin ingin menyimpan ruangan "${form.value.name}"?`),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
 
   isSubmitting.value = true
   try {

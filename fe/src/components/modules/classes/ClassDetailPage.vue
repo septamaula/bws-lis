@@ -42,8 +42,10 @@ import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l, t, locale } = useI18n()
+const { confirmAction } = useConfirm()
 
 const props = defineProps({
   classId: {
@@ -348,6 +350,12 @@ async function handleQuickMarkAllPresent() {
 
 // Save Class Attendance
 async function handleSaveAttendance() {
+  const ok = await confirmAction({
+    title: l('Save Attendance?', 'Simpan Presensi?'),
+    message: l('Are you sure you want to save participant attendance records?', 'Apakah Anda yakin ingin menyimpan data kehadiran peserta?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan')
+  })
+  if (!ok) return
   isSavingAttendance.value = true
   actionFeedback.value = { type: '', message: '' }
   try {
@@ -435,6 +443,12 @@ function onClassL1QuestionRated(key, val) {
 }
 
 async function handleSaveClassL1() {
+  const ok = await confirmAction({
+    title: l('Save Class Evaluation?', 'Simpan Evaluasi Kelas?'),
+    message: l('Are you sure you want to save this class L1 evaluation?', 'Apakah Anda yakin ingin menyimpan evaluasi L1 kelas ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan')
+  })
+  if (!ok) return
   isSavingClassL1.value = true
   actionFeedback.value = { type: '', message: '' }
   try {
@@ -477,6 +491,12 @@ async function handleSaveClassL1() {
 
 // Save Exam Scores & Evaluation
 async function handleSaveScores() {
+  const ok = await confirmAction({
+    title: l('Save Exam Scores?', 'Simpan Nilai Ujian?'),
+    message: l('Are you sure you want to save participant exam scores and completion statuses?', 'Apakah Anda yakin ingin menyimpan nilai ujian dan status kelulusan peserta?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan')
+  })
+  if (!ok) return
   isSavingScores.value = true
   actionFeedback.value = { type: '', message: '' }
   try {
@@ -929,6 +949,15 @@ async function handleGenerateCertificates() {
 
 // Checker Approval
 async function handleCheckerDecision(decision) {
+  const isApprove = decision === 'APPROVE'
+  const ok = await confirmAction({
+    title: isApprove ? l('Approve Class Batch?', 'Setujui Angkatan Kelas?') : l('Reject / Revise Class Batch?', 'Tolak / Revisi Angkatan Kelas?'),
+    message: l('Are you sure you want to submit this class authorization decision?', 'Apakah Anda yakin ingin mengirimkan keputusan otorisasi kelas ini?'),
+    confirmText: l('Yes, Submit', 'Ya, Kirim'),
+    variant: isApprove ? 'primary' : 'danger'
+  })
+  if (!ok) return
+
   try {
     await apiClient.post(`/classes/${props.classId}/approve`, {
       decision: decision,
@@ -978,7 +1007,13 @@ async function handleEnrollSelectedNominations() {
 
 // Remove Participant
 async function handleRemoveParticipant(enrollmentId) {
-  if (!confirm(l('Are you sure you want to remove this participant from the class batch?', 'Apakah Anda yakin ingin menghapus peserta ini dari angkatan kelas?'))) return
+  const ok = await confirmAction({
+    title: l('Remove Participant?', 'Hapus Peserta?'),
+    message: l('Are you sure you want to remove this participant from the class batch?', 'Apakah Anda yakin ingin menghapus peserta ini dari angkatan kelas?'),
+    confirmText: l('Yes, Remove', 'Ya, Hapus'),
+    variant: 'danger'
+  })
+  if (!ok) return
   try {
     await apiClient.delete(`/classes/${props.classId}/enroll/${enrollmentId}`)
     actionFeedback.value = { type: 'success', message: l('Participant has been removed from this batch.', 'Peserta berhasil dihapus dari angkatan.') }

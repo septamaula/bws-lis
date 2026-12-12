@@ -19,9 +19,11 @@ import {
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const { l, formatLocaleDate } = useI18n()
+const { confirmAction } = useConfirm()
 
 const loading = ref(true)
 const feedbackMsg = ref('')
@@ -117,6 +119,14 @@ function openEditModal(y) {
 }
 
 async function submitForm() {
+  const ok = await confirmAction({
+    title: editingYear.value ? l('Update Fiscal Year?', 'Perbarui Tahun Anggaran?') : l('Save Fiscal Year?', 'Simpan Tahun Anggaran?'),
+    message: l('Are you sure you want to save this fiscal year master data?', 'Apakah Anda yakin ingin menyimpan data master tahun anggaran ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
+
   feedbackMsg.value = ''
   isSubmitting.value = true
   try {

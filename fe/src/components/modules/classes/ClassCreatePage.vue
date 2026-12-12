@@ -40,8 +40,10 @@ import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import SubpageHeader from '@/components/SubpageHeader.vue'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l, t } = useI18n()
+const { confirmAction } = useConfirm()
 
 const props = defineProps({
   initialProgramId: {
@@ -1183,6 +1185,13 @@ async function submitForm() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
+
+  const ok = await confirmAction({
+    title: isEditMode.value ? l('Save Class Changes?', 'Simpan Perubahan Kelas?') : l('Save New Class?', 'Simpan Kelas Baru?'),
+    message: l('Are you sure you want to save this training class data?', 'Apakah Anda yakin ingin menyimpan data kelas pelatihan ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan')
+  })
+  if (!ok) return
   if (!form.value.location_or_url) {
     activeTab.value = 'overview'
     feedback.value = { type: 'error', message: l('Location / Room must be selected from Room Master.', 'Lokasi / Ruangan kelas wajib dipilih dari Master Ruangan.') }

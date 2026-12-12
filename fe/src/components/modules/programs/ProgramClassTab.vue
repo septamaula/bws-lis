@@ -19,8 +19,10 @@ import {
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l, locale } = useI18n()
+const { confirmAction } = useConfirm()
 
 const props = defineProps({
   program: {
@@ -232,6 +234,12 @@ async function submitNewClass() {
     feedback.value = { type: 'error', message: l('Batch / Class name is required.', 'Nama batch / kelas wajib diisi.') }
     return
   }
+  const ok = await confirmAction({
+    title: l('Save Class Batch?', 'Simpan Angkatan Kelas?'),
+    message: l('Are you sure you want to save this class batch?', 'Apakah Anda yakin ingin menyimpan angkatan kelas ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan')
+  })
+  if (!ok) return
   if (!form.value.start_date || !form.value.end_date) {
     feedback.value = { type: 'error', message: l('Start date and end date are required.', 'Tanggal mulai dan selesai wajib diisi.') }
     return

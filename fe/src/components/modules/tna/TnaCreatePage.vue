@@ -27,8 +27,10 @@ import * as XLSX from 'xlsx'
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l, t } = useI18n()
+const { confirmAction } = useConfirm()
 
 const props = defineProps({
   editProposalId: {
@@ -645,6 +647,14 @@ async function submitForm() {
     feedback.value = { type: 'error', message: l('At least 1 training program row must be included.', 'Minimal 1 baris program pelatihan harus dimasukkan.') }
     return
   }
+
+  const ok = await confirmAction({
+    title: isEditMode.value ? l('Update TNA Proposal?', 'Perbarui Usulan TNA?') : l('Save TNA Proposal?', 'Simpan Usulan TNA?'),
+    message: l('Are you sure you want to save this TNA proposal?', 'Apakah Anda yakin ingin menyimpan data usulan TNA ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
 
   isSubmitting.value = true
   feedback.value = { type: '', message: '' }

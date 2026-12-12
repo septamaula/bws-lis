@@ -19,6 +19,7 @@ import {
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const props = defineProps({
@@ -31,6 +32,7 @@ const props = defineProps({
 const emit = defineEmits(['update:tab'])
 
 const { l } = useI18n()
+const { confirmAction } = useConfirm()
 
 const activeSubTab = ref(props.initialTab === 'main_categories' ? 'main_categories' : 'categories')
 watch(() => props.initialTab, (val) => {
@@ -235,6 +237,14 @@ function openEditCategoryModal(cat) {
 }
 
 async function submitCategoryForm() {
+  const ok = await confirmAction({
+    title: editingCategory.value ? l('Update Category?', 'Perbarui Kategori?') : l('Save Category?', 'Simpan Kategori?'),
+    message: l('Are you sure you want to save this category?', 'Apakah Anda yakin ingin menyimpan kategori ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
+
   feedbackMsg.value = ''
   try {
     const selectedMain = mainCategories.value.find(m => Number(m.id) === Number(categoryForm.value.main_category_id))
@@ -312,6 +322,14 @@ function openEditMainModal(main) {
 }
 
 async function submitMainForm() {
+  const ok = await confirmAction({
+    title: editingMain.value ? l('Update Main Category?', 'Perbarui Main Category?') : l('Save Main Category?', 'Simpan Main Category?'),
+    message: l('Are you sure you want to save this main category?', 'Apakah Anda yakin ingin menyimpan main category ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
+
   feedbackMsg.value = ''
   try {
     if (editingMain.value) {

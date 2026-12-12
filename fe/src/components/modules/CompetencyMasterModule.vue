@@ -18,8 +18,10 @@ import SubpageHeader from '@/components/SubpageHeader.vue'
 import AppSearchableSelect from '@/components/AppSearchableSelect.vue'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l } = useI18n()
+const { confirmAction } = useConfirm()
 const props = defineProps({
   embedded: {
     type: Boolean,
@@ -156,6 +158,14 @@ async function handleSave() {
     feedbackMsg.value = l('Competency code and name are required.', 'Kode dan nama kompetensi wajib diisi.')
     return
   }
+
+  const ok = await confirmAction({
+    title: editingItem.value ? l('Update Competency?', 'Perbarui Kompetensi?') : l('Save Competency?', 'Simpan Kompetensi?'),
+    message: l(`Are you sure you want to save competency "${form.value.name.trim()}"?`, `Apakah Anda yakin ingin menyimpan kompetensi "${form.value.name.trim()}"?`),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
 
   isSubmitting.value = true
   feedbackMsg.value = ''

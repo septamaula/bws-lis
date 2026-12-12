@@ -30,8 +30,10 @@ import DataTable from '@/components/DataTable.vue'
 import SubpageHeader from '@/components/SubpageHeader.vue'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l, t, locale } = useI18n()
+const { confirmAction } = useConfirm()
 
 const emit = defineEmits(['back'])
 
@@ -188,6 +190,14 @@ async function submitMemoForm() {
     showNotice('error', l('External Recipient is required for External Memos.', 'Penerima Eksternal wajib diisi untuk Memo Eksternal.'))
     return
   }
+
+  const ok = await confirmAction({
+    title: editingMemo.value ? l('Update Memo?', 'Perbarui Memo?') : l('Save Memo?', 'Simpan Memo?'),
+    message: l(`Are you sure you want to save memo "${form.value.memo_number}"?`, `Apakah Anda yakin ingin menyimpan memo "${form.value.memo_number}"?`),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
 
   isSubmitting.value = true
   feedback.value = { type: '', message: '' }

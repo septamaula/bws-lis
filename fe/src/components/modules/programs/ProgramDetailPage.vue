@@ -32,11 +32,13 @@ import {
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 import ProgramClassTab from './ProgramClassTab.vue'
 import ProgramEmployeeBudgetTab from './ProgramEmployeeBudgetTab.vue'
 
 const { l, locale } = useI18n()
+const { confirmAction } = useConfirm()
 
 const props = defineProps({
   programId: {
@@ -162,6 +164,20 @@ async function handleWorkflowSubmit() {
     actionFeedback.value = { type: 'error', message: l('Authorization notes are required.', 'Catatan otorisasi wajib diisi.') }
     return
   }
+
+  const isReject = approvalAction.value === 'REJECT'
+  const actionTitle = approvalAction.value === 'APPROVE'
+    ? l('Approve Program?', 'Setujui Program?')
+    : isReject
+      ? l('Reject Program?', 'Tolak Program?')
+      : l('Request Revision?', 'Minta Revisi?')
+  const ok = await confirmAction({
+    title: actionTitle,
+    message: l('Are you sure you want to submit this program authorization decision?', 'Apakah Anda yakin ingin mengirimkan keputusan otorisasi program ini?'),
+    confirmText: l('Yes, Submit', 'Ya, Kirim'),
+    variant: isReject ? 'danger' : 'primary'
+  })
+  if (!ok) return
 
   submittingApproval.value = true
   actionFeedback.value = { type: '', message: '' }

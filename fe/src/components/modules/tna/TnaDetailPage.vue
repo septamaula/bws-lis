@@ -21,9 +21,11 @@ import {
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const { l } = useI18n()
+const { confirmAction } = useConfirm()
 
 const props = defineProps({
   proposalId: {
@@ -44,6 +46,14 @@ const updatingStatus = ref(false)
 async function toggleStatus() {
   if (!proposal.value) return
   const newStatus = proposal.value.tna_status === 'Aktif' ? 'Closed' : 'Aktif'
+  const ok = await confirmAction({
+    title: newStatus === 'Closed' ? l('Close TNA Period?', 'Tutup Periode TNA?') : l('Reopen TNA Period?', 'Buka Kembali Periode TNA?'),
+    message: l(`Are you sure you want to change TNA status to "${newStatus}"?`, `Apakah Anda yakin ingin mengubah status TNA menjadi "${newStatus}"?`),
+    confirmText: l('Yes, Submit', 'Ya, Kirim'),
+    variant: newStatus === 'Closed' ? 'danger' : 'primary'
+  })
+  if (!ok) return
+
   updatingStatus.value = true
   try {
     const { data } = await apiClient.post(`/tna/${proposal.value.id}/status`, {

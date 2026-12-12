@@ -26,8 +26,10 @@ import {
 import DataTable from '@/components/DataTable.vue'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l, t } = useI18n()
+const { confirmAction } = useConfirm()
 
 const props = defineProps({
   enrollments: {
@@ -263,6 +265,12 @@ async function loadClassEvaluation(classId) {
 
 async function saveEvaluationScores() {
   if (!modalClassId.value) return
+  const ok = await confirmAction({
+    title: l('Save Evaluation Scores?', 'Simpan Nilai Evaluasi?'),
+    message: l('Are you sure you want to save these evaluation scores?', 'Apakah Anda yakin ingin menyimpan nilai evaluasi ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan')
+  })
+  if (!ok) return
   modalSaving.value = true
   modalError.value = ''
   try {

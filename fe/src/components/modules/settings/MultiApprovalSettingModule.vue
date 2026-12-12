@@ -21,8 +21,10 @@ import {
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l } = useI18n()
+const { confirmAction } = useConfirm()
 
 const loading = ref(true)
 const modules = ref([])
@@ -107,6 +109,12 @@ async function saveStep() {
     feedback.value = { type: 'error', message: l('Approval step name is required.', 'Nama tahapan persetujuan wajib diisi.') }
     return
   }
+  const ok = await confirmAction({
+    title: l('Save Approval Step?', 'Simpan Tahapan Approval?'),
+    message: l('Are you sure you want to save this approval step configuration?', 'Apakah Anda yakin ingin menyimpan konfigurasi tahapan persetujuan ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan')
+  })
+  if (!ok) return
 
   savingStep.value = true
   feedback.value = { type: '', message: '' }
@@ -132,7 +140,13 @@ async function saveStep() {
 }
 
 async function deleteStep(step) {
-  if (!confirm(l(`Delete approval step '${step.step_name}' from this module?`, `Hapus tahapan persetujuan '${step.step_name}' dari modul ini?`))) return
+  const ok = await confirmAction({
+    title: l('Delete Approval Step?', 'Hapus Tahapan Approval?'),
+    message: l(`Delete approval step '${step.step_name}' from this module?`, `Hapus tahapan persetujuan '${step.step_name}' dari modul ini?`),
+    confirmText: l('Yes, Delete', 'Ya, Hapus'),
+    variant: 'danger'
+  })
+  if (!ok) return
 
   try {
     await apiClient.delete(`/approvals/settings/steps/${step.id}`)

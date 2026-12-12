@@ -15,8 +15,10 @@ import {
 import apiClient from '@/api/client'
 import AppSearchableSelect from '@/components/AppSearchableSelect.vue'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l } = useI18n()
+const { confirmAction } = useConfirm()
 
 const props = defineProps({
   initialJabatan: {
@@ -138,6 +140,12 @@ function removeEditingItem(idx) {
 
 async function savePositionDictionary() {
   if (!selectedJabatan.value) return
+  const ok = await confirmAction({
+    title: l('Save Position Competency?', 'Simpan Kamus Kompetensi Jabatan?'),
+    message: l('Are you sure you want to save this position competency requirement?', 'Apakah Anda yakin ingin menyimpan standar kompetensi jabatan ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan')
+  })
+  if (!ok) return
   saving.value = true
   feedback.value = { type: '', message: '' }
 

@@ -16,8 +16,10 @@ import apiClient from '@/api/client'
 import SubpageHeader from '@/components/SubpageHeader.vue'
 import { useI18n } from '@/i18n'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l, locale } = useI18n()
+const { confirmAction } = useConfirm()
 
 const emit = defineEmits(['back'])
 
@@ -143,6 +145,12 @@ function openEditQuestion(q) {
 }
 
 async function saveQuestion() {
+  const ok = await confirmAction({
+    title: editingQuestion.value ? l('Save Question Changes?', 'Simpan Perubahan Pertanyaan?') : l('Save New Question?', 'Simpan Pertanyaan Baru?'),
+    message: l('Are you sure you want to save this evaluation question?', 'Apakah Anda yakin ingin menyimpan pertanyaan evaluasi ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan')
+  })
+  if (!ok) return
   isSavingQuestion.value = true
   feedbackMsg.value = ''
   try {
@@ -165,7 +173,13 @@ async function saveQuestion() {
 }
 
 async function deleteQuestion(q) {
-  if (!confirm(l(`Delete evaluation question "${q.code}"?`, `Hapus pertanyaan evaluasi "${q.code}"?`))) return
+  const ok = await confirmAction({
+    title: l('Delete Evaluation Question?', 'Hapus Pertanyaan Evaluasi?'),
+    message: l(`Delete evaluation question "${q.code}"?`, `Hapus pertanyaan evaluasi "${q.code}"?`),
+    confirmText: l('Yes, Delete', 'Ya, Hapus'),
+    variant: 'danger'
+  })
+  if (!ok) return
   try {
     await apiClient.delete(`/evaluation-questions/${q.id}`)
     feedbackType.value = 'success'
@@ -205,6 +219,12 @@ function openEditCategory(c) {
 }
 
 async function saveCategory() {
+  const ok = await confirmAction({
+    title: editingCategory.value ? l('Save Category Changes?', 'Simpan Perubahan Kategori?') : l('Save New Category?', 'Simpan Kategori Baru?'),
+    message: l('Are you sure you want to save this evaluation category?', 'Apakah Anda yakin ingin menyimpan kategori evaluasi ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan')
+  })
+  if (!ok) return
   isSavingCategory.value = true
   feedbackMsg.value = ''
   try {
@@ -227,7 +247,13 @@ async function saveCategory() {
 }
 
 async function deleteCategory(c) {
-  if (!confirm(l(`Delete evaluation category "${c.code}"?`, `Hapus kategori evaluasi "${c.code}"?`))) return
+  const ok = await confirmAction({
+    title: l('Delete Evaluation Category?', 'Hapus Kategori Evaluasi?'),
+    message: l(`Delete evaluation category "${c.code}"?`, `Hapus kategori evaluasi "${c.code}"?`),
+    confirmText: l('Yes, Delete', 'Ya, Hapus'),
+    variant: 'danger'
+  })
+  if (!ok) return
   try {
     await apiClient.delete(`/evaluation-categories/${c.id}`)
     feedbackType.value = 'success'

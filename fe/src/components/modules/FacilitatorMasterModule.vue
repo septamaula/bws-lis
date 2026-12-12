@@ -22,9 +22,11 @@ import {
 import apiClient from '@/api/client'
 import SubpageHeader from '@/components/SubpageHeader.vue'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const { l } = useI18n()
+const { confirmAction } = useConfirm()
 
 const emit = defineEmits(['back'])
 
@@ -163,6 +165,15 @@ async function saveForm() {
     alert(l('Institution / Facilitator Name is required.', 'Nama Lembaga / Fasilitator wajib diisi.'))
     return
   }
+
+  const ok = await confirmAction({
+    title: editingItem.value ? l('Update Facilitator?', 'Perbarui Fasilitator?') : l('Save Facilitator?', 'Simpan Fasilitator?'),
+    message: l(`Are you sure you want to save facilitator "${form.value.name.trim()}"?`, `Apakah Anda yakin ingin menyimpan fasilitator "${form.value.name.trim()}"?`),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
+
   isSubmitting.value = true
   try {
     if (editingItem.value) {

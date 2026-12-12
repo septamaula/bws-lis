@@ -3,6 +3,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 import {
   Users,
@@ -38,6 +39,7 @@ import {
 } from 'lucide-vue-next'
 
 const { l } = useI18n()
+const { confirmAction } = useConfirm()
 const auth = useAuthStore()
 
 const props = defineProps({
@@ -337,6 +339,14 @@ function deselectAllPermissions() {
 
 async function savePermissionMatrix() {
   if (!selectedLevel.value) return
+  const ok = await confirmAction({
+    title: l('Save Access Matrix?', 'Simpan Matriks Hak Akses?'),
+    message: l('Are you sure you want to save the RBAC permission matrix changes?', 'Apakah Anda yakin ingin menyimpan perubahan matriks hak akses RBAC ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
+
   savingMatrix.value = true
   feedbackMsg.value = ''
   try {
@@ -404,6 +414,14 @@ function onKaryawanSelectChange() {
 }
 
 async function submitUserForm() {
+  const ok = await confirmAction({
+    title: editingUser.value ? l('Update User?', 'Perbarui Pengguna?') : l('Save User?', 'Simpan Pengguna?'),
+    message: l('Are you sure you want to save this user account data?', 'Apakah Anda yakin ingin menyimpan data akun pengguna ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
+
   savingUser.value = true
   feedbackMsg.value = ''
   try {
@@ -495,6 +513,14 @@ function openEditKaryawanModal(k) {
 }
 
 async function submitKaryawanForm() {
+  const ok = await confirmAction({
+    title: editingKaryawan.value ? l('Update Employee?', 'Perbarui Karyawan?') : l('Save Employee?', 'Simpan Karyawan?'),
+    message: l('Are you sure you want to save this employee master data?', 'Apakah Anda yakin ingin menyimpan data master karyawan ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
+
   savingKaryawan.value = true
   feedbackMsg.value = ''
   try {

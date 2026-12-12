@@ -18,8 +18,10 @@ import {
 import apiClient from '@/api/client'
 import AppSearchableSelect from '@/components/AppSearchableSelect.vue'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l, locale } = useI18n()
+const { confirmAction } = useConfirm()
 
 const props = defineProps({
   initialKaryawanId: {
@@ -154,6 +156,15 @@ async function handleSaveCompetency() {
     feedback.value = { type: 'error', message: l('Please select a competency.', 'Silakan pilih kompetensi.') }
     return
   }
+
+  const ok = await confirmAction({
+    title: l('Save Employee Competency?', 'Simpan Kompetensi Karyawan?'),
+    message: l('Are you sure you want to save this employee competency record?', 'Apakah Anda yakin ingin menyimpan data kompetensi karyawan ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
+
   savingComp.value = true
   feedback.value = { type: '', message: '' }
 
@@ -181,6 +192,14 @@ async function handleSaveCompetency() {
 }
 
 async function handleDeleteItem(itemId) {
+  const ok = await confirmAction({
+    title: l('Remove Competency?', 'Hapus Kompetensi?'),
+    message: l('Are you sure you want to remove this competency from the employee profile?', 'Apakah Anda yakin ingin menghapus kompetensi ini dari profil karyawan?'),
+    confirmText: l('Yes, Remove', 'Ya, Hapus'),
+    variant: 'danger'
+  })
+  if (!ok) return
+
   try {
     await apiClient.delete(`/competencies/employees/${selectedKaryawanId.value}/items/${itemId}`)
     feedback.value = { type: 'success', message: l('Competency removed from employee.', 'Kompetensi dihapus dari profil karyawan.') }

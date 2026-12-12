@@ -19,9 +19,11 @@ import {
 import apiClient from '@/api/client'
 import SubpageHeader from '@/components/SubpageHeader.vue'
 import { useI18n } from '@/i18n'
+import { useConfirm } from '@/composables/useConfirm'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 
 const { l } = useI18n()
+const { confirmAction } = useConfirm()
 
 const emit = defineEmits(['back'])
 
@@ -126,6 +128,14 @@ async function submitForm() {
     alert(l('Category Code and Name are required!', 'Kode dan Nama Kategori wajib diisi!'))
     return
   }
+
+  const ok = await confirmAction({
+    title: editingItem.value ? l('Update BI Category?', 'Perbarui Kategori BI?') : l('Save BI Category?', 'Simpan Kategori BI?'),
+    message: l(`Are you sure you want to save BI Category "${form.value.name}"?`, `Apakah Anda yakin ingin menyimpan Kategori BI "${form.value.name}"?`),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
 
   isSubmitting.value = true
   feedbackMsg.value = ''
