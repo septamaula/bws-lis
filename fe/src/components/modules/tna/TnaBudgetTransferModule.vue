@@ -12,13 +12,19 @@ import {
   TrendingUp,
   Info,
   RefreshCw,
-  ArrowLeft
+  ArrowLeft,
+  Upload,
+  FileText,
+  X,
+  XCircle
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
+import { useConfirm } from '@/composables/useConfirm'
 
 const { l, formatLocaleDate } = useI18n()
+const { confirmAction } = useConfirm()
 
 const props = defineProps({
   initialProposalId: {
@@ -39,6 +45,16 @@ const sourceItemId = ref(null)
 const destItemId = ref(null)
 const transferAmount = ref(0)
 const reason = ref('')
+const approvalType = ref('DOCUMENT') // 'DOCUMENT' | 'WORKFLOW'
+const memoFile = ref(null)
+const memoInputRef = ref(null)
+
+// Workflow approval modal state (for 'WORKFLOW' / without document)
+const showWorkflowModal = ref(false)
+const workflowTarget = ref(null)
+const workflowDecision = ref('APPROVE')
+const workflowNotes = ref('')
+const processingWorkflow = ref(false)
 
 const feedback = ref({ type: '', text: '' })
 
@@ -196,6 +212,7 @@ const canSubmit = computed(() => {
   if (numericAmount.value <= 0) return false
   if (sourceItem.value._remaining <= 0) return false
   if (exceedsRemaining.value || sourceRemainingAfter.value < 0) return false
+  if (approvalType.value === 'DOCUMENT' && !memoFile.value) return false
   return !submitting.value
 })
 
@@ -204,18 +221,69 @@ function setPercentAmount(pct) {
   transferAmount.value = Math.floor((sourceItem.value._remaining * pct) / 100)
 }
 
+function onMemoFileChange(e) {
+  const file = e.target?.files?.[0]
+  if (file) {
+    memoFile.value = file
+  }
+}
+
+function clearMemoFile() {
+  memoFile.value = null
+  if (memoInputRef.value) {
+    memoInputRef.value.value = ''
+  }
+}
+
+async function downloadMemoFile(row) {
+  try {
+    const res = await apiClient.get(`/tna/budget-transfers/${row.id}/memo`, { responseType: 'blob' })
+    const url = URL.createObjectURL(res.data)
+    const link = document.createElement('a')
+    link.href = url
+    link.setAttribute('download', row.memo_document_name || `Memo_${row.transfer_code}.pdf`)
+    document.body.appendChild(link)
+    link.click()
+    document.body.removeChild(link)
+    URL.revokeObjectURL(url)
+  } catch (err) {
+    feedback.value = {
+      type: 'error',
+      text: err.response?.data?.message || l('Failed to download memo document.', 'Gagal mengunduh dokumen memo.')
+    }
+  }
+}
+
 async function submitTransfer() {
   if (!canSubmit.value) return
+  const ok = await confirmAction({
+    title: l('Confirm Budget Transfer', 'Konfirmasi Transfer Anggaran'),
+    message: l(
+      `Transfer ${formatRupiah(numericAmount.value)} from ${sourceItem.value?._name} to ${destItem.value?._name}?`,
+      `Apakah Anda yakin ingin memindahkan anggaran sebesar ${formatRupiah(numericAmount.value)} dari ${sourceItem.value?._name} ke ${destItem.value?._name}?`
+    ),
+    confirmText: l('Yes, Process Transfer', 'Ya, Proses Transfer')
+  })
+  if (!ok) return
   submitting.value = true
   feedback.value = { type: '', text: '' }
 
   try {
-    const { data } = await apiClient.post('/tna/budget-transfers', {
-      tna_proposal_id: selectedProposal.value.id,
-      source_tna_item_id: sourceItem.value.id,
-      destination_tna_item_id: destItem.value.id,
-      transfer_amount: numericAmount.value,
-      reason: reason.value.trim() || null
+    const formData = new FormData()
+    formData.append('tna_proposal_id', String(selectedProposal.value.id))
+    formData.append('source_tna_item_id', String(sourceItem.value.id))
+    formData.append('destination_tna_item_id', String(destItem.value.id))
+    formData.append('transfer_amount', String(numericAmount.value))
+    formData.append('approval_type', approvalType.value)
+    if (reason.value.trim()) {
+      formData.append('reason', reason.value.trim())
+    }
+    if (memoFile.value) {
+      formData.append('memo_document', memoFile.value)
+    }
+
+    const { data } = await apiClient.post('/tna/budget-transfers', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
     })
 
     feedback.value = {
@@ -225,6 +293,7 @@ async function submitTransfer() {
 
     transferAmount.value = 0
     reason.value = ''
+    clearMemoFile()
     await fetchData()
     emit('refresh-list')
   } catch (err) {
@@ -234,6 +303,50 @@ async function submitTransfer() {
     }
   } finally {
     submitting.value = false
+  }
+}
+
+function openWorkflowModal(row, decision) {
+  workflowTarget.value = row
+  workflowDecision.value = decision
+  workflowNotes.value = ''
+  showWorkflowModal.value = true
+}
+
+async function submitWorkflowAction() {
+  if (!workflowTarget.value) return
+  const isApprove = workflowDecision.value === 'APPROVE'
+  const ok = await confirmAction({
+    title: isApprove ? l('Approve Budget Transfer?', 'Setujui Pemindahan Anggaran?') : l('Reject Budget Transfer?', 'Tolak Pemindahan Anggaran?'),
+    message: isApprove
+      ? l(`Are you sure you want to approve budget transfer ${workflowTarget.value.transfer_code}?`, `Apakah Anda yakin ingin menyetujui pemindahan anggaran ${workflowTarget.value.transfer_code}?`)
+      : l(`Are you sure you want to reject budget transfer ${workflowTarget.value.transfer_code}?`, `Apakah Anda yakin ingin menolak pemindahan anggaran ${workflowTarget.value.transfer_code}?`),
+    confirmText: isApprove ? l('Yes, Approve', 'Ya, Setujui') : l('Yes, Reject', 'Ya, Tolak'),
+    variant: isApprove ? 'primary' : 'danger'
+  })
+  if (!ok) return
+
+  processingWorkflow.value = true
+  try {
+    const { data } = await apiClient.post(`/tna/budget-transfers/${workflowTarget.value.id}/workflow-action`, {
+      decision: workflowDecision.value,
+      notes: workflowNotes.value.trim() || null
+    })
+    feedback.value = {
+      type: 'success',
+      text: data.message || l('Transfer approval decision processed.', 'Keputusan persetujuan transfer berhasil diproses.')
+    }
+    showWorkflowModal.value = false
+    workflowTarget.value = null
+    await fetchData()
+    emit('refresh-list')
+  } catch (err) {
+    feedback.value = {
+      type: 'error',
+      text: err.response?.data?.message || l('Failed to process approval decision.', 'Gagal memproses keputusan persetujuan.')
+    }
+  } finally {
+    processingWorkflow.value = false
   }
 }
 
@@ -248,7 +361,9 @@ const transferColumns = computed(() => [
   { key: 'source_program_name', label: l('Source Program (Before -> After)', 'Program Sumber (Sebelum -> Sesudah)') },
   { key: 'destination_program_name', label: l('Destination Program (Before -> After)', 'Program Destinasi (Sebelum -> Sesudah)') },
   { key: 'transfer_amount', label: l('Transfer Amount', 'Nominal Transfer'), align: 'right', sortable: true, width: '160px' },
-  { key: 'reason', label: l('Reason / Notes', 'Alasan / Catatan') }
+  { key: 'reason', label: l('Reason / Notes', 'Alasan / Catatan') },
+  { key: 'status', label: l('Approval Status', 'Status Approval'), align: 'center', width: '185px' },
+  { key: 'memo_document_name', label: l('Memo Document', 'Dokumen Memo'), align: 'center', width: '150px' }
 ])
 </script>
 
@@ -406,7 +521,7 @@ const transferColumns = computed(() => [
                 <span class="font-mono font-bold text-emerald-700">{{ formatRupiah(sourceItem._realization) }}</span>
               </div>
               <div class="flex items-center justify-between pt-2 border-t border-gray-100">
-                <span class="font-bold text-gray-700">{{ l('Remaining Budget', 'Remaining Budget (Sisa)') }}</span>
+                <span class="font-bold text-gray-700">{{ l('Remaining Budget', 'Sisa Budget') }}</span>
                 <span class="font-mono font-extrabold text-amber-700 text-sm">{{ formatRupiah(sourceItem._remaining) }}</span>
               </div>
 
@@ -468,7 +583,7 @@ const transferColumns = computed(() => [
                 <span class="font-mono font-bold text-emerald-700">{{ formatRupiah(destItem._realization) }}</span>
               </div>
               <div class="flex items-center justify-between pt-2 border-t border-gray-100">
-                <span class="font-bold text-gray-700">{{ l('Remaining Budget', 'Remaining Budget (Sisa)') }}</span>
+                <span class="font-bold text-gray-700">{{ l('Remaining Budget', 'Sisa Budget') }}</span>
                 <span class="font-mono font-extrabold text-amber-700 text-sm">{{ formatRupiah(destItem._remaining) }}</span>
               </div>
 
@@ -538,6 +653,77 @@ const transferColumns = computed(() => [
                 class="w-full bg-white rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:outline-none text-xs text-gray-800"
               ></textarea>
             </div>
+          </div>
+
+          <!-- Approval Mode Switcher (With Document vs Without Document) -->
+          <div class="space-y-2.5 pt-2 border-t border-gray-200/70">
+            <label class="text-[11px] font-bold uppercase tracking-wider text-gray-700 block">
+              {{ l('Approval Mode', 'Metode Approval') }} <span class="text-rose-500">*</span>
+            </label>
+            <div class="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                @click="approvalType = 'DOCUMENT'"
+                class="px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer border"
+                :class="approvalType === 'DOCUMENT' ? 'bg-[#0067AC] text-white border-[#0067AC] shadow-xs' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-100'"
+              >
+                {{ l('Approve With Document (Instant)', 'Approval Dengan Dokumen (Langsung Disetujui)') }}
+              </button>
+              <button
+                type="button"
+                @click="approvalType = 'WORKFLOW'"
+                class="px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer border"
+                :class="approvalType === 'WORKFLOW' ? 'bg-[#0067AC] text-white border-[#0067AC] shadow-xs' : 'bg-white text-gray-700 border-gray-200 hover:bg-gray-100'"
+              >
+                {{ l('Approve Without Document (Requires Approval)', 'Approval Tanpa Dokumen (Menunggu Persetujuan)') }}
+              </button>
+            </div>
+          </div>
+
+          <!-- Upload Dokumen Memo (Required for DOCUMENT, Optional for WORKFLOW) -->
+          <div v-if="approvalType === 'DOCUMENT'" class="space-y-2 pt-2 border-t border-gray-200/70">
+            <label class="text-[11px] font-bold uppercase tracking-wider text-gray-700 block">
+              {{ l('Supporting Memo Document (PDF / Word / Image)', 'Upload Dokumen Memo Pendukung (PDF / Word / Gambar)') }} <span class="text-rose-500">*</span>
+            </label>
+            <div class="flex flex-col sm:flex-row sm:items-center gap-3">
+              <label class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white hover:bg-blue-50 text-[#0067AC] border border-blue-200 text-xs font-bold cursor-pointer transition shadow-2xs shrink-0 self-start">
+                <Upload class="w-4 h-4" />
+                <span>{{ memoFile ? l('Replace Memo File', 'Ganti File Memo') : l('Select Memo File', 'Pilih Dokumen Memo') }}</span>
+                <input
+                  ref="memoInputRef"
+                  type="file"
+                  accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                  class="hidden"
+                  @change="onMemoFileChange"
+                />
+              </label>
+
+              <div v-if="memoFile" class="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-blue-50/70 border border-blue-200 text-xs text-[#002855] font-semibold">
+                <FileText class="w-4 h-4 text-[#0067AC] shrink-0" />
+                <span class="truncate max-w-[260px]" :title="memoFile.name">{{ memoFile.name }}</span>
+                <button
+                  type="button"
+                  @click="clearMemoFile"
+                  class="p-0.5 rounded-full hover:bg-blue-100 text-gray-500 hover:text-rose-600 transition cursor-pointer"
+                  :title="l('Remove file', 'Hapus file')"
+                >
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              </div>
+              <span v-else class="text-[11px] text-amber-700 font-semibold">
+                {{ l('Required for instant approval with document. Max 15 MB (PDF, DOC, DOCX, JPG, PNG).', 'Wajib diunggah untuk approval dengan dokumen. Maks 15 MB (PDF, DOC, DOCX, JPG, PNG).') }}
+              </span>
+            </div>
+          </div>
+
+          <div v-else class="p-3.5 rounded-xl bg-amber-50/70 border border-amber-200 text-xs text-amber-800 flex items-start gap-2">
+            <Info class="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+            <span>
+              {{ l(
+                'Without a memo document, this transfer request will be saved as Pending Approval (SUBMITTED) and budget balances will update once approved in the history table below.',
+                'Tanpa dokumen memo, pengajuan transfer akan berstatus Menunggu Persetujuan (SUBMITTED) dan saldo anggaran baru berpindah setelah disetujui pada tabel riwayat di bawah.'
+              ) }}
+            </span>
           </div>
 
           <div class="flex items-center justify-end gap-3 pt-3 border-t border-gray-200/70">
@@ -616,9 +802,111 @@ const transferColumns = computed(() => [
         <template #cell-reason="{ row }">
           <span class="text-xs text-gray-600">{{ row.reason || '-' }}</span>
         </template>
+
+        <template #cell-status="{ row }">
+          <div class="flex flex-col items-center gap-1.5">
+            <span
+              class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border"
+              :class="row.status === 'APPROVED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : row.status === 'REJECTED' ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-amber-50 text-amber-700 border-amber-200'"
+            >
+              {{ row.status === 'APPROVED' ? l('APPROVED', 'DISETUJUI') : row.status === 'REJECTED' ? l('REJECTED', 'DITOLAK') : l('PENDING APPROVAL', 'MENUNGGU APPROVAL') }}
+            </span>
+            <span class="text-[10px] text-gray-400">
+              {{ row.approval_type === 'WORKFLOW' ? l('Without Document', 'Tanpa Dokumen') : l('With Document', 'Dengan Dokumen') }}
+            </span>
+            <div v-if="row.status === 'SUBMITTED'" class="flex items-center gap-1 pt-0.5">
+              <button
+                type="button"
+                @click="openWorkflowModal(row, 'APPROVE')"
+                class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold transition cursor-pointer"
+              >
+                {{ l('Approve', 'Setujui') }}
+              </button>
+              <button
+                type="button"
+                @click="openWorkflowModal(row, 'REJECT')"
+                class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[10px] font-bold transition cursor-pointer"
+              >
+                {{ l('Reject', 'Tolak') }}
+              </button>
+            </div>
+          </div>
+        </template>
+
+        <template #cell-memo_document_name="{ row }">
+          <button
+            v-if="row.memo_document_name"
+            type="button"
+            @click="downloadMemoFile(row)"
+            class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-[#0067AC] text-[11px] font-bold border border-blue-200 transition cursor-pointer"
+            :title="row.memo_document_name"
+          >
+            <FileText class="w-3.5 h-3.5 shrink-0" />
+            <span class="truncate max-w-[100px]">{{ row.memo_document_name }}</span>
+          </button>
+          <span v-else class="text-xs text-gray-400">-</span>
+        </template>
       </DataTable>
     </div>
 
     <AuditTrailPanel entity-types="TnaProposal" />
+
+    <!-- Workflow Approval Modal (Approve / Reject Without Document) -->
+    <div v-if="showWorkflowModal && workflowTarget" class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+      <div class="bg-white rounded-3xl shadow-xl border border-gray-100 w-full max-w-md p-6 space-y-4 text-xs">
+        <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+          <div class="flex items-center gap-2">
+            <CheckCircle2 v-if="workflowDecision === 'APPROVE'" class="w-5 h-5 text-emerald-600" />
+            <XCircle v-else class="w-5 h-5 text-rose-600" />
+            <h3 class="text-sm font-extrabold text-[#002855]">
+              {{ workflowDecision === 'APPROVE' ? l('Approve Budget Transfer', 'Setujui Pemindahan Anggaran') : l('Reject Budget Transfer', 'Tolak Pemindahan Anggaran') }}
+            </h3>
+          </div>
+          <button type="button" @click="showWorkflowModal = false" class="p-1 text-gray-400 hover:text-gray-600 cursor-pointer">
+            <X class="w-4 h-4" />
+          </button>
+        </div>
+
+        <div class="bg-gray-50 rounded-2xl p-3.5 border border-gray-100 space-y-1.5">
+          <div class="flex justify-between">
+            <span class="text-gray-500">{{ l('Transfer Code:', 'Kode Transfer:') }}</span>
+            <span class="font-mono font-bold text-[#0067AC]">{{ workflowTarget.transfer_code }}</span>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-gray-500">{{ l('Amount:', 'Nominal:') }}</span>
+            <span class="font-mono font-extrabold text-gray-900">{{ formatRupiah(workflowTarget.transfer_amount) }}</span>
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <label class="font-bold text-gray-700 block">{{ l('Approval Notes (Optional)', 'Catatan Persetujuan (Opsional)') }}</label>
+          <textarea
+            v-model="workflowNotes"
+            rows="3"
+            :placeholder="l('Enter approval or rejection notes...', 'Masukkan catatan persetujuan atau penolakan...')"
+            class="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs focus:border-[#0067AC] focus:outline-none"
+          ></textarea>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-2">
+          <button
+            type="button"
+            @click="showWorkflowModal = false"
+            class="px-4 py-2 rounded-xl border border-gray-200 text-gray-600 font-bold hover:bg-gray-50 cursor-pointer"
+          >
+            {{ l('Cancel', 'Batal') }}
+          </button>
+          <button
+            type="button"
+            :disabled="processingWorkflow"
+            @click="submitWorkflowAction"
+            class="px-5 py-2 rounded-xl text-white font-bold cursor-pointer disabled:opacity-50"
+            :class="workflowDecision === 'APPROVE' ? 'bg-emerald-600 hover:bg-emerald-700' : 'bg-rose-600 hover:bg-rose-700'"
+          >
+            {{ processingWorkflow ? l('Processing...', 'Memproses...') : (workflowDecision === 'APPROVE' ? l('Confirm Approve', 'Konfirmasi Setujui') : l('Confirm Reject', 'Konfirmasi Tolak')) }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>

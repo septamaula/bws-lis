@@ -62,6 +62,8 @@ Route::middleware('auth:sanctum')->group(function () {
     // TNA Proposals, Budget Transfers & Multi-Approval Engine
     Route::get('/tna/budget-transfers', [TnaBudgetTransferApiController::class, 'index']);
     Route::post('/tna/budget-transfers', [TnaBudgetTransferApiController::class, 'store']);
+    Route::post('/tna/budget-transfers/{id}/workflow-action', [TnaBudgetTransferApiController::class, 'workflowAction']);
+    Route::get('/tna/budget-transfers/{id}/memo', [TnaBudgetTransferApiController::class, 'downloadMemo']);
     Route::get('/tna', [TnaApiController::class, 'index']);
     Route::get('/tna/{id}', [TnaApiController::class, 'show']);
     Route::post('/tna', [TnaApiController::class, 'store']);
@@ -109,6 +111,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // Training Programs & Work Plan (Terhubung TNA, RAB Komprehensif, Peserta, & Dual-Approval)
     Route::get('/programs', [ProgramApiController::class, 'index']);
     Route::get('/programs/next-code', [ProgramApiController::class, 'nextCode']);
+    Route::get('/programs/form-options', [ProgramApiController::class, 'formOptions']);
     Route::get('/programs/{id}/employee-budgets', [ProgramApiController::class, 'getEmployeeBudgets']);
     Route::put('/programs/{id}/employee-budgets', [ProgramApiController::class, 'saveEmployeeBudgets']);
     Route::get('/programs/{id}', [ProgramApiController::class, 'show']);

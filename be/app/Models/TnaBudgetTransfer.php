@@ -29,8 +29,15 @@ class TnaBudgetTransfer extends Model
         'dest_budget_after',
         'dest_remaining_after',
         'reason',
+        'approval_type',
+        'status',
+        'memo_document_path',
+        'memo_document_name',
+        'approval_notes',
         'transferred_by',
         'transferred_at',
+        'approved_by',
+        'approved_at',
     ];
 
     protected $casts = [
@@ -46,11 +53,17 @@ class TnaBudgetTransfer extends Model
         'dest_budget_after' => 'decimal:2',
         'dest_remaining_after' => 'decimal:2',
         'transferred_at' => 'datetime',
+        'approved_at' => 'datetime',
     ];
 
     public function proposal(): BelongsTo
     {
         return $this->belongsTo(TnaProposal::class, 'tna_proposal_id');
+    }
+
+    public function approvedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approved_by');
     }
 
     public function sourceItem(): BelongsTo
