@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, defineAsyncComponent } from 'vue'
 import {
   BookOpen,
   Plus,
@@ -22,9 +22,9 @@ import {
 } from 'lucide-vue-next'
 import { useI18n } from '@/i18n'
 import apiClient from '@/api/client'
-import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
-import ProgramCreatePage from './programs/ProgramCreatePage.vue'
-import ProgramDetailPage from './programs/ProgramDetailPage.vue'
+const AuditTrailPanel = defineAsyncComponent(() => import('@/components/AuditTrailPanel.vue'))
+const ProgramCreatePage = defineAsyncComponent(() => import('./programs/ProgramCreatePage.vue'))
+const ProgramDetailPage = defineAsyncComponent(() => import('./programs/ProgramDetailPage.vue'))
 
 const { l, t, formatLocaleDate } = useI18n()
 
@@ -428,6 +428,8 @@ defineExpose({
         </template>
       </DataTable>
 
+      <AuditTrailPanel entity-types="TrainingProgram" />
+
     </div>
 
     <!-- Delete Program Modal -->
@@ -477,8 +479,6 @@ defineExpose({
         </div>
       </div>
     </div>
-
-    <AuditTrailPanel entity-types="TrainingProgram" />
 
   </div>
 </template>

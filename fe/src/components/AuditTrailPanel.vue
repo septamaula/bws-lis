@@ -79,11 +79,17 @@ const selectedLogDiffs = computed(() => {
 })
 
 watch(() => [props.entityTypes, props.entityId], () => {
-  fetchLogs()
+  if (isExpanded.value) {
+    fetchLogs()
+  } else {
+    logs.value = []
+  }
 })
 
 onMounted(() => {
-  fetchLogs()
+  if (props.defaultExpanded) {
+    fetchLogs()
+  }
 })
 
 defineExpose({ refresh: fetchLogs })

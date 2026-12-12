@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch, nextTick } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, nextTick, defineAsyncComponent } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import apiClient from '@/api/client'
@@ -53,35 +53,37 @@ import {
   Workflow,
   Users2,
   FileText,
-  ArrowRightLeft
+  ArrowRightLeft,
+  MapPin,
+  BookOpen
 } from 'lucide-vue-next'
 
-// Import Modular Components
-import OverviewModule from '@/components/modules/OverviewModule.vue'
-import TnaModule from '@/components/modules/TnaModule.vue'
-import ProgramModule from '@/components/modules/ProgramModule.vue'
-import ClassModule from '@/components/modules/ClassModule.vue'
-import ParticipantsModule from '@/components/modules/ParticipantsModule.vue'
-import EvalModule from '@/components/modules/EvalModule.vue'
-import EvaluationMasterModule from '@/components/modules/EvaluationMasterModule.vue'
-import TaskModule from '@/components/modules/TaskModule.vue'
-import MemoModule from '@/components/modules/MemoModule.vue'
-import TransactionModule from '@/components/modules/TransactionModule.vue'
-import CertificationModule from '@/components/modules/CertificationModule.vue'
-import ReportingModule from '@/components/modules/ReportingModule.vue'
-import UserRbacModule from '@/components/modules/UserRbacModule.vue'
-import TnaCreatePage from '@/components/modules/tna/TnaCreatePage.vue'
-import TnaDetailPage from '@/components/modules/tna/TnaDetailPage.vue'
-import TnaBudgetTransferModule from '@/components/modules/tna/TnaBudgetTransferModule.vue'
-import MultiApprovalSettingModule from '@/components/modules/settings/MultiApprovalSettingModule.vue'
-import CategoryMasterModule from '@/components/modules/CategoryMasterModule.vue'
-import YearMasterModule from '@/components/modules/YearMasterModule.vue'
-import MaterialMasterModule from '@/components/modules/MaterialMasterModule.vue'
-import FacilitatorMasterModule from '@/components/modules/FacilitatorMasterModule.vue'
-import BiCategoryMasterModule from '@/components/modules/BiCategoryMasterModule.vue'
-import CompetencyModule from '@/components/modules/CompetencyModule.vue'
-import LocationMasterModule from '@/components/modules/LocationMasterModule.vue'
-import BusinessProcessFlowchartModule from '@/components/modules/BusinessProcessFlowchartModule.vue'
+// Lazy-loaded Modular Components (code-split per module for faster initial load)
+const OverviewModule = defineAsyncComponent(() => import('@/components/modules/OverviewModule.vue'))
+const TnaModule = defineAsyncComponent(() => import('@/components/modules/TnaModule.vue'))
+const ProgramModule = defineAsyncComponent(() => import('@/components/modules/ProgramModule.vue'))
+const ClassModule = defineAsyncComponent(() => import('@/components/modules/ClassModule.vue'))
+const ParticipantsModule = defineAsyncComponent(() => import('@/components/modules/ParticipantsModule.vue'))
+const EvalModule = defineAsyncComponent(() => import('@/components/modules/EvalModule.vue'))
+const EvaluationMasterModule = defineAsyncComponent(() => import('@/components/modules/EvaluationMasterModule.vue'))
+const TaskModule = defineAsyncComponent(() => import('@/components/modules/TaskModule.vue'))
+const MemoModule = defineAsyncComponent(() => import('@/components/modules/MemoModule.vue'))
+const TransactionModule = defineAsyncComponent(() => import('@/components/modules/TransactionModule.vue'))
+const CertificationModule = defineAsyncComponent(() => import('@/components/modules/CertificationModule.vue'))
+const ReportingModule = defineAsyncComponent(() => import('@/components/modules/ReportingModule.vue'))
+const UserRbacModule = defineAsyncComponent(() => import('@/components/modules/UserRbacModule.vue'))
+const TnaCreatePage = defineAsyncComponent(() => import('@/components/modules/tna/TnaCreatePage.vue'))
+const TnaDetailPage = defineAsyncComponent(() => import('@/components/modules/tna/TnaDetailPage.vue'))
+const TnaBudgetTransferModule = defineAsyncComponent(() => import('@/components/modules/tna/TnaBudgetTransferModule.vue'))
+const MultiApprovalSettingModule = defineAsyncComponent(() => import('@/components/modules/settings/MultiApprovalSettingModule.vue'))
+const CategoryMasterModule = defineAsyncComponent(() => import('@/components/modules/CategoryMasterModule.vue'))
+const YearMasterModule = defineAsyncComponent(() => import('@/components/modules/YearMasterModule.vue'))
+const MaterialMasterModule = defineAsyncComponent(() => import('@/components/modules/MaterialMasterModule.vue'))
+const FacilitatorMasterModule = defineAsyncComponent(() => import('@/components/modules/FacilitatorMasterModule.vue'))
+const BiCategoryMasterModule = defineAsyncComponent(() => import('@/components/modules/BiCategoryMasterModule.vue'))
+const CompetencyModule = defineAsyncComponent(() => import('@/components/modules/CompetencyModule.vue'))
+const LocationMasterModule = defineAsyncComponent(() => import('@/components/modules/LocationMasterModule.vue'))
+const BusinessProcessFlowchartModule = defineAsyncComponent(() => import('@/components/modules/BusinessProcessFlowchartModule.vue'))
 
 // Import Modals
 import TnaModal from '@/components/modals/TnaModal.vue'

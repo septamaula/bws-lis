@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, defineAsyncComponent } from 'vue'
 import {
   Calendar,
   Plus,
@@ -22,10 +22,10 @@ import {
 } from 'lucide-vue-next'
 import DataTable from '@/components/DataTable.vue'
 import apiClient from '@/api/client'
-import ClassCreatePage from './classes/ClassCreatePage.vue'
-import ClassDetailPage from './classes/ClassDetailPage.vue'
+const ClassCreatePage = defineAsyncComponent(() => import('./classes/ClassCreatePage.vue'))
+const ClassDetailPage = defineAsyncComponent(() => import('./classes/ClassDetailPage.vue'))
 import { useI18n } from '@/i18n'
-import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
+const AuditTrailPanel = defineAsyncComponent(() => import('@/components/AuditTrailPanel.vue'))
 
 const { l, locale } = useI18n()
 
