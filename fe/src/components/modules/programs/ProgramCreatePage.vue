@@ -1498,7 +1498,7 @@ async function submitProgram() {
                 <BookOpen class="w-4 h-4 text-[#0067AC]" />
                 <span>{{ $l('Program Materials', 'Materi Program') }}</span>
               </h3>
-              <p class="text-[11px] text-gray-500">{{ $l('Select training materials from Master Data with editable material code and numeric day.', 'Pilih materi dari Data Master dengan kode materi otomatis (dapat diedit) dan hari (angka bulat).') }}</p>
+              <p class="text-[11px] text-gray-500">{{ $l('Select training materials from Master Data and numeric day.', 'Pilih materi dari Data Master dan tentukan hari (angka bulat).') }}</p>
             </div>
             <button
               type="button"
@@ -1515,7 +1515,6 @@ async function submitProgram() {
               <thead>
                 <tr class="bg-gray-50 text-[11px] font-extrabold text-gray-600 uppercase tracking-wider border-b border-gray-200">
                   <th class="py-3 px-2.5 w-12 text-center">No</th>
-                  <th class="py-3 px-3 w-40">{{ $l('Material Code', 'Kode Materi') }}</th>
                   <th class="py-3 px-3">{{ $l('Material', 'Materi') }}</th>
                   <th class="py-3 px-3 w-28 text-center">{{ $l('Day', 'Hari') }}</th>
                   <th class="py-3 px-2.5 w-14 text-center">{{ $l('Action', 'Aksi') }}</th>
@@ -1523,7 +1522,7 @@ async function submitProgram() {
               </thead>
               <tbody class="divide-y divide-gray-100">
                 <tr v-if="programMaterials.length === 0">
-                  <td colspan="5" class="py-6 text-center text-gray-400 font-semibold">
+                  <td colspan="4" class="py-6 text-center text-gray-400 font-semibold">
                     {{ $l('No materials added yet. Click "Add Material" above.', 'Belum ada materi. Klik "Tambah Materi" di atas.') }}
                   </td>
                 </tr>
@@ -1534,14 +1533,6 @@ async function submitProgram() {
                 >
                   <td class="py-2.5 px-2.5 text-center font-mono font-bold text-gray-500">
                     {{ idx + 1 }}
-                  </td>
-                  <td class="py-2.5 px-3">
-                    <input
-                      v-model="mat.material_code"
-                      type="text"
-                      :placeholder="$l('e.g. MAT-001', 'mis. MAT-001')"
-                      class="w-full bg-white rounded-xl px-3 py-1.5 border border-gray-300 font-mono font-bold text-[#0067AC] focus:border-[#0067AC] focus:outline-none"
-                    />
                   </td>
                   <td class="py-2.5 px-3">
                     <AppSearchableSelect
