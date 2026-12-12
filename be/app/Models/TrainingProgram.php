@@ -6,6 +6,14 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
+/**
+ * @property int $id
+ * @property string $program_code
+ * @property string $title
+ * @property string|null $status
+ * @property float|int $total_budget
+ * @property float|int $realization_amount
+ */
 class TrainingProgram extends Model
 {
     protected $fillable = [
