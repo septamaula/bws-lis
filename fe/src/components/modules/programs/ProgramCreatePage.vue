@@ -275,7 +275,7 @@ const programMaterialSelectOptions = computed(() =>
     .filter(m => m.is_active !== false)
     .map(m => ({
       value: m.id,
-      label: `${m.code} — ${m.name}`
+      label: m.name
     }))
 )
 
@@ -1541,7 +1541,7 @@ async function submitProgram() {
                       allow-custom
                       :custom-action-label="$l('Add material', 'Tambah materi')"
                       :placeholder="$l('-- Select or Type Material --', '-- Pilih atau Ketik Materi --')"
-                      :search-placeholder="$l('Search code or type new material title...', 'Cari kode atau ketik nama materi baru...')"
+                      :search-placeholder="$l('Search or type new material title...', 'Cari atau ketik nama materi baru...')"
                       input-class="bg-white border-gray-300 text-xs font-semibold text-gray-900 py-1.5"
                       @update:model-value="onProgramMaterialSelected(mat, $event)"
                     />
