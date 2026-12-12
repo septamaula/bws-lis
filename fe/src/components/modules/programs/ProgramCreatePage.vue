@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, defineAsyncComponent } from 'vue'
 import {
   ArrowLeft,
   Plus,
@@ -32,8 +32,15 @@ import {
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
-import ProgramClassTab from './ProgramClassTab.vue'
-import ProgramEmployeeBudgetTab from './ProgramEmployeeBudgetTab.vue'
+import { useConfirm } from '@/composables/useConfirm'
+const ProgramClassTab = defineAsyncComponent(() => import('./ProgramClassTab.vue'))
+const ProgramEmployeeBudgetTab = defineAsyncComponent(() => import('./ProgramEmployeeBudgetTab.vue'))
+
+const { confirmAction } = useConfirm()
+
+let cachedFormOptions = null
+let cachedFormOptionsAt = 0
+const FORM_OPTIONS_TTL_MS = 60000
 
 const { l, t } = useI18n()
 
@@ -286,7 +293,7 @@ function removeProgramMaterialRow(idx) {
   programMaterials.value.splice(idx, 1)
 }
 
-function onProgramMaterialSelected(row, val) {
+async function onProgramMaterialSelected(row, val) {
   if (val === '' || val === null || val === undefined) {
     row.training_material_id = ''
     row.material_name = ''
@@ -297,9 +304,47 @@ function onProgramMaterialSelected(row, val) {
     row.training_material_id = mat.id
     row.material_code = mat.code || row.material_code
     row.material_name = mat.name
-  } else {
+    return
+  }
+
+  const customName = String(val).trim()
+  if (!customName) {
     row.training_material_id = ''
-    row.material_name = String(val).trim()
+    row.material_name = ''
+    return
+  }
+
+  const existingByName = masterMaterials.value.find(
+    m => String(m.name || '').trim().toLowerCase() === customName.toLowerCase()
+  )
+  if (existingByName) {
+    row.training_material_id = existingByName.id
+    row.material_code = existingByName.code || row.material_code
+    row.material_name = existingByName.name
+    return
+  }
+
+  row.training_material_id = ''
+  row.material_name = customName
+
+  try {
+    const codeCandidate = String(row.material_code || '').trim()
+    const codeAlreadyUsed = codeCandidate
+      ? masterMaterials.value.some(m => String(m.code || '').trim().toLowerCase() === codeCandidate.toLowerCase())
+      : false
+    const { data } = await apiClient.post('/training-materials', {
+      code: (!codeCandidate || codeAlreadyUsed) ? null : codeCandidate,
+      name: customName,
+      is_active: true
+    })
+    if (data?.material) {
+      masterMaterials.value.push(data.material)
+      row.training_material_id = data.material.id
+      row.material_code = data.material.code || row.material_code
+      row.material_name = data.material.name
+    }
+  } catch (err) {
+    console.error('Failed to auto-register material to Master Materi:', err)
   }
 }
 
@@ -575,25 +620,29 @@ function onTnaItemSelect() {
 async function loadData() {
   loadingInit.value = true
   try {
-    const [resCats, resTna, resFac, resBi, resLoc, resMats, resKar, resComp, resProgDetail] = await Promise.all([
-      apiClient.get('/categories').catch(() => ({ data: { categories: [] } })),
-      apiClient.get('/tna').catch(() => ({ data: { proposals: [] } })),
-      apiClient.get('/facilitators').catch(() => ({ data: { facilitators: [] } })),
-      apiClient.get('/bi-categories').catch(() => ({ data: { categories: [] } })),
-      apiClient.get('/training-locations').catch(() => ({ data: { locations: [] } })),
-      apiClient.get('/training-materials').catch(() => ({ data: { materials: [] } })),
-      apiClient.get('/karyawan').catch(() => ({ data: { karyawans: [] } })),
-      apiClient.get('/competencies', { params: { active_only: 1 } }).catch(() => ({ data: { competencies: [] } })),
+    const now = Date.now()
+    const hasFreshCache = cachedFormOptions && (now - cachedFormOptionsAt) < FORM_OPTIONS_TTL_MS
+
+    const [resOptions, resProgDetail] = await Promise.all([
+      hasFreshCache
+        ? Promise.resolve({ data: cachedFormOptions })
+        : apiClient.get('/programs/form-options').then(res => {
+            cachedFormOptions = res.data
+            cachedFormOptionsAt = Date.now()
+            return res
+          }).catch(() => ({ data: {} })),
       isEditMode.value ? apiClient.get(`/programs/${props.editProgramId}`) : Promise.resolve(null)
     ])
-    categories.value = resCats.data.categories || []
-    tnaProposals.value = resTna.data.proposals || []
-    masterFacilitators.value = resFac.data.facilitators || []
-    masterBiCategories.value = resBi.data.categories || []
-    masterLocations.value = resLoc.data.locations || []
-    masterMaterials.value = resMats.data?.materials || []
-    masterKaryawan.value = resKar.data?.karyawans || []
-    masterCompetencies.value = resComp.data?.competencies || []
+
+    const opts = resOptions.data || {}
+    categories.value = opts.categories || []
+    tnaProposals.value = opts.tna_proposals || []
+    masterFacilitators.value = opts.facilitators || []
+    masterBiCategories.value = opts.bi_categories || []
+    masterLocations.value = opts.locations || []
+    masterMaterials.value = opts.materials || []
+    masterKaryawan.value = opts.karyawans || []
+    masterCompetencies.value = opts.competencies || []
 
     if (isEditMode.value && resProgDetail?.data) {
       const { data } = resProgDetail
@@ -710,6 +759,12 @@ async function submitProgram() {
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
+  const ok = await confirmAction({
+    title: isEditMode.value ? l('Save Program Changes?', 'Simpan Perubahan Program?') : l('Save New Program?', 'Simpan Program Baru?'),
+    message: l('Are you sure you want to save this training work program?', 'Apakah Anda yakin ingin menyimpan data program pelatihan ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan')
+  })
+  if (!ok) return
   if (!form.value.category) {
     feedback.value = { type: 'error', message: l('TNA Category must be selected from the active TNA.', 'Kategori TNA wajib dipilih dari TNA aktif.') }
     window.scrollTo({ top: 0, behavior: 'smooth' })

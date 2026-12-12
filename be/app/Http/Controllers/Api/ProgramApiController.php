@@ -6,10 +6,18 @@ use App\Http\Controllers\Controller;
 use App\Models\ApprovalHistory;
 use App\Models\ApprovalModule;
 use App\Models\AuditLog;
+use App\Models\BiCategory;
+use App\Models\Category;
+use App\Models\ClassEnrollment;
 use App\Models\Competency;
+use App\Models\Facilitator;
+use App\Models\Karyawan;
 use App\Models\ProgramBudgetItem;
 use App\Models\ProgramEmployeeBudget;
 use App\Models\ProgramParticipant;
+use App\Models\TnaProposal;
+use App\Models\TrainingLocation;
+use App\Models\TrainingMaterial;
 use App\Models\TrainingProgram;
 use App\Services\ProgramBudgetSyncService;
 use Carbon\Carbon;
@@ -22,6 +30,7 @@ use Symfony\Component\HttpFoundation\BinaryFileResponse;
 class ProgramApiController extends Controller
 {
     public function __construct(private readonly ProgramBudgetSyncService $budgetSync) {}
+
     /**
      * GET /api/programs/next-code
      * Menghasilkan nomor urut Program ID berikutnya per tahun (format: D{YY}_{NNN})
@@ -34,6 +43,29 @@ class ProgramApiController extends Controller
         return response()->json([
             'program_code' => $code,
             'year' => $year,
+        ]);
+    }
+
+    /**
+     * GET /api/programs/form-options
+     * Mengembalikan seluruh master data pendukung form Program dalam 1 request ringan.
+     */
+    public function formOptions(): JsonResponse
+    {
+        return response()->json([
+            'categories' => Category::with(['subCategories' => fn ($q) => $q->orderBy('sort_order')])
+                ->orderBy('sort_order')
+                ->get(),
+            'tna_proposals' => TnaProposal::with('items')
+                ->orderByDesc('year')
+                ->orderByDesc('id')
+                ->get(['id', 'proposal_code', 'year', 'department', 'status', 'tna_status', 'total_budget_requested', 'total_budget_approved']),
+            'facilitators' => Facilitator::orderBy('name')->get(['id', 'code', 'name', 'type', 'specialization', 'is_active']),
+            'bi_categories' => BiCategory::orderBy('sort_order')->orderBy('code')->get(['id', 'code', 'name', 'regulation_reference', 'is_active']),
+            'locations' => TrainingLocation::orderBy('code')->get(['id', 'code', 'name', 'type', 'building', 'floor', 'capacity', 'is_active']),
+            'materials' => TrainingMaterial::with('facilitators:id,name')->orderBy('code')->get(['id', 'code', 'name', 'is_active']),
+            'karyawans' => Karyawan::orderBy('nama')->get(['karyawan_id', 'nik', 'nama', 'departemen', 'jabatan', 'kantor_cabang', 'email', 'is_active']),
+            'competencies' => Competency::where('is_active', true)->orderBy('code')->get(),
         ]);
     }
 
@@ -126,20 +158,9 @@ class ProgramApiController extends Controller
      */
     public function show(int $id): JsonResponse
     {
-        $program = TrainingProgram::with([
-            'tnaProposal.items',
-            'tnaItem',
-            'creator',
-            'approver',
-            'budgetItems',
-            'participants',
-            'approvalHistories.approver',
-            'classes' => function ($q) {
-                $q->withCount(['sessions', 'enrollments'])->orderByDesc('id');
-            },
-        ])->findOrFail($id);
-
+        $program = TrainingProgram::findOrFail($id);
         $program = $this->budgetSync->recalculateProgramBudgets($program);
+
         $program->load([
             'tnaProposal.items',
             'tnaItem',
@@ -1119,7 +1140,7 @@ class ProgramApiController extends Controller
         ]);
 
         $schema = collect($this->budgetSync->getBudgetSchema($program))->keyBy('key');
-        $enrollments = \App\Models\ClassEnrollment::whereIn('training_class_id', $program->classes()->pluck('id'))
+        $enrollments = ClassEnrollment::whereIn('training_class_id', $program->classes()->pluck('id'))
             ->get()
             ->keyBy('id');
 
@@ -1133,7 +1154,7 @@ class ProgramApiController extends Controller
 
                 $karyawanId = null;
                 if (! empty($enrollment->nik)) {
-                    $karyawanId = \App\Models\Karyawan::where('nik', $enrollment->nik)->value('karyawan_id');
+                    $karyawanId = Karyawan::where('nik', $enrollment->nik)->value('karyawan_id');
                 }
 
                 foreach ($row['budgets'] as $budgetKey => $rawAmount) {
@@ -1195,13 +1216,41 @@ class ProgramApiController extends Controller
         return collect($materials)
             ->filter(fn ($m) => ! empty($m['material_name']) || ! empty($m['material_code']))
             ->values()
-            ->map(fn ($m, $idx) => [
-                'training_material_id' => ! empty($m['training_material_id']) ? (int) $m['training_material_id'] : null,
-                'material_code' => trim((string) ($m['material_code'] ?? ('MAT-'.str_pad((string) ($idx + 1), 3, '0', STR_PAD_LEFT)))),
-                'material_name' => trim((string) ($m['material_name'] ?? '')),
-                'day' => max(1, (int) ($m['day'] ?? 1)),
-                'trainer_name' => ! empty($m['trainer_name']) ? trim((string) $m['trainer_name']) : null,
-            ])
+            ->map(function ($m, $idx) {
+                $trainingMaterialId = ! empty($m['training_material_id']) ? (int) $m['training_material_id'] : null;
+                $materialCode = trim((string) ($m['material_code'] ?? ('MAT-'.str_pad((string) ($idx + 1), 3, '0', STR_PAD_LEFT))));
+                $materialName = trim((string) ($m['material_name'] ?? ''));
+
+                if (! $trainingMaterialId && $materialName !== '') {
+                    $existing = TrainingMaterial::whereRaw('LOWER(name) = ?', [mb_strtolower($materialName)])->first();
+                    if (! $existing) {
+                        $codeToUse = $materialCode;
+                        if ($codeToUse === '' || TrainingMaterial::withTrashed()->where('code', $codeToUse)->exists()) {
+                            $count = TrainingMaterial::withTrashed()->count() + 1;
+                            $codeToUse = 'MAT-'.str_pad((string) $count, 3, '0', STR_PAD_LEFT);
+                            while (TrainingMaterial::withTrashed()->where('code', $codeToUse)->exists()) {
+                                $count++;
+                                $codeToUse = 'MAT-'.str_pad((string) $count, 3, '0', STR_PAD_LEFT);
+                            }
+                        }
+                        $existing = TrainingMaterial::create([
+                            'code' => $codeToUse,
+                            'name' => $materialName,
+                            'is_active' => true,
+                        ]);
+                    }
+                    $trainingMaterialId = $existing->id;
+                    $materialCode = $existing->code;
+                }
+
+                return [
+                    'training_material_id' => $trainingMaterialId,
+                    'material_code' => $materialCode,
+                    'material_name' => $materialName,
+                    'day' => max(1, (int) ($m['day'] ?? 1)),
+                    'trainer_name' => ! empty($m['trainer_name']) ? trim((string) $m['trainer_name']) : null,
+                ];
+            })
             ->all();
     }
 
