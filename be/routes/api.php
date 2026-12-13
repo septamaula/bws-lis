@@ -64,7 +64,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/tna/budget-transfers', [TnaBudgetTransferApiController::class, 'store']);
     Route::post('/tna/budget-transfers/{id}/workflow-action', [TnaBudgetTransferApiController::class, 'workflowAction']);
     Route::get('/tna/budget-transfers/{id}/memo', [TnaBudgetTransferApiController::class, 'downloadMemo']);
+    Route::get('/tna/history-options', [TnaApiController::class, 'historyOptions']);
     Route::get('/tna', [TnaApiController::class, 'index']);
+    Route::get('/tna/{id}/history', [TnaApiController::class, 'history']);
     Route::get('/tna/{id}', [TnaApiController::class, 'show']);
     Route::post('/tna', [TnaApiController::class, 'store']);
     Route::match(['put', 'post'], '/tna/{id}', [TnaApiController::class, 'update']);

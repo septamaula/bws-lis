@@ -7,10 +7,15 @@ use App\Models\ApprovalHistory;
 use App\Models\ApprovalModule;
 use App\Models\AuditLog;
 use App\Models\Category;
+use App\Models\ClassEnrollment;
+use App\Models\FinancialTransaction;
 use App\Models\FiscalYear;
 use App\Models\SubCategory;
+use App\Models\TnaBudgetTransfer;
 use App\Models\TnaItem;
 use App\Models\TnaProposal;
+use App\Models\TrainingClass;
+use App\Models\TrainingProgram;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -815,6 +820,300 @@ class TnaApiController extends Controller
         return response()->json([
             'message' => "Status TNA {$proposal->proposal_code} berhasil diubah menjadi {$proposal->tna_status}.",
             'proposal' => $proposal,
+        ]);
+    }
+
+    /**
+     * GET /api/tna/history-options
+     * Daftar ringkas dokumen TNA untuk pemilih pada menu Riwayat TNA.
+     */
+    public function historyOptions(): JsonResponse
+    {
+        $options = TnaProposal::withCount('items')
+            ->orderByDesc('year')
+            ->orderByDesc('id')
+            ->get([
+                'id',
+                'proposal_code',
+                'year',
+                'department',
+                'status',
+                'tna_status',
+                'total_budget_requested',
+                'total_budget_approved',
+                'realization_amount',
+                'created_at',
+            ]);
+
+        return response()->json([
+            'proposals' => $options,
+        ]);
+    }
+
+    /**
+     * GET /api/tna/{id}/history
+     * Menarik seluruh riwayat TNA dari hulu ke hilir (Item TNA, Transfer Anggaran,
+     * Program, Kelas & PIC, Peserta & Sertifikat, Transaksi Keuangan, dan Kronologi).
+     */
+    public function history(int $id): JsonResponse
+    {
+        $proposal = TnaProposal::with([
+            'items.category',
+            'items.subCategory',
+            'proposer:id,name,nik,department',
+            'approver:id,name,nik,department',
+            'approvalHistories.approver:id,name,nik',
+            'fiscalYear',
+        ])->findOrFail($id);
+
+        $budgetTransfers = TnaBudgetTransfer::with([
+            'transferredBy:id,name,nik',
+            'approvedBy:id,name,nik',
+        ])
+            ->where('tna_proposal_id', $id)
+            ->orderByDesc('id')
+            ->get();
+
+        $programs = TrainingProgram::with([
+            'creator:id,name,nik',
+            'approver:id,name,nik',
+            'approvalHistories.approver:id,name,nik',
+        ])
+            ->where('tna_proposal_id', $id)
+            ->orderBy('id')
+            ->get();
+
+        $programIds = $programs->pluck('id')->all();
+
+        $classes = TrainingClass::with([
+            'program:id,program_code,title,tna_item_id',
+            'maker:id,name,nik',
+            'checker:id,name,nik',
+            'sessions' => fn ($q) => $q->orderBy('session_number'),
+            'evaluations',
+        ])
+            ->withCount(['sessions', 'enrollments'])
+            ->where(function ($q) use ($id, $programIds) {
+                $q->where('tna_proposal_id', $id);
+                if (! empty($programIds)) {
+                    $q->orWhereIn('program_id', $programIds);
+                }
+            })
+            ->orderBy('id')
+            ->get();
+
+        $classIds = $classes->pluck('id')->all();
+
+        $enrollments = ! empty($classIds)
+            ? ClassEnrollment::with([
+                'trainingClass:id,class_code,batch_name,program_id',
+                'trainingClass.program:id,program_code,title',
+            ])
+                ->whereIn('training_class_id', $classIds)
+                ->orderBy('training_class_id')
+                ->orderBy('participant_name')
+                ->get()
+            : collect();
+
+        $transactions = FinancialTransaction::with([
+            'trainingProgram:id,program_code,title',
+            'trainingClass:id,class_code,batch_name,program_id',
+            'maker:id,name,nik',
+            'checker:id,name,nik',
+        ])
+            ->where(function ($q) use ($id, $programIds, $classIds) {
+                $q->where('tna_proposal_id', $id);
+                if (! empty($programIds)) {
+                    $q->orWhereIn('training_program_id', $programIds);
+                }
+                if (! empty($classIds)) {
+                    $q->orWhereIn('training_class_id', $classIds);
+                }
+            })
+            ->orderByDesc('id')
+            ->get();
+
+        $transferIds = $budgetTransfers->pluck('id')->all();
+        $transactionIds = $transactions->pluck('id')->all();
+
+        $auditLogs = AuditLog::query()
+            ->where(function ($q) use ($id, $transferIds, $programIds, $classIds, $transactionIds) {
+                $q->where(function ($sub) use ($id) {
+                    $sub->whereIn('entity_type', [TnaProposal::class, 'TnaProposal'])
+                        ->where('entity_id', $id);
+                });
+                if (! empty($transferIds)) {
+                    $q->orWhere(function ($sub) use ($transferIds) {
+                        $sub->whereIn('entity_type', [TnaBudgetTransfer::class, 'TnaBudgetTransfer'])
+                            ->whereIn('entity_id', $transferIds);
+                    });
+                }
+                if (! empty($programIds)) {
+                    $q->orWhere(function ($sub) use ($programIds) {
+                        $sub->whereIn('entity_type', [TrainingProgram::class, 'TrainingProgram'])
+                            ->whereIn('entity_id', $programIds);
+                    });
+                }
+                if (! empty($classIds)) {
+                    $q->orWhere(function ($sub) use ($classIds) {
+                        $sub->whereIn('entity_type', [TrainingClass::class, 'TrainingClass'])
+                            ->whereIn('entity_id', $classIds);
+                    });
+                }
+                if (! empty($transactionIds)) {
+                    $q->orWhere(function ($sub) use ($transactionIds) {
+                        $sub->whereIn('entity_type', [FinancialTransaction::class, 'FinancialTransaction'])
+                            ->whereIn('entity_id', $transactionIds);
+                    });
+                }
+            })
+            ->orderByDesc('id')
+            ->limit(250)
+            ->get();
+
+        // Build chronological upstream-to-downstream business milestones
+        $milestones = [];
+
+        $milestones[] = [
+            'stage' => 'TNA',
+            'code' => $proposal->proposal_code,
+            'title_en' => "TNA Document Created ({$proposal->year})",
+            'title_id' => "Dokumen TNA Dibuat (Tahun {$proposal->year})",
+            'detail_en' => 'Budget projection: Rp '.number_format((float) $proposal->total_budget_requested, 0, ',', '.')." ({$proposal->items->count()} planned items)",
+            'detail_id' => 'Proyeksi anggaran: Rp '.number_format((float) $proposal->total_budget_requested, 0, ',', '.')." ({$proposal->items->count()} item rencana)",
+            'actor' => $proposal->proposer?->name ?? 'System',
+            'status' => $proposal->status,
+            'timestamp' => optional($proposal->created_at)->toIso8601String(),
+        ];
+
+        foreach ($proposal->approvalHistories as $ah) {
+            $milestones[] = [
+                'stage' => 'TNA_APPROVAL',
+                'code' => $proposal->proposal_code,
+                'title_en' => "TNA Workflow: {$ah->step_name} ({$ah->action})",
+                'title_id' => "Alur Persetujuan TNA: {$ah->step_name} ({$ah->action})",
+                'detail_en' => $ah->notes ?: 'Processed in TNA multi-approval workflow.',
+                'detail_id' => $ah->notes ?: 'Diproses dalam alur persetujuan berjenjang TNA.',
+                'actor' => $ah->approver_name ?: ($ah->approver?->name ?? 'Approver'),
+                'status' => $ah->action,
+                'timestamp' => optional($ah->action_at ?? $ah->created_at)->toIso8601String(),
+            ];
+        }
+
+        foreach ($budgetTransfers as $bt) {
+            $amtFmt = number_format((float) $bt->transfer_amount, 0, ',', '.');
+            $milestones[] = [
+                'stage' => 'BUDGET_TRANSFER',
+                'code' => $bt->transfer_code,
+                'title_en' => "Budget Transfer {$bt->source_program_name} -> {$bt->destination_program_name}",
+                'title_id' => "Transfer Anggaran {$bt->source_program_name} -> {$bt->destination_program_name}",
+                'detail_en' => "Amount: Rp {$amtFmt}".($bt->reason ? " • {$bt->reason}" : ''),
+                'detail_id' => "Nominal: Rp {$amtFmt}".($bt->reason ? " • {$bt->reason}" : ''),
+                'actor' => $bt->transferredBy?->name ?? 'Admin',
+                'status' => $bt->status ?? 'APPROVED',
+                'timestamp' => optional($bt->transferred_at ?? $bt->created_at)->toIso8601String(),
+            ];
+        }
+
+        foreach ($programs as $prog) {
+            $progAmt = number_format((float) $prog->total_budget, 0, ',', '.');
+            $milestones[] = [
+                'stage' => 'PROGRAM',
+                'code' => $prog->program_code,
+                'title_en' => "Training Program Created: {$prog->title}",
+                'title_id' => "Program Pelatihan Dibuat: {$prog->title}",
+                'detail_en' => "Budget ceiling: Rp {$progAmt} • Facilitator: ".($prog->facilitator ?: '-'),
+                'detail_id' => "Pagu anggaran: Rp {$progAmt} • Fasilitator: ".($prog->facilitator ?: '-'),
+                'actor' => $prog->creator?->name ?? 'Maker',
+                'status' => $prog->status,
+                'timestamp' => optional($prog->created_at)->toIso8601String(),
+            ];
+
+            foreach ($prog->approvalHistories as $pah) {
+                $milestones[] = [
+                    'stage' => 'PROGRAM_APPROVAL',
+                    'code' => $prog->program_code,
+                    'title_en' => "Program Authorization ({$prog->program_code}): {$pah->action}",
+                    'title_id' => "Otorisasi Program ({$prog->program_code}): {$pah->action}",
+                    'detail_en' => $pah->notes ?: $pah->step_name,
+                    'detail_id' => $pah->notes ?: $pah->step_name,
+                    'actor' => $pah->approver_name ?: ($pah->approver?->name ?? 'Approver'),
+                    'status' => $pah->action,
+                    'timestamp' => optional($pah->action_at ?? $pah->created_at)->toIso8601String(),
+                ];
+            }
+        }
+
+        foreach ($classes as $cls) {
+            $milestones[] = [
+                'stage' => 'CLASS',
+                'code' => $cls->class_code,
+                'title_en' => "Training Class Opened: {$cls->batch_name}",
+                'title_id' => "Kelas Pelatihan Dibuka: {$cls->batch_name}",
+                'detail_en' => "Method: {$cls->method} • Enrolled: {$cls->enrollments_count}/{$cls->max_quota} • PIC: ".($cls->pic_name ?: '-'),
+                'detail_id' => "Metode: {$cls->method} • Peserta: {$cls->enrollments_count}/{$cls->max_quota} • PIC: ".($cls->pic_name ?: '-'),
+                'actor' => $cls->maker?->name ?? ($cls->pic_name ?: 'Maker'),
+                'status' => $cls->dual_control_status,
+                'timestamp' => optional($cls->created_at)->toIso8601String(),
+            ];
+        }
+
+        foreach ($transactions as $trx) {
+            $trxAmt = number_format((float) $trx->amount, 0, ',', '.');
+            $milestones[] = [
+                'stage' => 'FINANCE',
+                'code' => $trx->trx_number,
+                'title_en' => "Financial Claim / Voucher: {$trx->description}",
+                'title_id' => "Klaim Biaya / Voucher: {$trx->description}",
+                'detail_en' => "Category: {$trx->category} • Amount: Rp {$trxAmt}",
+                'detail_id' => "Kategori: {$trx->category} • Nominal: Rp {$trxAmt}",
+                'actor' => $trx->maker?->name ?? 'Maker',
+                'status' => $trx->status,
+                'timestamp' => optional($trx->created_at)->toIso8601String(),
+            ];
+        }
+
+        usort($milestones, fn (array $a, array $b) => strcmp((string) ($b['timestamp'] ?? ''), (string) ($a['timestamp'] ?? '')));
+
+        $passedCount = $enrollments->where('completion_status', 'PASSED')->count();
+        $certIssuedCount = $enrollments->filter(fn ($e) => ! empty($e->certificate_number))->count();
+        $approvedTransactionsTotal = (float) $transactions->whereIn('status', ['APPROVED', 'DISBURSED'])->sum('amount');
+
+        $summary = [
+            'tna_items_count' => $proposal->items->count(),
+            'tna_budget_requested' => (float) ($proposal->total_budget_requested ?? 0),
+            'tna_budget_approved' => (float) ($proposal->total_budget_approved ?? 0),
+            'tna_realization_amount' => (float) ($proposal->realization_amount ?? 0),
+            'tna_remaining_budget' => (float) $proposal->remaining_budget,
+            'minimum_regulator_investment' => (float) ($proposal->minimum_regulator_investment ?? 0),
+            'budget_transfers_count' => $budgetTransfers->count(),
+            'budget_transferred_total' => (float) $budgetTransfers->where('status', 'APPROVED')->sum('transfer_amount'),
+            'programs_count' => $programs->count(),
+            'approved_programs_count' => $programs->where('status', 'APPROVED')->count(),
+            'programs_budget_total' => (float) $programs->sum('total_budget'),
+            'programs_realization_total' => (float) $programs->sum('realization_amount'),
+            'classes_count' => $classes->count(),
+            'approved_classes_count' => $classes->where('dual_control_status', 'APPROVED')->count(),
+            'sessions_count' => (int) $classes->sum('sessions_count'),
+            'participants_count' => $enrollments->count(),
+            'passed_participants_count' => $passedCount,
+            'certificates_issued_count' => $certIssuedCount,
+            'transactions_count' => $transactions->count(),
+            'transactions_total_amount' => (float) $transactions->sum('amount'),
+            'transactions_approved_total' => $approvedTransactionsTotal,
+            'milestones_count' => count($milestones),
+        ];
+
+        return response()->json([
+            'proposal' => $proposal,
+            'summary' => $summary,
+            'budget_transfers' => $budgetTransfers,
+            'programs' => $programs,
+            'classes' => $classes,
+            'enrollments' => $enrollments,
+            'transactions' => $transactions,
+            'milestones' => $milestones,
+            'audit_logs' => $auditLogs,
         ]);
     }
 }
