@@ -369,7 +369,7 @@ const currentTabTitle = computed(() => {
       if (tnaViewMode.value === 'years') return l('Fiscal Years & TNA Status Master', 'Master Tahun Anggaran & Status TNA')
       if (tnaViewMode.value === 'budget_transfer') return l('TNA Budget Transfer Control', 'Modul Transfer Anggaran TNA')
       return l('TNA Directory', 'Daftar TNA')
-    case 'tna-history': return l('TNA End-to-End History', 'Riwayat TNA (Hulu ke Hilir)')
+    case 'tna-history': return l('TNA History', 'Riwayat TNA')
     case 'program':
       if (programViewMode.value === 'facilitator') return l('Institutions & Facilitators', 'Lembaga & Fasilitator')
       if (programViewMode.value === 'bi_categories') return l('BI Regulatory Categories', 'Kategori Regulasi BI')
@@ -406,7 +406,7 @@ const currentTabSubtitle = computed(() => {
       if (tnaViewMode.value === 'years') return l('Manage fiscal budget years, regulatory ceilings, and active cycle statuses', 'Kelola tahun buku anggaran, batas pagu regulator, dan status periode aktif')
       if (tnaViewMode.value === 'budget_transfer') return l('Controlled budget reallocation between Approved & Open TNA training programs with non-negative remaining budget validation', 'Pemindahan pagu anggaran terkendali antar program pada TNA Approved & Open dengan validasi sisa anggaran tidak boleh minus')
       return l('Division Competency Needs Analysis & Annual Training Budget Proposals — Bank Woori Saudara', 'Perencanaan Kebutuhan Pelatihan & Usulan Anggaran Kompetensi Divisi — Bank Woori Saudara')
-    case 'tna-history': return l('Trace complete upstream-to-downstream TNA lineage across programs, classes, participants, certificates, and financial claims', 'Telusuri seluruh jejak relasi hulu ke hilir TNA mulai dari program, kelas, peserta, sertifikat, hingga klaim keuangan')
+    case 'tna-history': return l('Trace complete TNA lineage across programs, classes, participants, certificates, and financial claims', 'Telusuri seluruh jejak relasi TNA mulai dari program, kelas, peserta, sertifikat, hingga klaim keuangan')
     case 'program':
       if (programViewMode.value === 'facilitator') return l('Manage training partner institutions, external vendors, and internal instructors', 'Kelola basis data mitra lembaga pelatihan, vendor eksternal, institusi, dan instruktur')
       if (programViewMode.value === 'bi_categories') return l('Manage Bank Indonesia regulatory compliance classifications', 'Kelola klasifikasi kepatuhan regulasi Bank Indonesia')

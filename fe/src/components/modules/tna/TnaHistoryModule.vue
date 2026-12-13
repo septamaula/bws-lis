@@ -145,7 +145,7 @@ function stageBadgeMeta(stage) {
     case 'TNA':
     case 'TNA_APPROVAL':
       return {
-        label: l('Upstream • TNA', 'Hulu • TNA'),
+        label: l('TNA', 'TNA'),
         cls: 'bg-sky-50 text-[#0067AC] border-sky-200'
       }
     case 'BUDGET_TRANSFER':
@@ -166,7 +166,7 @@ function stageBadgeMeta(stage) {
       }
     case 'FINANCE':
       return {
-        label: l('Downstream • Finance', 'Hilir • Keuangan'),
+        label: l('Finance', 'Keuangan'),
         cls: 'bg-amber-50 text-amber-800 border-amber-200'
       }
     default:
@@ -609,7 +609,7 @@ async function handleExportCsv() {
   await ensureFullHistoryLoaded()
   const rows = buildFlattenedLineageRows()
   const headers = [
-    l('Lineage Stage', 'Tahapan Hulu-Hilir'),
+    l('Stage', 'Tahapan'),
     l('Reference Code', 'Kode Referensi'),
     l('Parent Code', 'Kode Induk'),
     l('Title / Description', 'Judul / Uraian'),
@@ -663,7 +663,7 @@ async function handleExportExcel() {
 
     // Sheet 1: Executive Summary
     const summaryRows = [
-      [l('BWS LIS — TNA END-TO-END LINEAGE & HISTORY REPORT', 'BWS LIS — LAPORAN RIWAYAT TNA HULU KE HILIR')],
+      [l('BWS LIS — TNA HISTORY & EXECUTION REPORT', 'BWS LIS — LAPORAN RIWAYAT TNA')],
       [l('Exported At', 'Waktu Ekspor'), formatDateTime(new Date().toISOString())],
       [],
       [l('TNA Code', 'Kode TNA'), p.proposal_code],
@@ -941,7 +941,7 @@ async function handleExportPdf() {
   <div class="header">
     <div>
       <div class="brand">BANK WOORI SAUDARA — LEARNING INTEGRATED SYSTEM (LIS)</div>
-      <div class="subtitle">${escapeHtml(l('TNA END-TO-END LINEAGE & EXECUTION HISTORY REPORT', 'LAPORAN RIWAYAT TNA HULU KE HILIR'))}</div>
+      <div class="subtitle">${escapeHtml(l('TNA EXECUTION & LINEAGE HISTORY REPORT', 'LAPORAN RIWAYAT TNA'))}</div>
     </div>
     <div class="meta">
       <div><strong>${escapeHtml(p.proposal_code)}</strong> • ${escapeHtml(l('Fiscal Year', 'Tahun Anggaran'))} ${escapeHtml(p.year)}</div>
@@ -1045,7 +1045,7 @@ async function handleExportPdf() {
 
   <div class="footer">
     <span>Bank Woori Saudara — Human Capital Learning &amp; Development</span>
-    <span>${escapeHtml(p.proposal_code)} • ${escapeHtml(l('End-to-End Lineage Report', 'Laporan Riwayat Hulu ke Hilir'))}</span>
+    <span>${escapeHtml(p.proposal_code)} • ${escapeHtml(l('TNA History Report', 'Laporan Riwayat TNA'))}</span>
   </div>
 </body>
 </html>`
@@ -1073,7 +1073,7 @@ async function handleExportPdf() {
           </div>
           <div>
             <h2 class="text-base font-extrabold text-[#002855]">
-              {{ $l('TNA End-to-End Lineage & History', 'Riwayat TNA Hulu ke Hilir') }}
+              {{ $l('TNA History & Lineage', 'Riwayat TNA') }}
             </h2>
             <p class="text-xs text-gray-500 mt-0.5">
               {{ $l(
@@ -1167,7 +1167,7 @@ async function handleExportPdf() {
         <Compass class="w-7 h-7" />
       </div>
       <h3 class="text-sm font-extrabold text-[#002855]">
-        {{ $l('Select a TNA Document Above to View End-to-End History', 'Pilih Dokumen TNA di Atas untuk Melihat Riwayat Hulu ke Hilir') }}
+        {{ $l('Select a TNA Document Above to View History', 'Pilih Dokumen TNA di Atas untuk Melihat Riwayat') }}
       </h3>
       <p class="text-xs text-gray-500 max-w-lg mx-auto leading-relaxed">
         {{ $l(
@@ -1184,7 +1184,7 @@ async function handleExportPdf() {
     >
       <div class="inline-block animate-spin w-8 h-8 border-4 border-[#0067AC] border-t-transparent rounded-full"></div>
       <p class="text-xs font-semibold text-gray-500">
-        {{ $l('Tracing upstream-to-downstream TNA lineage...', 'Menelusuri riwayat TNA dari hulu ke hilir...') }}
+        {{ $l('Loading TNA history...', 'Memuat riwayat TNA...') }}
       </p>
     </div>
 
@@ -1269,7 +1269,7 @@ async function handleExportPdf() {
           :class="activeSubTab === 'lineage' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:bg-gray-100'"
         >
           <Layers class="w-3.5 h-3.5" />
-          <span>{{ $l('End-to-End Lineage Tree', 'Pohon Relasi Hulu ke Hilir') }}</span>
+          <span>{{ $l('Lineage Tree', 'Pohon Relasi TNA') }}</span>
         </button>
         <button
           type="button"
@@ -1324,7 +1324,7 @@ async function handleExportPdf() {
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-gray-100">
             <div>
               <h3 class="text-sm font-extrabold text-[#002855]">
-                {{ $l('Upstream-to-Downstream Execution Hierarchy', 'Hierarki Eksekusi Hulu ke Hilir (TNA → Program → Kelas → Peserta & Biaya)') }}
+                {{ $l('TNA Execution Hierarchy', 'Hierarki Eksekusi (TNA → Program → Kelas → Peserta & Biaya)') }}
               </h3>
               <p class="text-[11px] text-gray-500">
                 {{ $l('Click any program card to expand its child classes, assigned PICs, enrolled participants, and financial vouchers.', 'Klik kartu program untuk membuka daftar kelas, PIC kelas, peserta terdaftar, serta klaim biaya di bawahnya.') }}
@@ -1781,7 +1781,7 @@ async function handleExportPdf() {
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
           <div>
             <h3 class="text-sm font-extrabold text-[#002855]">
-              {{ $l('End-to-End Chronological Activity Log', 'Kronologi Riwayat Pembuatan & Otorisasi Hulu ke Hilir') }}
+              {{ $l('Chronological Activity Log', 'Kronologi Riwayat Pembuatan & Otorisasi') }}
             </h3>
             <p class="text-[11px] text-gray-500">
               {{ $l('Ordered from newest to oldest across TNA, budget transfers, programs, classes, and financial vouchers.', 'Diurutkan dari aktivitas terbaru hingga awal pembuatan TNA.') }}
