@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, watch, defineAsyncComponent } from 'vue'
 import {
   History,
   Compass,
@@ -28,7 +28,7 @@ import {
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
 import AppSearchableSelect from '@/components/AppSearchableSelect.vue'
-import DataTable from '@/components/DataTable.vue'
+const DataTable = defineAsyncComponent(() => import('@/components/DataTable.vue'))
 
 const { l, locale } = useI18n()
 
@@ -43,13 +43,18 @@ const emit = defineEmits(['open-tna-detail', 'open-program-detail', 'open-class-
 
 const optionsLoading = ref(false)
 const historyLoading = ref(false)
+const sectionLoading = ref('')
 const exportingExcel = ref(false)
+const exportingFullData = ref(false)
 const errorMessage = ref('')
 
 const tnaOptionsRaw = ref([])
 const selectedTnaId = ref(props.initialProposalId ? Number(props.initialProposalId) : '')
 
 const historyData = ref(null)
+const loadedSections = ref(new Set())
+const loadedProgramNodes = ref(new Set())
+const loadingProgramNodes = ref(new Set())
 const activeSubTab = ref('lineage')
 const stageFilter = ref('ALL')
 const expandedProgramIds = ref(new Set())
@@ -184,6 +189,13 @@ async function fetchTnaOptions() {
   }
 }
 
+function mergeById(existingList, incomingList) {
+  const map = new Map()
+  ;(existingList || []).forEach(item => map.set(item.id, item))
+  ;(incomingList || []).forEach(item => map.set(item.id, item))
+  return Array.from(map.values())
+}
+
 async function loadTnaHistory(idToLoad = selectedTnaId.value) {
   const numId = Number(idToLoad)
   if (!numId) {
@@ -192,17 +204,125 @@ async function loadTnaHistory(idToLoad = selectedTnaId.value) {
   }
   historyLoading.value = true
   errorMessage.value = ''
+  loadedSections.value = new Set(['overview', 'programs'])
+  loadedProgramNodes.value = new Set()
+  loadingProgramNodes.value = new Set()
+  expandedProgramIds.value = new Set()
+  activeSubTab.value = 'lineage'
+
   try {
-    const { data } = await apiClient.get(`/tna/${numId}/history`)
-    historyData.value = data
-    const progIds = (data.programs || []).slice(0, 5).map(p => p.id)
-    expandedProgramIds.value = new Set(progIds)
+    const { data } = await apiClient.get(`/tna/${numId}/history`, {
+      params: { section: 'overview' }
+    })
+    historyData.value = {
+      proposal: data.proposal,
+      summary: data.summary || {},
+      programs: data.programs || [],
+      classes: [],
+      enrollments: [],
+      budget_transfers: [],
+      transactions: [],
+      milestones: []
+    }
     emit('select-tna', numId)
   } catch (err) {
     historyData.value = null
     errorMessage.value = err.response?.data?.message || l('Failed to fetch TNA history data.', 'Gagal memuat data riwayat TNA.')
   } finally {
     historyLoading.value = false
+  }
+}
+
+async function ensureSectionLoaded(sectionName) {
+  const numId = Number(selectedTnaId.value)
+  if (!numId || !historyData.value) return
+  if (loadedSections.value.has(sectionName) || loadedSections.value.has('all')) return
+
+  sectionLoading.value = sectionName
+  try {
+    const { data } = await apiClient.get(`/tna/${numId}/history`, {
+      params: { section: sectionName }
+    })
+    if (data.classes) {
+      historyData.value.classes = data.classes
+    }
+    if (data.enrollments) {
+      historyData.value.enrollments = data.enrollments
+    }
+    if (data.budget_transfers) {
+      historyData.value.budget_transfers = data.budget_transfers
+    }
+    if (data.transactions) {
+      historyData.value.transactions = data.transactions
+    }
+    if (data.milestones) {
+      historyData.value.milestones = data.milestones
+    }
+    const nextSections = new Set(loadedSections.value)
+    nextSections.add(sectionName)
+    loadedSections.value = nextSections
+  } catch (err) {
+    errorMessage.value = err.response?.data?.message || l('Failed to load section data.', 'Gagal memuat data bagian ini.')
+  } finally {
+    if (sectionLoading.value === sectionName) {
+      sectionLoading.value = ''
+    }
+  }
+}
+
+async function ensureProgramNodeLoaded(progId) {
+  const numId = Number(selectedTnaId.value)
+  if (!numId || !historyData.value) return
+  if (loadedProgramNodes.value.has(progId) || loadedSections.value.has('all')) return
+
+  const nextLoading = new Set(loadingProgramNodes.value)
+  nextLoading.add(progId)
+  loadingProgramNodes.value = nextLoading
+
+  try {
+    const { data } = await apiClient.get(`/tna/${numId}/history`, {
+      params: { section: 'program_node', program_id: progId }
+    })
+    historyData.value.classes = mergeById(historyData.value.classes, data.classes || [])
+    historyData.value.enrollments = mergeById(historyData.value.enrollments, data.enrollments || [])
+    historyData.value.transactions = mergeById(historyData.value.transactions, data.transactions || [])
+
+    const nextLoaded = new Set(loadedProgramNodes.value)
+    nextLoaded.add(progId)
+    loadedProgramNodes.value = nextLoaded
+  } catch (err) {
+    console.error('Failed to lazy-load program node:', err)
+  } finally {
+    const afterLoading = new Set(loadingProgramNodes.value)
+    afterLoading.delete(progId)
+    loadingProgramNodes.value = afterLoading
+  }
+}
+
+async function ensureFullHistoryLoaded() {
+  const numId = Number(selectedTnaId.value)
+  if (!numId || !historyData.value) return
+  if (loadedSections.value.has('all')) return
+
+  exportingFullData.value = true
+  try {
+    const { data } = await apiClient.get(`/tna/${numId}/history`, {
+      params: { section: 'all' }
+    })
+    historyData.value = {
+      proposal: data.proposal || historyData.value.proposal,
+      summary: data.summary || historyData.value.summary,
+      programs: data.programs || historyData.value.programs,
+      classes: data.classes || [],
+      enrollments: data.enrollments || [],
+      budget_transfers: data.budget_transfers || [],
+      transactions: data.transactions || [],
+      milestones: data.milestones || []
+    }
+    loadedSections.value = new Set(['overview', 'programs', 'classes', 'participants', 'finance', 'timeline', 'all'])
+    loadedProgramNodes.value = new Set((historyData.value.programs || []).map(p => p.id))
+  } finally {
+    exportingFullData.value = false
   }
 }
 
@@ -219,27 +339,38 @@ function onSelectTnaChange(val) {
 function clearSelection() {
   selectedTnaId.value = ''
   historyData.value = null
+  loadedSections.value = new Set()
+  loadedProgramNodes.value = new Set()
   errorMessage.value = ''
   emit('select-tna', null)
 }
 
-function toggleExpandProgram(progId) {
+async function toggleExpandProgram(progId) {
   const next = new Set(expandedProgramIds.value)
   if (next.has(progId)) {
     next.delete(progId)
+    expandedProgramIds.value = next
   } else {
     next.add(progId)
+    expandedProgramIds.value = next
+    await ensureProgramNodeLoaded(progId)
   }
-  expandedProgramIds.value = next
 }
 
-function expandAllPrograms() {
+async function expandAllPrograms() {
+  await ensureFullHistoryLoaded()
   expandedProgramIds.value = new Set((historyData.value?.programs || []).map(p => p.id))
 }
 
 function collapseAllPrograms() {
   expandedProgramIds.value = new Set()
 }
+
+watch(activeSubTab, (tab) => {
+  if (['classes', 'participants', 'finance', 'timeline'].includes(tab)) {
+    ensureSectionLoaded(tab)
+  }
+})
 
 watch(() => props.initialProposalId, (newVal) => {
   const parsed = newVal ? Number(newVal) : ''
@@ -473,8 +604,9 @@ function buildFlattenedLineageRows() {
   return rows
 }
 
-function handleExportCsv() {
+async function handleExportCsv() {
   if (!proposal.value) return
+  await ensureFullHistoryLoaded()
   const rows = buildFlattenedLineageRows()
   const headers = [
     l('Lineage Stage', 'Tahapan Hulu-Hilir'),
@@ -523,6 +655,7 @@ async function handleExportExcel() {
   if (!proposal.value) return
   exportingExcel.value = true
   try {
+    await ensureFullHistoryLoaded()
     const XLSX = await import('xlsx')
     const wb = XLSX.utils.book_new()
     const p = proposal.value
@@ -699,8 +832,9 @@ function escapeHtml(val) {
     .replace(/"/g, '&quot;')
 }
 
-function handleExportPdf() {
+async function handleExportPdf() {
   if (!proposal.value) return
+  await ensureFullHistoryLoaded()
   const p = proposal.value
   const s = summary.value
 
@@ -1153,7 +1287,7 @@ function handleExportPdf() {
           :class="activeSubTab === 'classes' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:bg-gray-100'"
         >
           <GraduationCap class="w-3.5 h-3.5" />
-          <span>{{ $l('Classes & PICs', 'Kelas & PIC') }} ({{ classes.length }})</span>
+          <span>{{ $l('Classes & PICs', 'Kelas & PIC') }} ({{ summary.classes_count ?? classes.length }})</span>
         </button>
         <button
           type="button"
@@ -1162,7 +1296,7 @@ function handleExportPdf() {
           :class="activeSubTab === 'participants' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:bg-gray-100'"
         >
           <Users class="w-3.5 h-3.5" />
-          <span>{{ $l('Participants & Certificates', 'Peserta & Sertifikat') }} ({{ enrollments.length }})</span>
+          <span>{{ $l('Participants & Certificates', 'Peserta & Sertifikat') }} ({{ summary.participants_count ?? enrollments.length }})</span>
         </button>
         <button
           type="button"
@@ -1171,7 +1305,7 @@ function handleExportPdf() {
           :class="activeSubTab === 'finance' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:bg-gray-100'"
         >
           <Wallet class="w-3.5 h-3.5" />
-          <span>{{ $l('Transfers & Claims', 'Transfer & Klaim') }} ({{ budgetTransfers.length + transactions.length }})</span>
+          <span>{{ $l('Transfers & Claims', 'Transfer & Klaim') }} ({{ (summary.budget_transfers_count ?? budgetTransfers.length) + (summary.transactions_count ?? transactions.length) }})</span>
         </button>
         <button
           type="button"
@@ -1180,7 +1314,7 @@ function handleExportPdf() {
           :class="activeSubTab === 'timeline' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:bg-gray-100'"
         >
           <Clock class="w-3.5 h-3.5" />
-          <span>{{ $l('Chronological History', 'Kronologi Riwayat') }} ({{ milestones.length }})</span>
+          <span>{{ $l('Chronological History', 'Kronologi Riwayat') }}<template v-if="milestones.length"> ({{ milestones.length }})</template></span>
         </button>
       </div>
 
@@ -1254,7 +1388,7 @@ function handleExportPdf() {
                     </p>
                   </div>
                   <span class="px-2.5 py-1 rounded-xl bg-[#EBF4FC] text-[#0067AC] font-bold text-[11px]">
-                    {{ (classesByProgramId[prog.id] || []).length }} {{ $l('Classes', 'Kelas') }}
+                    {{ prog.classes_count ?? (classesByProgramId[prog.id] || []).length }} {{ $l('Classes', 'Kelas') }}
                   </span>
                   <button
                     type="button"
@@ -1269,7 +1403,11 @@ function handleExportPdf() {
 
               <!-- Expanded Children: Classes -> Participants + Program Claims -->
               <div v-if="expandedProgramIds.has(prog.id)" class="p-4 border-t border-gray-200 space-y-3 pl-6 sm:pl-10">
-                <div v-if="!(classesByProgramId[prog.id] || []).length" class="text-xs text-gray-400 italic py-2">
+                <div v-if="loadingProgramNodes.has(prog.id)" class="py-4 flex items-center gap-2 text-xs text-[#0067AC] font-semibold">
+                  <RefreshCw class="w-3.5 h-3.5 animate-spin" />
+                  <span>{{ $l('Loading classes & participants...', 'Memuat data kelas & peserta...') }}</span>
+                </div>
+                <div v-else-if="!(classesByProgramId[prog.id] || []).length" class="text-xs text-gray-400 italic py-2">
                   {{ $l('No class batches opened under this program yet.', 'Belum ada angkatan kelas yang dibuka pada program ini.') }}
                 </div>
 
@@ -1433,7 +1571,12 @@ function handleExportPdf() {
 
       <!-- TAB 3: CLASSES & PIC TABLE -->
       <div v-else-if="activeSubTab === 'classes'">
+        <div v-if="sectionLoading === 'classes'" class="bg-white rounded-3xl p-10 border border-gray-100 text-center space-y-2">
+          <div class="inline-block animate-spin w-6 h-6 border-4 border-[#0067AC] border-t-transparent rounded-full"></div>
+          <p class="text-xs text-gray-500 font-semibold">{{ $l('Loading class batches...', 'Memuat daftar kelas...') }}</p>
+        </div>
         <DataTable
+          v-else
           :data="classRows"
           :columns="classColumns"
           :show-selection="false"
@@ -1481,7 +1624,12 @@ function handleExportPdf() {
 
       <!-- TAB 4: PARTICIPANTS & CERTIFICATES TABLE -->
       <div v-else-if="activeSubTab === 'participants'">
+        <div v-if="sectionLoading === 'participants'" class="bg-white rounded-3xl p-10 border border-gray-100 text-center space-y-2">
+          <div class="inline-block animate-spin w-6 h-6 border-4 border-[#0067AC] border-t-transparent rounded-full"></div>
+          <p class="text-xs text-gray-500 font-semibold">{{ $l('Loading participants & certificates...', 'Memuat daftar peserta & e-sertifikat...') }}</p>
+        </div>
         <DataTable
+          v-else
           :data="participantRows"
           :columns="participantColumns"
           :show-selection="false"
@@ -1521,6 +1669,11 @@ function handleExportPdf() {
 
       <!-- TAB 5: BUDGET TRANSFERS & FINANCIAL CLAIMS -->
       <div v-else-if="activeSubTab === 'finance'" class="space-y-6">
+        <div v-if="sectionLoading === 'finance'" class="bg-white rounded-3xl p-10 border border-gray-100 text-center space-y-2">
+          <div class="inline-block animate-spin w-6 h-6 border-4 border-[#0067AC] border-t-transparent rounded-full"></div>
+          <p class="text-xs text-gray-500 font-semibold">{{ $l('Loading budget transfers & claims...', 'Memuat data transfer anggaran & klaim biaya...') }}</p>
+        </div>
+        <template v-else>
         <!-- Budget Transfers Card -->
         <div class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs space-y-4">
           <div class="flex items-center gap-2">
@@ -1615,10 +1768,16 @@ function handleExportPdf() {
             </table>
           </div>
         </div>
+        </template>
       </div>
 
       <!-- TAB 6: CHRONOLOGICAL HISTORY TIMELINE -->
       <div v-else-if="activeSubTab === 'timeline'" class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs space-y-4">
+        <div v-if="sectionLoading === 'timeline'" class="py-10 text-center space-y-2">
+          <div class="inline-block animate-spin w-6 h-6 border-4 border-[#0067AC] border-t-transparent rounded-full"></div>
+          <p class="text-xs text-gray-500 font-semibold">{{ $l('Building chronological history...', 'Menyusun kronologi riwayat...') }}</p>
+        </div>
+        <template v-else>
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
           <div>
             <h3 class="text-sm font-extrabold text-[#002855]">
@@ -1685,6 +1844,7 @@ function handleExportPdf() {
             </p>
           </div>
         </div>
+        </template>
       </div>
     </template>
   </div>

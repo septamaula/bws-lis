@@ -1,10 +1,10 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch, defineAsyncComponent } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
 import { useConfirm } from '@/composables/useConfirm'
-import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
+const AuditTrailPanel = defineAsyncComponent(() => import('@/components/AuditTrailPanel.vue'))
 import {
   Users,
   ShieldCheck,
@@ -587,12 +587,26 @@ function getRoleBadgeClass(level) {
   return 'bg-[#EBF4FC] text-[#0067AC]'
 }
 
+const karyawanLoaded = ref(false)
+const matrixLoaded = ref(false)
+
+async function ensureSubTabData(tab) {
+  if (tab === 'karyawan' && !karyawanLoaded.value) {
+    karyawanLoaded.value = true
+    await fetchKaryawanList()
+  } else if (tab === 'matrix' && !matrixLoaded.value) {
+    matrixLoaded.value = true
+    await loadLevelPermissions(selectedLevel.value?.level_id || 1)
+  }
+}
+
+watch(activeSubTab, (tab) => {
+  ensureSubTabData(tab)
+})
+
 onMounted(async () => {
-  await Promise.all([
-    fetchRbacData(),
-    fetchKaryawanList()
-  ])
-  await loadLevelPermissions(1)
+  await fetchRbacData()
+  await ensureSubTabData(activeSubTab.value)
 })
 </script>
 

@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, defineAsyncComponent } from 'vue'
 import {
   ArrowLeft,
   Calendar,
@@ -37,11 +37,10 @@ import {
   Eye,
   FileText
 } from 'lucide-vue-next'
-import * as XLSX from 'xlsx'
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
-import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
+const AuditTrailPanel = defineAsyncComponent(() => import('@/components/AuditTrailPanel.vue'))
 import { useConfirm } from '@/composables/useConfirm'
 
 const { l, t, locale } = useI18n()
@@ -556,7 +555,8 @@ function normalizeAttendanceStatus(raw) {
   return ''
 }
 
-function downloadAttendanceTemplate(format = 'xlsx') {
+async function downloadAttendanceTemplate(format = 'xlsx') {
+  const XLSX = await import('xlsx')
   const c = trainingClass.value
   const classCode = c?.class_code || 'CLS-2026-001'
   const sessionNum = currentSession.value?.session_number || 1
@@ -616,8 +616,9 @@ function handleAttendanceFileChange(event) {
   attendanceImportUnmatched.value = []
 
   const reader = new FileReader()
-  reader.onload = (e) => {
+  reader.onload = async (e) => {
     try {
+      const XLSX = await import('xlsx')
       const data = new Uint8Array(e.target.result)
       const wb = XLSX.read(data, { type: 'array' })
       const sheetName = wb.SheetNames.find(n => n.toLowerCase().includes('attendance')) || wb.SheetNames[0]
@@ -736,7 +737,8 @@ function openExcelImportModal() {
   showExcelImportModal.value = true
 }
 
-function downloadLdPartTemplate() {
+async function downloadLdPartTemplate() {
+  const XLSX = await import('xlsx')
   const c = trainingClass.value
   const classCode = c?.class_code || 'CLS-2026-001'
   const trainingTitle = c?.program?.title || 'Banking Training Program'
@@ -809,7 +811,8 @@ function downloadLdPartTemplate() {
   XLSX.writeFile(wb, `LD_Part_${classCode}.xlsx`)
 }
 
-function downloadLdPartCsvTemplate() {
+async function downloadLdPartCsvTemplate() {
+  const XLSX = await import('xlsx')
   const c = trainingClass.value
   const classCode = c?.class_code || 'CLS-2026-001'
   const trainingTitle = c?.program?.title || 'Banking Training Program'
@@ -856,6 +859,7 @@ async function handleExcelFileUpload(event) {
   isPreviewingExcel.value = true
 
   try {
+    const XLSX = await import('xlsx')
     const buffer = await file.arrayBuffer()
     const wb = XLSX.read(buffer, { type: 'array' })
     const preferredSheet = wb.SheetNames.find(n => n.toLowerCase().includes('ld part')) || wb.SheetNames[0]

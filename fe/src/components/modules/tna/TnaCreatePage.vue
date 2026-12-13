@@ -23,7 +23,6 @@ import {
   Download,
   Upload
 } from 'lucide-vue-next'
-import * as XLSX from 'xlsx'
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
@@ -157,7 +156,8 @@ function parseSpreadsheetAmount(raw) {
   return Number(cleaned.replace(/,/g, '')) || 0
 }
 
-function downloadTemplate() {
+async function downloadTemplate() {
+  const XLSX = await import('xlsx')
   const wsData = [
     [
       l('No', 'No'),
@@ -196,7 +196,8 @@ function downloadTemplate() {
   XLSX.writeFile(wb, l('BWS_TNA_Program_Proposal_Template.xlsx', 'Template_Usulan_Program_TNA_BWS.xlsx'))
 }
 
-function downloadCsvTemplate() {
+async function downloadCsvTemplate() {
+  const XLSX = await import('xlsx')
   const wsData = [
     [
       l('No', 'No'),
@@ -241,6 +242,7 @@ async function processExcelFile(file) {
   isParsingExcel.value = true
 
   try {
+    const XLSX = await import('xlsx')
     const data = await file.arrayBuffer()
     const wb = XLSX.read(data, { type: 'array' })
 

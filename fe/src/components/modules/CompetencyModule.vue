@@ -1,15 +1,15 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, defineAsyncComponent } from 'vue'
 import {
   LayoutDashboard,
   BookOpen,
   Users,
   Award
 } from 'lucide-vue-next'
-import CompetencyDashboardTab from './competency/CompetencyDashboardTab.vue'
-import CompetencyDictionaryTab from './competency/CompetencyDictionaryTab.vue'
-import CompetencyEmployeeTab from './competency/CompetencyEmployeeTab.vue'
-import CompetencyMasterModule from './CompetencyMasterModule.vue'
+const CompetencyDashboardTab = defineAsyncComponent(() => import('./competency/CompetencyDashboardTab.vue'))
+const CompetencyDictionaryTab = defineAsyncComponent(() => import('./competency/CompetencyDictionaryTab.vue'))
+const CompetencyEmployeeTab = defineAsyncComponent(() => import('./competency/CompetencyEmployeeTab.vue'))
+const CompetencyMasterModule = defineAsyncComponent(() => import('./CompetencyMasterModule.vue'))
 import { useI18n } from '@/i18n'
 
 const { l } = useI18n()

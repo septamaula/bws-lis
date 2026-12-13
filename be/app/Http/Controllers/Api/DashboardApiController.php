@@ -23,8 +23,10 @@ class DashboardApiController extends Controller
 {
     public function __construct(private readonly ParticipantScoringService $scoring) {}
 
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
+        $summaryOnly = $request->boolean('summary');
+
         $totalBudgetApproved = TnaProposal::where('status', 'APPROVED')->sum('total_budget_approved');
         $totalBudgetDisbursed = FinancialTransaction::whereIn('status', ['APPROVED', 'DISBURSED'])->sum('amount');
         $budgetUtilizationPct = $totalBudgetApproved > 0 ? round(($totalBudgetDisbursed / $totalBudgetApproved) * 100, 1) : 0;
@@ -39,32 +41,50 @@ class DashboardApiController extends Controller
         $pendingTnaCount = TnaProposal::whereIn('status', ['SUBMITTED', 'CHECKER_REVIEW', 'APPROVER_REVIEW'])->count();
         $pendingCheckerApprovals = $pendingClassesCount + $pendingFinancialsCount + $pendingTnaCount;
 
-        $tnaProposals = TnaProposal::with(['items', 'proposer', 'approver', 'approvalHistories'])
-            ->orderByDesc('year')
-            ->get();
+        if ($summaryOnly) {
+            $tnaProposals = TnaProposal::whereIn('status', ['SUBMITTED', 'CHECKER_REVIEW', 'APPROVER_REVIEW', 'REVISION'])
+                ->get(['id', 'proposal_code', 'year', 'status'])
+                ->each->setAppends([]);
 
-        $trainingPrograms = TrainingProgram::with('creator')
-            ->withCount('classes')
-            ->orderBy('title')
-            ->get();
+            $trainingClasses = TrainingClass::where('dual_control_status', 'PENDING_CHECKER')
+                ->get(['id', 'class_code', 'dual_control_status'])
+                ->each->setAppends([]);
 
-        $trainingClasses = TrainingClass::with(['program', 'facilitator', 'maker', 'checker'])
-            ->withCount('enrollments')
-            ->orderByDesc('id')
-            ->get();
+            $financials = FinancialTransaction::where('status', 'PENDING_APPROVAL')
+                ->get(['id', 'trx_number', 'status']);
 
-        $enrollments = ClassEnrollment::with(['trainingClass.program', 'user'])
-            ->orderByDesc('id')
-            ->get();
+            $trainingPrograms = [];
+            $enrollments = [];
+            $auditLogs = [];
+        } else {
+            $tnaProposals = TnaProposal::with(['items', 'proposer', 'approver', 'approvalHistories'])
+                ->orderByDesc('year')
+                ->get();
 
-        $financials = FinancialTransaction::with(['trainingProgram', 'trainingClass.program', 'enrollment', 'maker', 'checker'])
-            ->orderByDesc('id')
-            ->get();
+            $trainingPrograms = TrainingProgram::with('creator')
+                ->withCount('classes')
+                ->orderBy('title')
+                ->get();
 
-        $auditLogs = AuditLog::with('user')
-            ->orderByDesc('id')
-            ->limit(50)
-            ->get();
+            $trainingClasses = TrainingClass::with(['program', 'facilitator', 'maker', 'checker'])
+                ->withCount('enrollments')
+                ->orderByDesc('id')
+                ->get()
+                ->each->setAppends([]);
+
+            $enrollments = ClassEnrollment::with(['trainingClass.program', 'user'])
+                ->orderByDesc('id')
+                ->get();
+
+            $financials = FinancialTransaction::with(['trainingProgram', 'trainingClass.program', 'enrollment', 'maker', 'checker'])
+                ->orderByDesc('id')
+                ->get();
+
+            $auditLogs = AuditLog::with('user')
+                ->orderByDesc('id')
+                ->limit(50)
+                ->get();
+        }
 
         $availableRoles = [
             'Super Admin',
@@ -77,10 +97,11 @@ class DashboardApiController extends Controller
             'Executive',
         ];
 
-        $activeYear = FiscalYear::where('is_active', true)->first(['id', 'year', 'status', 'is_active']);
+        $activeYear = FiscalYear::where('is_active', true)->value('year');
 
         return response()->json([
             'active_year' => $activeYear,
+            'summary_only' => $summaryOnly,
             'kpis' => [
                 'total_budget_approved' => (float) $totalBudgetApproved,
                 'total_budget_disbursed' => (float) $totalBudgetDisbursed,

@@ -35,7 +35,6 @@ import {
   Presentation,
   X
 } from 'lucide-vue-next'
-import * as XLSX from 'xlsx'
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import SubpageHeader from '@/components/SubpageHeader.vue'
@@ -688,7 +687,8 @@ function buildParticipantTemplateRows() {
   ]
 }
 
-function downloadParticipantXlsxTemplate() {
+async function downloadParticipantXlsxTemplate() {
+  const XLSX = await import('xlsx')
   const rows = buildParticipantTemplateRows()
   const ws = XLSX.utils.aoa_to_sheet(rows)
   ws['!cols'] = [{ wch: 18 }, { wch: 28 }, { wch: 26 }, { wch: 22 }, { wch: 24 }]
@@ -697,7 +697,8 @@ function downloadParticipantXlsxTemplate() {
   XLSX.writeFile(wb, l('BWS_Class_Participants_Template.xlsx', 'Templat_Peserta_Kelas_BWS.xlsx'))
 }
 
-function downloadParticipantCsvTemplate() {
+async function downloadParticipantCsvTemplate() {
+  const XLSX = await import('xlsx')
   const rows = buildParticipantTemplateRows()
   const ws = XLSX.utils.aoa_to_sheet(rows)
   const csvContent = XLSX.utils.sheet_to_csv(ws)
@@ -723,6 +724,7 @@ async function processParticipantImportFile(file) {
   participantImportParsed.value = []
 
   try {
+    const XLSX = await import('xlsx')
     const buffer = await file.arrayBuffer()
     const wb = XLSX.read(buffer, { type: 'array' })
     const sheet = wb.Sheets[wb.SheetNames[0]]

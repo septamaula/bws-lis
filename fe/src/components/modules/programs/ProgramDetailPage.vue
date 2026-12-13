@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, defineAsyncComponent } from 'vue'
 import {
   ArrowLeft,
   ChevronRight,
@@ -33,9 +33,9 @@ import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
 import { useConfirm } from '@/composables/useConfirm'
-import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
-import ProgramClassTab from './ProgramClassTab.vue'
-import ProgramEmployeeBudgetTab from './ProgramEmployeeBudgetTab.vue'
+const AuditTrailPanel = defineAsyncComponent(() => import('@/components/AuditTrailPanel.vue'))
+const ProgramClassTab = defineAsyncComponent(() => import('./ProgramClassTab.vue'))
+const ProgramEmployeeBudgetTab = defineAsyncComponent(() => import('./ProgramEmployeeBudgetTab.vue'))
 
 const { l, locale } = useI18n()
 const { confirmAction } = useConfirm()

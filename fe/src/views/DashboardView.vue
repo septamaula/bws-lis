@@ -237,19 +237,26 @@ watch(() => route.fullPath, () => {
   syncStateFromRoute()
 }, { immediate: true })
 
+const DASHBOARD_FED_TABS = new Set(['dashboard', 'participants', 'task', 'transaction', 'certification', 'reporting'])
+const fullDashboardLoaded = ref(false)
+
 watch(activeTab, (newTab, oldTab) => {
-  if (isSyncingFromRoute) return
-  if (oldTab === 'tna' && newTab !== 'tna') {
-    tnaViewMode.value = 'list'
+  if (!isSyncingFromRoute) {
+    if (oldTab === 'tna' && newTab !== 'tna') {
+      tnaViewMode.value = 'list'
+    }
+    if (oldTab === 'program' && newTab !== 'program') {
+      programViewMode.value = 'list'
+    }
+    if (oldTab === 'class' && newTab !== 'class') {
+      classViewMode.value = 'list'
+    }
+    if (newTab === 'rbac' && ['categories', 'years'].includes(rbacSubTab.value)) {
+      rbacSubTab.value = 'users'
+    }
   }
-  if (oldTab === 'program' && newTab !== 'program') {
-    programViewMode.value = 'list'
-  }
-  if (oldTab === 'class' && newTab !== 'class') {
-    classViewMode.value = 'list'
-  }
-  if (newTab === 'rbac' && ['categories', 'years'].includes(rbacSubTab.value)) {
-    rbacSubTab.value = 'users'
+  if (DASHBOARD_FED_TABS.has(newTab) && !fullDashboardLoaded.value) {
+    fetchDashboard({ summaryOnly: false })
   }
 })
 
@@ -440,26 +447,36 @@ async function handleDownloadAuditCsv() {
   }
 }
 
-async function fetchDashboard() {
+async function fetchDashboard(options = {}) {
+  const summaryOnly = Boolean(options.summaryOnly)
   loading.value = true
   try {
-    const { data } = await apiClient.get('/dashboard')
+    const { data } = await apiClient.get('/dashboard', {
+      params: summaryOnly ? { summary: 1 } : {}
+    })
     kpis.value = data.kpis
-    tnaProposals.value = data.tnaProposals
-    trainingPrograms.value = data.trainingPrograms
-    trainingClasses.value = data.trainingClasses
-    enrollments.value = data.enrollments
-    financials.value = data.financials
-    auditLogs.value = data.auditLogs
-    availableRoles.value = data.availableRoles
+    tnaProposals.value = data.tnaProposals || []
+    availableRoles.value = data.availableRoles || []
+
+    if (!summaryOnly) {
+      trainingPrograms.value = data.trainingPrograms || []
+      trainingClasses.value = data.trainingClasses || []
+      enrollments.value = data.enrollments || []
+      financials.value = data.financials || []
+      auditLogs.value = data.auditLogs || []
+      fullDashboardLoaded.value = true
+    } else {
+      trainingClasses.value = data.trainingClasses || []
+      financials.value = data.financials || []
+    }
 
     if (data.active_year) {
-      activeFiscalYear.value = data.active_year
+      activeFiscalYear.value = typeof data.active_year === 'object' ? data.active_year.year : data.active_year
     } else {
       try {
         const { data: yearData } = await apiClient.get('/fiscal-years')
         if (yearData.active_year) {
-          activeFiscalYear.value = yearData.active_year
+          activeFiscalYear.value = typeof yearData.active_year === 'object' ? yearData.active_year.year : yearData.active_year
         }
       } catch (_) {}
     }
@@ -486,7 +503,7 @@ function handleOutsideClick(e) {
 }
 
 onMounted(() => {
-  fetchDashboard()
+  fetchDashboard({ summaryOnly: !DASHBOARD_FED_TABS.has(activeTab.value) })
   document.addEventListener('click', handleOutsideClick)
 })
 

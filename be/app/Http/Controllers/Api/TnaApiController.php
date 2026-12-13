@@ -8,6 +8,7 @@ use App\Models\ApprovalModule;
 use App\Models\AuditLog;
 use App\Models\Category;
 use App\Models\ClassEnrollment;
+use App\Models\ClassSession;
 use App\Models\FinancialTransaction;
 use App\Models\FiscalYear;
 use App\Models\SubCategory;
@@ -18,6 +19,7 @@ use App\Models\TrainingClass;
 use App\Models\TrainingProgram;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
@@ -852,80 +854,300 @@ class TnaApiController extends Controller
 
     /**
      * GET /api/tna/{id}/history
-     * Menarik seluruh riwayat TNA dari hulu ke hilir (Item TNA, Transfer Anggaran,
-     * Program, Kelas & PIC, Peserta & Sertifikat, Transaksi Keuangan, dan Kronologi).
+     * Menarik riwayat TNA hulu ke hilir dengan mode lazy-load per section/program:
+     * ?section=overview|program_node|classes|participants|finance|timeline|all
      */
-    public function history(int $id): JsonResponse
+    public function history(Request $request, int $id): JsonResponse
     {
-        $proposal = TnaProposal::with([
-            'items.category',
-            'items.subCategory',
+        $section = (string) $request->query('section', 'overview');
+        $programId = $request->integer('program_id') ?: null;
+
+        if ($section === 'program_node' && $programId) {
+            return response()->json($this->buildProgramNodeHistory($id, $programId));
+        }
+
+        $includeAll = ($section === 'all');
+        $isOverview = ($section === 'overview' || $includeAll);
+
+        $proposalQuery = TnaProposal::with([
             'proposer:id,name,nik,department',
             'approver:id,name,nik,department',
-            'approvalHistories.approver:id,name,nik',
-            'fiscalYear',
-        ])->findOrFail($id);
+            'fiscalYear:id,year,status,is_active',
+        ]);
 
-        $budgetTransfers = TnaBudgetTransfer::with([
-            'transferredBy:id,name,nik',
-            'approvedBy:id,name,nik',
-        ])
+        if ($isOverview || $includeAll) {
+            $proposalQuery->with(['items.category:id,name', 'items.subCategory:id,name']);
+        }
+        if ($section === 'timeline' || $includeAll) {
+            $proposalQuery->with(['approvalHistories.approver:id,name,nik']);
+        }
+
+        $proposal = $proposalQuery->findOrFail($id);
+
+        $programSelect = [
+            'id',
+            'program_code',
+            'title',
+            'category',
+            'bi_category',
+            'program_type',
+            'facilitator',
+            'start_date',
+            'end_date',
+            'total_budget',
+            'realization_amount',
+            'status',
+            'tna_proposal_id',
+            'tna_item_id',
+            'created_by',
+            'created_at',
+        ];
+
+        $programsQuery = TrainingProgram::query()
+            ->select($programSelect)
+            ->withCount('classes')
             ->where('tna_proposal_id', $id)
-            ->orderByDesc('id')
-            ->get();
+            ->orderBy('id');
 
-        $programs = TrainingProgram::with([
-            'creator:id,name,nik',
-            'approver:id,name,nik',
-            'approvalHistories.approver:id,name,nik',
-        ])
-            ->where('tna_proposal_id', $id)
-            ->orderBy('id')
-            ->get();
+        if ($section === 'timeline' || $includeAll) {
+            $programsQuery->with([
+                'creator:id,name,nik',
+                'approvalHistories.approver:id,name,nik',
+            ]);
+        }
 
+        $programs = $programsQuery->get();
         $programIds = $programs->pluck('id')->all();
 
-        $classes = TrainingClass::with([
-            'program:id,program_code,title,tna_item_id',
-            'maker:id,name,nik',
-            'checker:id,name,nik',
-            'sessions' => fn ($q) => $q->orderBy('session_number'),
-            'evaluations',
-        ])
-            ->withCount(['sessions', 'enrollments'])
+        $classBaseQuery = TrainingClass::query()
             ->where(function ($q) use ($id, $programIds) {
                 $q->where('tna_proposal_id', $id);
                 if (! empty($programIds)) {
                     $q->orWhereIn('program_id', $programIds);
                 }
-            })
+            });
+
+        $classIds = (clone $classBaseQuery)->pluck('id')->all();
+
+        $payload = [];
+
+        if ($isOverview) {
+            $payload['proposal'] = $proposal;
+            $payload['programs'] = $programs;
+            $payload['summary'] = $this->buildHistorySummary($proposal, $id, $programs, $programIds, $classIds);
+        }
+
+        if ($section === 'classes' || $includeAll) {
+            $classes = (clone $classBaseQuery)
+                ->select([
+                    'id',
+                    'program_id',
+                    'tna_proposal_id',
+                    'class_code',
+                    'batch_name',
+                    'pic_name',
+                    'trainer_name',
+                    'method',
+                    'location_or_url',
+                    'start_date',
+                    'end_date',
+                    'max_quota',
+                    'dual_control_status',
+                    'maker_id',
+                    'created_at',
+                ])
+                ->with(['program:id,program_code,title,tna_item_id'])
+                ->withCount(['sessions', 'enrollments'])
+                ->orderBy('id')
+                ->get()
+                ->each->setAppends([]);
+
+            $payload['classes'] = $classes;
+        }
+
+        if ($section === 'participants' || $includeAll) {
+            $enrollments = ! empty($classIds)
+                ? ClassEnrollment::query()
+                    ->select([
+                        'id',
+                        'training_class_id',
+                        'participant_code',
+                        'nik',
+                        'participant_name',
+                        'department',
+                        'position',
+                        'attendance_percentage',
+                        'pre_test_score',
+                        'post_test_score',
+                        'task_score',
+                        'final_score',
+                        'completion_status',
+                        'certificate_number',
+                        'certificate_issued_at',
+                    ])
+                    ->with([
+                        'trainingClass:id,class_code,batch_name,program_id',
+                        'trainingClass.program:id,program_code,title',
+                    ])
+                    ->whereIn('training_class_id', $classIds)
+                    ->orderBy('training_class_id')
+                    ->orderBy('participant_name')
+                    ->get()
+                : collect();
+
+            $payload['enrollments'] = $enrollments;
+        }
+
+        if ($section === 'finance' || $includeAll || $section === 'timeline') {
+            $budgetTransfers = TnaBudgetTransfer::with([
+                'transferredBy:id,name,nik',
+                'approvedBy:id,name,nik',
+            ])
+                ->where('tna_proposal_id', $id)
+                ->orderByDesc('id')
+                ->get();
+
+            $transactions = FinancialTransaction::query()
+                ->select([
+                    'id',
+                    'trx_number',
+                    'training_program_id',
+                    'training_class_id',
+                    'tna_proposal_id',
+                    'category',
+                    'claim_scope',
+                    'description',
+                    'amount',
+                    'status',
+                    'maker_id',
+                    'created_at',
+                ])
+                ->with([
+                    'trainingProgram:id,program_code,title',
+                    'trainingClass:id,class_code,batch_name,program_id',
+                    'maker:id,name,nik',
+                ])
+                ->where(function ($q) use ($id, $programIds, $classIds) {
+                    $q->where('tna_proposal_id', $id);
+                    if (! empty($programIds)) {
+                        $q->orWhereIn('training_program_id', $programIds);
+                    }
+                    if (! empty($classIds)) {
+                        $q->orWhereIn('training_class_id', $classIds);
+                    }
+                })
+                ->orderByDesc('id')
+                ->get();
+
+            if ($section === 'finance' || $includeAll) {
+                $payload['budget_transfers'] = $budgetTransfers;
+                $payload['transactions'] = $transactions;
+            }
+        }
+
+        if ($section === 'timeline' || $includeAll) {
+            $timelineClasses = $payload['classes'] ?? (clone $classBaseQuery)
+                ->select([
+                    'id',
+                    'program_id',
+                    'class_code',
+                    'batch_name',
+                    'method',
+                    'max_quota',
+                    'pic_name',
+                    'dual_control_status',
+                    'maker_id',
+                    'created_at',
+                ])
+                ->with(['maker:id,name,nik'])
+                ->withCount(['enrollments'])
+                ->orderBy('id')
+                ->get()
+                ->each->setAppends([]);
+
+            $payload['milestones'] = $this->buildHistoryMilestones(
+                $proposal,
+                $budgetTransfers ?? collect(),
+                $programs,
+                $timelineClasses,
+                $transactions ?? collect()
+            );
+        }
+
+        return response()->json($payload);
+    }
+
+    /**
+     * Lazy-load classes, participants, and transactions for a single Program node.
+     *
+     * @return array<string, mixed>
+     */
+    private function buildProgramNodeHistory(int $tnaId, int $programId): array
+    {
+        $classes = TrainingClass::query()
+            ->select([
+                'id',
+                'program_id',
+                'tna_proposal_id',
+                'class_code',
+                'batch_name',
+                'pic_name',
+                'trainer_name',
+                'method',
+                'location_or_url',
+                'start_date',
+                'end_date',
+                'max_quota',
+                'dual_control_status',
+            ])
+            ->where('program_id', $programId)
+            ->withCount(['sessions', 'enrollments'])
             ->orderBy('id')
-            ->get();
+            ->get()
+            ->each->setAppends([]);
 
         $classIds = $classes->pluck('id')->all();
 
         $enrollments = ! empty($classIds)
-            ? ClassEnrollment::with([
-                'trainingClass:id,class_code,batch_name,program_id',
-                'trainingClass.program:id,program_code,title',
-            ])
+            ? ClassEnrollment::query()
+                ->select([
+                    'id',
+                    'training_class_id',
+                    'participant_code',
+                    'nik',
+                    'participant_name',
+                    'department',
+                    'position',
+                    'attendance_percentage',
+                    'pre_test_score',
+                    'post_test_score',
+                    'task_score',
+                    'final_score',
+                    'completion_status',
+                    'certificate_number',
+                    'certificate_issued_at',
+                ])
                 ->whereIn('training_class_id', $classIds)
                 ->orderBy('training_class_id')
                 ->orderBy('participant_name')
                 ->get()
             : collect();
 
-        $transactions = FinancialTransaction::with([
-            'trainingProgram:id,program_code,title',
-            'trainingClass:id,class_code,batch_name,program_id',
-            'maker:id,name,nik',
-            'checker:id,name,nik',
-        ])
-            ->where(function ($q) use ($id, $programIds, $classIds) {
-                $q->where('tna_proposal_id', $id);
-                if (! empty($programIds)) {
-                    $q->orWhereIn('training_program_id', $programIds);
-                }
+        $transactions = FinancialTransaction::query()
+            ->select([
+                'id',
+                'trx_number',
+                'training_program_id',
+                'training_class_id',
+                'category',
+                'claim_scope',
+                'description',
+                'amount',
+                'status',
+                'created_at',
+            ])
+            ->where(function ($q) use ($programId, $classIds) {
+                $q->where('training_program_id', $programId);
                 if (! empty($classIds)) {
                     $q->orWhereIn('training_class_id', $classIds);
                 }
@@ -933,45 +1155,96 @@ class TnaApiController extends Controller
             ->orderByDesc('id')
             ->get();
 
-        $transferIds = $budgetTransfers->pluck('id')->all();
-        $transactionIds = $transactions->pluck('id')->all();
+        return [
+            'program_id' => $programId,
+            'classes' => $classes,
+            'enrollments' => $enrollments,
+            'transactions' => $transactions,
+        ];
+    }
 
-        $auditLogs = AuditLog::query()
-            ->where(function ($q) use ($id, $transferIds, $programIds, $classIds, $transactionIds) {
-                $q->where(function ($sub) use ($id) {
-                    $sub->whereIn('entity_type', [TnaProposal::class, 'TnaProposal'])
-                        ->where('entity_id', $id);
-                });
-                if (! empty($transferIds)) {
-                    $q->orWhere(function ($sub) use ($transferIds) {
-                        $sub->whereIn('entity_type', [TnaBudgetTransfer::class, 'TnaBudgetTransfer'])
-                            ->whereIn('entity_id', $transferIds);
-                    });
-                }
-                if (! empty($programIds)) {
-                    $q->orWhere(function ($sub) use ($programIds) {
-                        $sub->whereIn('entity_type', [TrainingProgram::class, 'TrainingProgram'])
-                            ->whereIn('entity_id', $programIds);
-                    });
-                }
-                if (! empty($classIds)) {
-                    $q->orWhere(function ($sub) use ($classIds) {
-                        $sub->whereIn('entity_type', [TrainingClass::class, 'TrainingClass'])
-                            ->whereIn('entity_id', $classIds);
-                    });
-                }
-                if (! empty($transactionIds)) {
-                    $q->orWhere(function ($sub) use ($transactionIds) {
-                        $sub->whereIn('entity_type', [FinancialTransaction::class, 'FinancialTransaction'])
-                            ->whereIn('entity_id', $transactionIds);
-                    });
-                }
-            })
-            ->orderByDesc('id')
-            ->limit(250)
-            ->get();
+    /**
+     * Compute overview KPI totals using fast aggregate queries without loading full child collections.
+     *
+     * @param  Collection<int, TrainingProgram>  $programs
+     * @param  array<int, int>  $programIds
+     * @param  array<int, int>  $classIds
+     * @return array<string, int|float>
+     */
+    private function buildHistorySummary(TnaProposal $proposal, int $tnaId, $programs, array $programIds, array $classIds): array
+    {
+        $transfersQuery = TnaBudgetTransfer::where('tna_proposal_id', $tnaId);
+        $transfersCount = (clone $transfersQuery)->count();
+        $transferredTotal = (float) (clone $transfersQuery)->where('status', 'APPROVED')->sum('transfer_amount');
 
-        // Build chronological upstream-to-downstream business milestones
+        $classesQuery = TrainingClass::whereIn('id', ! empty($classIds) ? $classIds : [0]);
+        $approvedClassesCount = ! empty($classIds)
+            ? (clone $classesQuery)->where('dual_control_status', 'APPROVED')->count()
+            : 0;
+        $sessionsCount = ! empty($classIds)
+            ? ClassSession::whereIn('training_class_id', $classIds)->count()
+            : 0;
+
+        $participantsCount = 0;
+        $passedCount = 0;
+        $certIssuedCount = 0;
+        if (! empty($classIds)) {
+            $enrollQuery = ClassEnrollment::whereIn('training_class_id', $classIds);
+            $participantsCount = (clone $enrollQuery)->count();
+            $passedCount = (clone $enrollQuery)->where('completion_status', 'PASSED')->count();
+            $certIssuedCount = (clone $enrollQuery)->whereNotNull('certificate_number')->where('certificate_number', '!=', '')->count();
+        }
+
+        $trxQuery = FinancialTransaction::where(function ($q) use ($tnaId, $programIds, $classIds) {
+            $q->where('tna_proposal_id', $tnaId);
+            if (! empty($programIds)) {
+                $q->orWhereIn('training_program_id', $programIds);
+            }
+            if (! empty($classIds)) {
+                $q->orWhereIn('training_class_id', $classIds);
+            }
+        });
+        $transactionsCount = (clone $trxQuery)->count();
+        $transactionsTotalAmount = (float) (clone $trxQuery)->sum('amount');
+        $approvedTransactionsTotal = (float) (clone $trxQuery)->whereIn('status', ['APPROVED', 'DISBURSED'])->sum('amount');
+
+        return [
+            'tna_items_count' => $proposal->items->count(),
+            'tna_budget_requested' => (float) ($proposal->total_budget_requested ?? 0),
+            'tna_budget_approved' => (float) ($proposal->total_budget_approved ?? 0),
+            'tna_realization_amount' => (float) ($proposal->realization_amount ?? 0),
+            'tna_remaining_budget' => (float) $proposal->remaining_budget,
+            'minimum_regulator_investment' => (float) ($proposal->minimum_regulator_investment ?? 0),
+            'budget_transfers_count' => $transfersCount,
+            'budget_transferred_total' => $transferredTotal,
+            'programs_count' => $programs->count(),
+            'approved_programs_count' => $programs->where('status', 'APPROVED')->count(),
+            'programs_budget_total' => (float) $programs->sum('total_budget'),
+            'programs_realization_total' => (float) $programs->sum('realization_amount'),
+            'classes_count' => count($classIds),
+            'approved_classes_count' => $approvedClassesCount,
+            'sessions_count' => $sessionsCount,
+            'participants_count' => $participantsCount,
+            'passed_participants_count' => $passedCount,
+            'certificates_issued_count' => $certIssuedCount,
+            'transactions_count' => $transactionsCount,
+            'transactions_total_amount' => $transactionsTotalAmount,
+            'transactions_approved_total' => $approvedTransactionsTotal,
+        ];
+    }
+
+    /**
+     * Build chronological upstream-to-downstream milestones.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildHistoryMilestones(
+        TnaProposal $proposal,
+        $budgetTransfers,
+        $programs,
+        $classes,
+        $transactions
+    ): array {
         $milestones = [];
 
         $milestones[] = [
@@ -1075,45 +1348,6 @@ class TnaApiController extends Controller
 
         usort($milestones, fn (array $a, array $b) => strcmp((string) ($b['timestamp'] ?? ''), (string) ($a['timestamp'] ?? '')));
 
-        $passedCount = $enrollments->where('completion_status', 'PASSED')->count();
-        $certIssuedCount = $enrollments->filter(fn ($e) => ! empty($e->certificate_number))->count();
-        $approvedTransactionsTotal = (float) $transactions->whereIn('status', ['APPROVED', 'DISBURSED'])->sum('amount');
-
-        $summary = [
-            'tna_items_count' => $proposal->items->count(),
-            'tna_budget_requested' => (float) ($proposal->total_budget_requested ?? 0),
-            'tna_budget_approved' => (float) ($proposal->total_budget_approved ?? 0),
-            'tna_realization_amount' => (float) ($proposal->realization_amount ?? 0),
-            'tna_remaining_budget' => (float) $proposal->remaining_budget,
-            'minimum_regulator_investment' => (float) ($proposal->minimum_regulator_investment ?? 0),
-            'budget_transfers_count' => $budgetTransfers->count(),
-            'budget_transferred_total' => (float) $budgetTransfers->where('status', 'APPROVED')->sum('transfer_amount'),
-            'programs_count' => $programs->count(),
-            'approved_programs_count' => $programs->where('status', 'APPROVED')->count(),
-            'programs_budget_total' => (float) $programs->sum('total_budget'),
-            'programs_realization_total' => (float) $programs->sum('realization_amount'),
-            'classes_count' => $classes->count(),
-            'approved_classes_count' => $classes->where('dual_control_status', 'APPROVED')->count(),
-            'sessions_count' => (int) $classes->sum('sessions_count'),
-            'participants_count' => $enrollments->count(),
-            'passed_participants_count' => $passedCount,
-            'certificates_issued_count' => $certIssuedCount,
-            'transactions_count' => $transactions->count(),
-            'transactions_total_amount' => (float) $transactions->sum('amount'),
-            'transactions_approved_total' => $approvedTransactionsTotal,
-            'milestones_count' => count($milestones),
-        ];
-
-        return response()->json([
-            'proposal' => $proposal,
-            'summary' => $summary,
-            'budget_transfers' => $budgetTransfers,
-            'programs' => $programs,
-            'classes' => $classes,
-            'enrollments' => $enrollments,
-            'transactions' => $transactions,
-            'milestones' => $milestones,
-            'audit_logs' => $auditLogs,
-        ]);
+        return $milestones;
     }
 }
