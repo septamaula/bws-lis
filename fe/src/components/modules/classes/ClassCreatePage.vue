@@ -89,7 +89,7 @@ const form = ref({
   program_id: props.initialProgramId || '',
   class_code: '',
   pic_name: auth.user?.name || 'Budi Pratama (Super Admin)',
-  batch_name: 'Batch 1',
+  batch_name: '',
   method: 'In-Classroom',
   start_date: new Date().toISOString().substring(0, 10),
   end_date: new Date(Date.now() + 2 * 86400000).toISOString().substring(0, 10),
@@ -441,8 +441,7 @@ function onProgramSelected() {
 
   // Suggest batch name based on existing count (Supports: 1 program multiple classes!)
   if (!isEditMode.value) {
-    const existingCount = prog.classes_count || prog.classes?.length || 0
-    form.value.batch_name = `Batch ${existingCount + 1}`
+    form.value.batch_name = prog.title || ''
     
     // Auto populate initial participants from program nominations
     if (prog.participants && prog.participants.length > 0 && form.value.enrolled_participants.length === 0) {

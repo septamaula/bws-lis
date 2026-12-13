@@ -101,7 +101,6 @@ function calcInclusiveDays(start, end) {
 }
 
 function buildDefaultBatchForm() {
-  const nextBatchNum = classes.value.length + 1
   const progTitle = props.program?.title || 'Program Pelatihan'
   const startDate = props.program?.start_date ? String(props.program.start_date).substring(0, 10) : new Date().toISOString().substring(0, 10)
   const endDate = props.program?.end_date ? String(props.program.end_date).substring(0, 10) : startDate
@@ -109,7 +108,7 @@ function buildDefaultBatchForm() {
   const defaultHours = Number(props.program?.duration_hours || defaultDays * 8)
 
   form.value = {
-    batch_name: `Batch ${nextBatchNum} — ${progTitle}`,
+    batch_name: progTitle,
     class_code: '',
     method: props.program?.method || 'In-Classroom',
     start_date: startDate,
@@ -598,7 +597,7 @@ onMounted(() => {
             v-model="form.batch_name"
             type="text"
             class="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 font-semibold text-gray-900 focus:border-[#0067AC] focus:outline-none"
-            :placeholder="$l('e.g. Batch 1 — Core Team', 'mis. Batch 1 — Divisi IT & Operasional')"
+            :placeholder="$l('e.g. Executive Cyber Security', 'mis. Executive Cyber Security & Cloud Defense')"
           />
         </div>
 
