@@ -1802,7 +1802,6 @@ async function submitForm() {
 
                 <td class="py-2.5 px-2.5">
                   <div class="w-full bg-gray-50 rounded-xl px-3 py-2 border border-gray-200 text-xs font-semibold text-gray-800 select-none">
-                    <span v-if="item.material_code" class="font-mono font-bold text-[#0067AC] mr-1.5">{{ item.material_code }}</span>
                     <span>{{ item.topic }}</span>
                   </div>
                 </td>
