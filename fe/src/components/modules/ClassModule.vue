@@ -569,7 +569,7 @@ defineExpose({
               v-if="row.pic_name"
               class="pointer-events-none opacity-0 invisible group-hover/pic:opacity-100 group-hover/pic:visible transition-all duration-150 absolute left-0 bottom-full mb-2 z-50 w-max max-w-[280px] rounded-xl bg-[#002855] text-white px-3 py-2 text-[11px] font-medium shadow-lg border border-white/10"
             >
-              <p class="text-[10px] font-bold uppercase tracking-wider text-sky-300 mb-0.5">{{ $l('Class PIC', 'Penanggung Jawab') }}</p>
+              <p class="text-[10px] font-bold uppercase tracking-wider text-sky-300 mb-0.5">{{ $l('Person in Charge', 'Penanggung Jawab') }}</p>
               <p class="leading-snug whitespace-normal">{{ row.pic_name }}</p>
             </div>
           </div>

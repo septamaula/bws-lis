@@ -455,7 +455,7 @@ const programColumns = computed(() => [
 const classColumns = computed(() => [
   { key: 'class_code', label: l('Class Code', 'Kode Kelas'), sortable: true, width: '140px' },
   { key: 'batch_name', label: l('Class Name & Program', 'Nama Kelas & Program'), sortable: true },
-  { key: 'pic_display', label: l('Class PIC', 'PIC Kelas'), sortable: true },
+  { key: 'pic_display', label: l('Person in Charge', 'Penanggung Jawab'), sortable: true },
   { key: 'trainer_name', label: l('Instructor', 'Pengajar'), sortable: true },
   { key: 'start_date', label: l('Schedule', 'Jadwal'), sortable: true, align: 'center' },
   { key: 'enrollments_count', label: l('Participants', 'Peserta'), sortable: true, align: 'center' },
@@ -734,7 +734,7 @@ async function handleExportExcel() {
       [l('Class Name', 'Nama Kelas')]: cl.batch_name,
       [l('Program Code', 'Kode Program')]: cl.program?.program_code || '-',
       [l('Program Title', 'Judul Program')]: cl.program?.title || '-',
-      [l('Class PICs', 'PIC Kelas')]: resolvePicNames(cl),
+      [l('Person in Charge', 'Penanggung Jawab')]: resolvePicNames(cl),
       [l('Instructor', 'Pengajar')]: cl.trainer_name || '-',
       [l('Method', 'Metode')]: cl.method || '-',
       [l('Location', 'Lokasi')]: cl.location_or_url || '-',
@@ -976,14 +976,14 @@ async function handleExportPdf() {
     <tbody>${progRowsHtml}</tbody>
   </table>
 
-  <h2>2. ${escapeHtml(l('Training Classes & Assigned PICs', 'Daftar Kelas Pelatihan & PIC Kelas'))}</h2>
+  <h2>2. ${escapeHtml(l('Training Classes & Person in Charge', 'Daftar Kelas Pelatihan & Penanggung Jawab'))}</h2>
   <table>
     <thead>
       <tr>
         <th class="center" style="width:32px">No</th>
         <th style="width:115px">${escapeHtml(l('Class Code', 'Kode Kelas'))}</th>
         <th>${escapeHtml(l('Class Name & Parent Program', 'Nama Kelas & Program Induk'))}</th>
-        <th>${escapeHtml(l('Class PICs', 'PIC Kelas'))}</th>
+        <th>${escapeHtml(l('Person in Charge', 'Penanggung Jawab'))}</th>
         <th>${escapeHtml(l('Instructor', 'Pengajar'))}</th>
         <th class="center" style="width:130px">${escapeHtml(l('Schedule', 'Jadwal'))}</th>
         <th class="center" style="width:70px">${escapeHtml(l('Pax', 'Peserta'))}</th>
@@ -1327,7 +1327,7 @@ async function handleExportPdf() {
                 {{ $l('TNA Execution Hierarchy', 'Hierarki Eksekusi (TNA → Program → Kelas → Peserta & Biaya)') }}
               </h3>
               <p class="text-[11px] text-gray-500">
-                {{ $l('Click any program card to expand its child classes, assigned PICs, enrolled participants, and financial vouchers.', 'Klik kartu program untuk membuka daftar kelas, PIC kelas, peserta terdaftar, serta klaim biaya di bawahnya.') }}
+                {{ $l('Click any program card to expand its child classes, Person in Charge, enrolled participants, and financial vouchers.', 'Klik kartu program untuk membuka daftar kelas, penanggung jawab, peserta terdaftar, serta klaim biaya di bawahnya.') }}
               </p>
             </div>
             <div v-if="programs.length > 0" class="flex items-center gap-2 text-xs">

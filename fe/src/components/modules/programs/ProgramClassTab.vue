@@ -320,8 +320,8 @@ async function openEditPicModal(cls) {
 async function saveClassPics() {
   if (!picEditTarget.value) return
   const ok = await confirmAction({
-    title: l('Update Class PICs?', 'Perbarui PIC Kelas?'),
-    message: l('Are you sure you want to save the selected Class PICs?', 'Apakah Anda yakin ingin menyimpan daftar PIC kelas ini?'),
+    title: l('Update Person in Charge?', 'Perbarui Penanggung Jawab?'),
+    message: l('Are you sure you want to save the selected Person in Charge?', 'Apakah Anda yakin ingin menyimpan daftar Penanggung Jawab ini?'),
     confirmText: l('Yes, Save', 'Ya, Simpan'),
     variant: 'primary'
   })
@@ -334,7 +334,7 @@ async function saveClassPics() {
     })
     feedback.value = {
       type: 'success',
-      message: l('Class PICs updated successfully.', 'PIC kelas berhasil diperbarui.')
+      message: l('Person in Charge updated successfully.', 'Penanggung Jawab berhasil diperbarui.')
     }
     showPicModal.value = false
     picEditTarget.value = null
@@ -342,7 +342,7 @@ async function saveClassPics() {
   } catch (err) {
     feedback.value = {
       type: 'error',
-      message: err.response?.data?.message || l('Failed to update Class PICs.', 'Gagal memperbarui PIC kelas.')
+      message: err.response?.data?.message || l('Failed to update Person in Charge.', 'Gagal memperbarui Penanggung Jawab.')
     }
   } finally {
     savingPic.value = false
@@ -734,10 +734,10 @@ onMounted(() => {
             <div>
               <label class="text-xs font-bold text-gray-800 flex items-center gap-1.5">
                 <UserCheck class="w-3.5 h-3.5 text-[#0067AC]" />
-                <span>{{ $l('Class PIC (Linked to Master Pengguna)', 'PIC Kelas (Terhubung ke Master Pengguna)') }}</span>
+                <span>{{ $l('Person in Charge (Linked to User Master)', 'Penanggung Jawab (Terhubung ke Master Pengguna)') }}</span>
               </label>
               <p class="text-[11px] text-gray-500">
-                {{ $l('Select one or more PIC users responsible for this class batch.', 'Pilih satu atau lebih pengguna sebagai PIC kelas untuk angkatan ini.') }}
+                {{ $l('Select one or more users responsible as Person in Charge for this class.', 'Pilih satu atau lebih pengguna sebagai Penanggung Jawab untuk kelas ini.') }}
               </p>
             </div>
             <span class="px-2.5 py-1 rounded-full bg-[#EBF4FC] text-[#0067AC] text-[11px] font-bold self-start sm:self-auto">
@@ -920,7 +920,7 @@ onMounted(() => {
               <th class="py-3 px-4 min-w-[160px] whitespace-nowrap">{{ $l('Schedule', 'Jadwal') }}</th>
               <th class="py-3 px-4 min-w-[190px]">{{ $l('Method & Location', 'Metode & Lokasi') }}</th>
               <th class="py-3 px-4 min-w-[160px]">{{ $l('Instructor', 'Pengajar') }}</th>
-              <th class="py-3 px-4 min-w-[220px]">{{ $l('Class PIC', 'PIC Kelas') }}</th>
+              <th class="py-3 px-4 min-w-[220px]">{{ $l('Person in Charge', 'Penanggung Jawab') }}</th>
               <th class="py-3 px-4 w-36 text-center whitespace-nowrap">{{ $l('Students / Quota', 'Jumlah Murid / Kuota') }}</th>
               <th class="py-3 px-4 w-32 text-center">{{ $l('Status', 'Status') }}</th>
               <th class="py-3 px-4 w-28 text-center">{{ $l('Detail', 'Detailing') }}</th>
@@ -986,7 +986,7 @@ onMounted(() => {
                     type="button"
                     @click="openEditPicModal(cls)"
                     class="p-1.5 rounded-lg text-gray-400 hover:text-[#0067AC] hover:bg-blue-50 transition cursor-pointer shrink-0"
-                    :title="$l('Edit Class PIC', 'Atur PIC Kelas')"
+                    :title="$l('Edit Person in Charge', 'Atur Penanggung Jawab')"
                   >
                     <Edit2 class="w-3.5 h-3.5" />
                   </button>
@@ -1032,7 +1032,7 @@ onMounted(() => {
             </div>
             <div>
               <h3 class="text-sm font-extrabold text-[#002855]">
-                {{ $l('Manage Class PICs', 'Atur PIC Kelas') }}
+                {{ $l('Manage Person in Charge', 'Atur Penanggung Jawab') }}
               </h3>
               <p class="text-[11px] text-gray-500">
                 {{ picEditTarget?.batch_name }} ({{ picEditIds.length }} {{ $l('selected', 'terpilih') }})
