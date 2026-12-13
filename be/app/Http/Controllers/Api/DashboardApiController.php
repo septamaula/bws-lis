@@ -8,6 +8,7 @@ use App\Models\ClassAttendance;
 use App\Models\ClassEnrollment;
 use App\Models\ClassEvaluation;
 use App\Models\FinancialTransaction;
+use App\Models\FiscalYear;
 use App\Models\TnaProposal;
 use App\Models\TrainingClass;
 use App\Models\TrainingProgram;
@@ -76,7 +77,10 @@ class DashboardApiController extends Controller
             'Executive',
         ];
 
+        $activeYear = FiscalYear::where('is_active', true)->first(['id', 'year', 'status', 'is_active']);
+
         return response()->json([
+            'active_year' => $activeYear,
             'kpis' => [
                 'total_budget_approved' => (float) $totalBudgetApproved,
                 'total_budget_disbursed' => (float) $totalBudgetDisbursed,

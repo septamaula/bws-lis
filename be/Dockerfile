@@ -53,7 +53,10 @@ RUN mkdir -p storage/framework/cache/data \
              bootstrap/cache && \
     chmod -R 775 storage bootstrap/cache
 
+# Enable OPcache for PHP CLI/dev server
+COPY docker/opcache.ini /usr/local/etc/php/conf.d/99-opcache.ini
+
 EXPOSE 8000
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
-CMD ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000"]
+CMD ["php", "artisan", "serve", "--host=0.0.0.0", "--port=8000", "--no-reload"]

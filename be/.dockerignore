@@ -25,3 +25,4 @@ storage/framework/testing/*
 !storage/framework/testing/.gitignore
 bootstrap/cache/*
 !bootstrap/cache/.gitignore
+public/storage

@@ -112,7 +112,6 @@ class ClassApiController extends Controller
     {
         $class = TrainingClass::with([
             'program.tnaProposal',
-            'program.participants',
             'facilitator',
             'maker',
             'checker',
@@ -126,11 +125,12 @@ class ClassApiController extends Controller
 
         // Fetch program nominated participants that are not yet enrolled in this class
         $enrolledNiks = $class->enrollments->pluck('nik')->filter()->toArray();
-        $enrolledUserIds = $class->enrollments->pluck('user_id')->filter()->toArray();
 
-        $availableProgramParticipants = ProgramParticipant::where('training_program_id', $class->program_id)
-            ->whereNotIn('nik', $enrolledNiks)
-            ->get();
+        $availableProgramParticipants = $class->program_id
+            ? ProgramParticipant::where('training_program_id', $class->program_id)
+                ->whereNotIn('nik', $enrolledNiks)
+                ->get()
+            : collect();
 
         // Attendance Stats
         $totalSessions = $class->sessions->count();
@@ -146,25 +146,23 @@ class ClassApiController extends Controller
         $passedCount = $class->enrollments->where('completion_status', 'PASSED')->count();
         $failedCount = $class->enrollments->where('completion_status', 'FAILED')->count();
 
-        // Kirkpatrick Evaluation Stats (Scale 1-4; null when unrated instead of fabricated defaults)
-        $avgMaterialRating = $class->evaluations()->avg('material_avg')
-            ?? $class->evaluations()->avg('material_rating')
+        // Kirkpatrick Evaluation Stats (Scale 1-4; single query computed in memory)
+        $evaluations = $class->evaluations()->orderByDesc('id')->get();
+        $avgMaterialRating = $evaluations->whereNotNull('material_avg')->avg('material_avg')
+            ?? $evaluations->whereNotNull('material_rating')->avg('material_rating')
             ?? $class->enrollments->whereNotNull('eval_material_rating')->avg('eval_material_rating');
-        $avgInstructorRating = $class->evaluations()->avg('instructor_avg')
-            ?? $class->evaluations()->avg('instructor_rating')
+        $avgInstructorRating = $evaluations->whereNotNull('instructor_avg')->avg('instructor_avg')
+            ?? $evaluations->whereNotNull('instructor_rating')->avg('instructor_rating')
             ?? $class->enrollments->whereNotNull('eval_instructor_rating')->avg('eval_instructor_rating');
-        $avgCommitteeRating = $class->evaluations()->avg('committee_avg')
-            ?? $class->evaluations()->avg('committee_rating')
+        $avgCommitteeRating = $evaluations->whereNotNull('committee_avg')->avg('committee_avg')
+            ?? $evaluations->whereNotNull('committee_rating')->avg('committee_rating')
             ?? $class->enrollments->whereNotNull('eval_committee_rating')->avg('eval_committee_rating');
-        $avgOverallRating = $class->evaluations()->avg('overall_avg');
+        $avgOverallRating = $evaluations->whereNotNull('overall_avg')->avg('overall_avg');
 
         $totalInvitationPoints = (int) $class->enrollments->sum(fn ($e) => (int) ($e->invitation_point ?? 1));
         $totalPointAdd = (int) $class->enrollments->sum(fn ($e) => (int) ($e->point_add ?? 0));
 
-        $classL1Evaluation = $class->evaluations()
-            ->whereNull('class_enrollment_id')
-            ->latest('id')
-            ->first();
+        $classL1Evaluation = $evaluations->firstWhere('class_enrollment_id', null);
 
         return response()->json([
             'class' => $class,
