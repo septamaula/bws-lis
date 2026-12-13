@@ -1314,7 +1314,7 @@ async function handleExportPdf() {
           :class="activeSubTab === 'timeline' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:bg-gray-100'"
         >
           <Clock class="w-3.5 h-3.5" />
-          <span>{{ $l('Chronological History', 'Kronologi Riwayat') }}<template v-if="milestones.length"> ({{ milestones.length }})</template></span>
+          <span>{{ $l('Activity Timeline', 'Riwayat Aktivitas') }}<template v-if="milestones.length"> ({{ milestones.length }})</template></span>
         </button>
       </div>
 
@@ -1775,13 +1775,13 @@ async function handleExportPdf() {
       <div v-else-if="activeSubTab === 'timeline'" class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs space-y-4">
         <div v-if="sectionLoading === 'timeline'" class="py-10 text-center space-y-2">
           <div class="inline-block animate-spin w-6 h-6 border-4 border-[#0067AC] border-t-transparent rounded-full"></div>
-          <p class="text-xs text-gray-500 font-semibold">{{ $l('Building chronological history...', 'Menyusun kronologi riwayat...') }}</p>
+          <p class="text-xs text-gray-500 font-semibold">{{ $l('Loading activity timeline...', 'Memuat riwayat aktivitas...') }}</p>
         </div>
         <template v-else>
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
           <div>
             <h3 class="text-sm font-extrabold text-[#002855]">
-              {{ $l('Chronological Activity Log', 'Kronologi Riwayat Pembuatan & Otorisasi') }}
+              {{ $l('Creation & Authorization Activity Log', 'Riwayat Aktivitas Pembuatan & Otorisasi') }}
             </h3>
             <p class="text-[11px] text-gray-500">
               {{ $l('Ordered from newest to oldest across TNA, budget transfers, programs, classes, and financial vouchers.', 'Diurutkan dari aktivitas terbaru hingga awal pembuatan TNA.') }}
