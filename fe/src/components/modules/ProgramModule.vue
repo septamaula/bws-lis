@@ -371,8 +371,14 @@ defineExpose({
             <span class="font-bold text-gray-900 hover:text-[#0067AC] transition leading-tight truncate">
               {{ row.title }}
             </span>
-            <span class="text-[10px] text-gray-400 mt-0.5 truncate">
-              {{ row.bi_category || row.category }} • {{ row.program_type || 'In-House' }}
+            <span class="text-[10px] text-gray-400 mt-0.5 truncate flex items-center gap-1.5">
+              <span
+                class="px-1.5 py-0.2 rounded font-bold border shrink-0"
+                :class="row.execution_type === 'OPEN_FOR_ALL' ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-blue-50 text-[#0067AC] border-blue-200'"
+              >
+                {{ row.execution_type === 'OPEN_FOR_ALL' ? 'Open for All' : 'Batch' }}
+              </span>
+              <span class="truncate">{{ row.bi_category || row.category }} • {{ row.program_type || 'In-House' }}</span>
             </span>
           </div>
         </template>

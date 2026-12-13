@@ -219,7 +219,8 @@ class ClassApiController extends Controller
             'duration_hours' => 'nullable|numeric|min:0.5|max:1000',
             'duration_days' => 'nullable|integer|min:1|max:365',
             'location_or_url' => 'required|string',
-            'max_quota' => 'required|integer|min:1|max:200',
+            'max_quota' => 'nullable|integer|min:1|max:5000',
+            'is_unlimited' => 'nullable|boolean',
             'facilitator_id' => 'nullable|exists:users,id',
             'trainer_name' => 'nullable|string|max:150',
             'instructors' => 'nullable|array|max:15',
@@ -237,6 +238,20 @@ class ClassApiController extends Controller
 
         $program = TrainingProgram::findOrFail($validated['program_id']);
 
+        if ($program->isOpenForAll() && TrainingClass::where('program_id', $program->id)->exists()) {
+            return response()->json([
+                'message' => 'Program bertipe Open for All hanya diperbolehkan memiliki 1 kelas tunggal.',
+            ], 422);
+        }
+
+        $isUnlimited = $program->isOpenForAll() || $request->boolean('is_unlimited', false);
+        if (! $isUnlimited && empty($validated['max_quota'])) {
+            return response()->json([
+                'message' => 'Kapasitas kuota kelas wajib diisi minimal 1 peserta untuk program tipe Batch.',
+            ], 422);
+        }
+        $maxQuota = $isUnlimited ? null : (int) $validated['max_quota'];
+
         // Class Code: use provided or auto generate
         if (! empty($validated['class_code'])) {
             $classCode = $validated['class_code'];
@@ -244,7 +259,8 @@ class ClassApiController extends Controller
             $existingClassesCount = TrainingClass::where('program_id', $program->id)->count();
             $batchNumber = $existingClassesCount + 1;
             $progCodeClean = preg_replace('/[^A-Za-z0-9]/', '', $program->program_code);
-            $classCode = 'CLS-'.date('Y').'-'.substr($progCodeClean, -6).'-B'.$batchNumber;
+            $suffix = $program->isOpenForAll() ? 'ALL' : 'B'.$batchNumber;
+            $classCode = 'CLS-'.date('Y').'-'.substr($progCodeClean, -6).'-'.$suffix;
             while (TrainingClass::where('class_code', $classCode)->exists()) {
                 $classCode = 'CLS-'.date('Y').'-'.substr($progCodeClean, -6).'-B'.(++$batchNumber);
             }
@@ -288,7 +304,8 @@ class ClassApiController extends Controller
             'duration_hours' => $durationHours,
             'duration_days' => $durationDays,
             'location_or_url' => $validated['location_or_url'],
-            'max_quota' => $validated['max_quota'],
+            'max_quota' => $maxQuota,
+            'is_unlimited' => $isUnlimited,
             'enrolled_count' => 0,
             'facilitator_id' => $validated['facilitator_id'] ?? null,
             'trainer_name' => $validated['trainer_name'] ?? ($program->trainer_name ?? ($program->facilitator ?? 'Tim Fasilitator BWS')),
@@ -385,7 +402,8 @@ class ClassApiController extends Controller
             'duration_hours' => 'nullable|numeric|min:0.5|max:1000',
             'duration_days' => 'nullable|integer|min:1|max:365',
             'location_or_url' => 'sometimes|required|string',
-            'max_quota' => 'sometimes|required|integer|min:1',
+            'max_quota' => 'nullable|integer|min:1|max:5000',
+            'is_unlimited' => 'nullable|boolean',
             'facilitator_id' => 'nullable|exists:users,id',
             'trainer_name' => 'nullable|string|max:150',
             'instructors' => 'nullable|array|max:15',
@@ -411,6 +429,12 @@ class ClassApiController extends Controller
             } elseif (! array_key_exists('pic_name', $validated)) {
                 $validated['pic_name'] = null;
             }
+        }
+
+        $parentProgram = $class->program;
+        if (($parentProgram && $parentProgram->isOpenForAll()) || $request->boolean('is_unlimited', false)) {
+            $validated['is_unlimited'] = true;
+            $validated['max_quota'] = null;
         }
 
         $class->update($validated);
@@ -574,24 +598,32 @@ class ClassApiController extends Controller
             'participants.*.user_id' => 'nullable|exists:users,id',
         ]);
 
-        $added = 0;
-        foreach ($request->participants as $p) {
-            // Check if already enrolled
-            $exists = ClassEnrollment::where('training_class_id', $class->id)
-                ->where(function ($q) use ($p) {
-                    if (! empty($p['user_id'])) {
-                        $q->where('user_id', $p['user_id']);
-                    }
-                    if (! empty($p['nik'])) {
-                        $q->orWhere('nik', $p['nik']);
-                    }
-                })->exists();
+        $added = DB::transaction(function () use ($request, $class) {
+            $existingUserIds = ClassEnrollment::where('training_class_id', $class->id)
+                ->whereNotNull('user_id')
+                ->pluck('user_id')
+                ->flip()
+                ->all();
+            $existingNiks = ClassEnrollment::where('training_class_id', $class->id)
+                ->whereNotNull('nik')
+                ->pluck('nik')
+                ->map(fn ($nik) => mb_strtolower(trim((string) $nik)))
+                ->flip()
+                ->all();
 
-            if (! $exists) {
+            $addedCount = 0;
+            foreach ($request->participants as $p) {
+                $uid = ! empty($p['user_id']) ? (int) $p['user_id'] : null;
+                $nikKey = ! empty($p['nik']) ? mb_strtolower(trim((string) $p['nik'])) : null;
+
+                if (($uid && isset($existingUserIds[$uid])) || ($nikKey && isset($existingNiks[$nikKey]))) {
+                    continue;
+                }
+
                 ClassEnrollment::create([
                     'participant_code' => $p['participant_code'] ?? $this->scoring->generateParticipantCode(),
                     'training_class_id' => $class->id,
-                    'user_id' => $p['user_id'] ?? null,
+                    'user_id' => $uid,
                     'nik' => $p['nik'] ?? null,
                     'participant_name' => $p['name'] ?? $p['participant_name'] ?? 'Peserta BWS',
                     'department' => $p['department'] ?? 'Operations',
@@ -603,14 +635,23 @@ class ClassApiController extends Controller
                     'invitation_point' => 1,
                     'point_add' => 0,
                 ]);
-                $added++;
-            }
-        }
 
-        $class->update(['enrolled_count' => $class->enrollments()->count()]);
+                if ($uid) {
+                    $existingUserIds[$uid] = true;
+                }
+                if ($nikKey) {
+                    $existingNiks[$nikKey] = true;
+                }
+                $addedCount++;
+            }
+
+            $class->update(['enrolled_count' => $class->enrollments()->count()]);
+
+            return $addedCount;
+        });
 
         return response()->json([
-            'message' => "Berhasil mendaftarkan {$added} peserta ke dalam batch {$class->class_code}.",
+            'message' => "Berhasil mendaftarkan {$added} peserta ke dalam kelas {$class->class_code}.",
             'enrolled_count' => $class->enrolled_count,
         ]);
     }

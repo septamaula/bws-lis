@@ -567,7 +567,7 @@ function buildFlattenedLineageRows() {
       budget: 0,
       realization: 0,
       status: formatStatusLabel(cls.dual_control_status),
-      notes: `${cls.method || '-'} • ${cls.location_or_url || '-'} • ${cls.enrollments_count || 0}/${cls.max_quota || 0} ${l('Participants', 'Peserta')}`
+      notes: `${cls.method || '-'} • ${cls.location_or_url || '-'} • ${cls.enrollments_count || 0}/${cls.is_unlimited || !cls.max_quota ? l('Unlimited', 'Tanpa Batas') : cls.max_quota} ${l('Participants', 'Peserta')}`
     })
   })
 
@@ -741,7 +741,7 @@ async function handleExportExcel() {
       [l('Start Date', 'Tanggal Mulai')]: formatDate(cl.start_date),
       [l('End Date', 'Tanggal Selesai')]: formatDate(cl.end_date),
       [l('Enrolled', 'Peserta Terdaftar')]: Number(cl.enrollments_count || 0),
-      [l('Max Quota', 'Kuota')]: Number(cl.max_quota || 0),
+      [l('Max Quota', 'Kuota')]: (cl.is_unlimited || !cl.max_quota) ? l('Unlimited', 'Tanpa Batas') : Number(cl.max_quota),
       [l('Status', 'Status')]: formatStatusLabel(cl.dual_control_status)
     }))
     XLSX.utils.book_append_sheet(
@@ -861,7 +861,7 @@ async function handleExportPdf() {
         <td>${escapeHtml(resolvePicNames(cl))}</td>
         <td>${escapeHtml(cl.trainer_name || '-')}</td>
         <td class="center">${escapeHtml(formatDate(cl.start_date))} - ${escapeHtml(formatDate(cl.end_date))}</td>
-        <td class="center mono">${cl.enrollments_count || 0} / ${cl.max_quota || 0}</td>
+        <td class="center mono">${cl.enrollments_count || 0} / ${(cl.is_unlimited || !cl.max_quota) ? escapeHtml(l('Unlimited', 'Tanpa Batas')) : cl.max_quota}</td>
         <td class="center">${escapeHtml(formatStatusLabel(cl.dual_control_status))}</td>
       </tr>`).join('')
     : `<tr><td colspan="8" class="center muted">${escapeHtml(l('No training classes recorded.', 'Belum ada kelas pelatihan terdaftar.'))}</td></tr>`
@@ -1443,7 +1443,7 @@ async function handleExportPdf() {
 
                     <div class="flex items-center gap-2 shrink-0">
                       <span class="px-2.5 py-1 rounded-xl bg-gray-100 text-gray-700 font-mono text-[11px] font-bold">
-                        {{ (enrollmentsByClassId[cls.id] || []).length }} / {{ cls.max_quota }} {{ $l('Participants', 'Peserta') }}
+                        {{ (enrollmentsByClassId[cls.id] || []).length }} / {{ (cls.is_unlimited || !cls.max_quota) ? $l('Unlimited', 'Tanpa Batas') : cls.max_quota }} {{ $l('Participants', 'Peserta') }}
                       </span>
                       <button
                         type="button"
@@ -1602,7 +1602,8 @@ async function handleExportPdf() {
           </template>
           <template #cell-enrollments_count="{ row }">
             <span class="font-mono font-bold text-[#0067AC]">{{ row.enrollments_count || 0 }}</span>
-            <span class="font-mono text-gray-400"> / {{ row.max_quota || 0 }}</span>
+            <span v-if="row.is_unlimited || !row.max_quota" class="font-bold text-emerald-600"> / {{ $l('Unlimited', 'Tanpa Batas') }}</span>
+            <span v-else class="font-mono text-gray-400"> / {{ row.max_quota }}</span>
           </template>
           <template #cell-dual_control_status="{ row }">
             <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(row.dual_control_status)">

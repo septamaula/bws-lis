@@ -82,7 +82,7 @@ const priorityQueueData = computed(() => {
       type: l('Class (Dual-Control)', 'Kelas (Kendali Ganda)'),
       typeColor: 'text-blue-600',
       title: `${c.program?.title || l('Training Batch', 'Angkatan Pelatihan')} - ${c.batch_name}`,
-      subtitle: `${c.location_or_url || 'BWS Learning Center'} • ${l('Quota {quota} Participants', 'Kuota {quota} Peserta', { quota: c.max_quota })}`,
+      subtitle: `${c.location_or_url || 'BWS Learning Center'} • ${(c.is_unlimited || !c.max_quota) ? l('Unlimited Quota', 'Kuota Tanpa Batas (Unlimited)') : l('Quota {quota} Participants', 'Kuota {quota} Peserta', { quota: c.max_quota })}`,
       pic: c.maker?.name || 'HC Training Maker',
       picRole: l('HC Maker', 'Pembuat HC'),
       approvalPosition: l('Awaiting HC Learning Head (Checker)', 'Menunggu Kepala Pembelajaran HC (Pemeriksa)'),

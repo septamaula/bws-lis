@@ -94,6 +94,7 @@ const form = ref({
   start_date: '2026-03-10',
   end_date: '2026-03-11',
   program_type: 'In-House Training',
+  execution_type: 'BATCH',
   unit_initiator: 'Divisi Operasional & Layanan',
   activity_type: 'Pelatihan',
   bi_category: 'Operasional Perbankan & Sistem Pembayaran',
@@ -664,6 +665,7 @@ async function loadData() {
       form.value.duration_days = Number(p.duration_days ?? calcInclusiveDays(form.value.start_date, form.value.end_date))
       form.value.duration_text = p.duration_text || `${form.value.duration_days} Hari (${form.value.duration_hours} Jam)`
       form.value.program_type = p.program_type || 'In-House Training'
+      form.value.execution_type = p.execution_type || 'BATCH'
       form.value.unit_initiator = p.unit_initiator || p.department || 'Divisi Operasional & Layanan'
       form.value.activity_type = p.activity_type || 'Pelatihan'
       form.value.bi_category = p.bi_category || (masterBiCategories.value[0]?.name || 'Operasional Perbankan & Sistem Pembayaran')
@@ -812,6 +814,7 @@ async function submitProgram() {
     formData.append('start_date', form.value.start_date || '')
     formData.append('end_date', form.value.end_date || '')
     formData.append('program_type', form.value.program_type || '')
+    formData.append('execution_type', form.value.execution_type || 'BATCH')
     formData.append('unit_initiator', form.value.unit_initiator || '')
     formData.append('activity_type', form.value.activity_type || '')
     formData.append('bi_category', form.value.bi_category || '')
@@ -914,6 +917,7 @@ async function submitProgram() {
         form.value.duration_days = Number(p.duration_days ?? form.value.duration_days ?? 1)
         form.value.duration_text = p.duration_text || `${form.value.duration_days} Hari (${form.value.duration_hours} Jam)`
         form.value.program_type = p.program_type || form.value.program_type
+        form.value.execution_type = p.execution_type || form.value.execution_type || 'BATCH'
         form.value.unit_initiator = p.unit_initiator || form.value.unit_initiator
         form.value.activity_type = p.activity_type || form.value.activity_type
         form.value.bi_category = p.bi_category || form.value.bi_category
@@ -1312,6 +1316,38 @@ async function submitProgram() {
                 />
               </div>
 
+              <!-- Execution Mode: Batch vs Open for All -->
+              <div>
+                <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5 flex items-center justify-between">
+                  <span>{{ $l('Class & Enrollment Type', 'Tipe Kelas & Kepesertaan') }}</span>
+                  <span class="text-[10px] font-bold text-[#0067AC]">{{ form.execution_type === 'OPEN_FOR_ALL' ? $l('1 Class • Unlimited', '1 Kelas Otomatis • Unlimited') : $l('Multi-Batch', 'Multi-Angkatan') }}</span>
+                </label>
+                <div class="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    @click="form.execution_type = 'BATCH'"
+                    class="p-2.5 rounded-xl border text-left transition cursor-pointer"
+                    :class="form.execution_type !== 'OPEN_FOR_ALL' ? 'bg-[#EBF4FC] border-[#0067AC] ring-1 ring-[#0067AC]/30' : 'bg-white border-gray-300 hover:border-gray-400'"
+                  >
+                    <p class="text-xs font-extrabold text-gray-900">{{ $l('Batch', 'Batch (Per Angkatan)') }}</p>
+                    <p class="text-[10px] text-gray-500 mt-0.5 leading-snug">
+                      {{ $l('Multiple classes with quota & custom class schedule', 'Bisa banyak kelas dengan kuota & jadwal per angkatan') }}
+                    </p>
+                  </button>
+                  <button
+                    type="button"
+                    @click="form.execution_type = 'OPEN_FOR_ALL'"
+                    class="p-2.5 rounded-xl border text-left transition cursor-pointer"
+                    :class="form.execution_type === 'OPEN_FOR_ALL' ? 'bg-indigo-50 border-indigo-600 ring-1 ring-indigo-600/30' : 'bg-white border-gray-300 hover:border-gray-400'"
+                  >
+                    <p class="text-xs font-extrabold text-indigo-950">{{ $l('Open for All', 'Open for All') }}</p>
+                    <p class="text-[10px] text-gray-500 mt-0.5 leading-snug">
+                      {{ $l('Auto 1 class, unlimited quota, materials set once here', 'Otomatis 1 kelas, kuota unlimited, materi cukup di sini') }}
+                    </p>
+                  </button>
+                </div>
+              </div>
+
               <!-- Unit Initiator -->
               <div>
                 <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1">
@@ -1498,7 +1534,12 @@ async function submitProgram() {
                 <BookOpen class="w-4 h-4 text-[#0067AC]" />
                 <span>{{ $l('Program Materials', 'Materi Program') }}</span>
               </h3>
-              <p class="text-[11px] text-gray-500">{{ $l('Select training materials from Master Data and numeric day.', 'Pilih materi dari Data Master dan tentukan hari (angka bulat).') }}</p>
+              <p class="text-[11px] text-gray-500">
+                {{ form.execution_type === 'OPEN_FOR_ALL'
+                  ? $l('Open for All mode: Materials filled once here are automatically synced to the single class without re-configuring per class.', 'Mode Open for All: Materi cukup diisi sekali di sini dan otomatis disinkronkan ke kelas tunggal.')
+                  : $l('Select training materials from Master Data and numeric day.', 'Pilih materi dari Data Master dan tentukan hari (angka bulat).')
+                }}
+              </p>
             </div>
             <button
               type="button"

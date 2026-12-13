@@ -891,6 +891,7 @@ class TnaApiController extends Controller
             'category',
             'bi_category',
             'program_type',
+            'execution_type',
             'facilitator',
             'start_date',
             'end_date',
@@ -952,11 +953,12 @@ class TnaApiController extends Controller
                     'start_date',
                     'end_date',
                     'max_quota',
+                    'is_unlimited',
                     'dual_control_status',
                     'maker_id',
                     'created_at',
                 ])
-                ->with(['program:id,program_code,title,tna_item_id'])
+                ->with(['program:id,program_code,title,tna_item_id,execution_type'])
                 ->withCount(['sessions', 'enrollments'])
                 ->orderBy('id')
                 ->get()
@@ -1054,6 +1056,7 @@ class TnaApiController extends Controller
                     'batch_name',
                     'method',
                     'max_quota',
+                    'is_unlimited',
                     'pic_name',
                     'dual_control_status',
                     'maker_id',
@@ -1098,6 +1101,7 @@ class TnaApiController extends Controller
                 'start_date',
                 'end_date',
                 'max_quota',
+                'is_unlimited',
                 'dual_control_status',
             ])
             ->where('program_id', $programId)
@@ -1318,13 +1322,15 @@ class TnaApiController extends Controller
         }
 
         foreach ($classes as $cls) {
+            $quotaEn = ($cls->is_unlimited || ! $cls->max_quota) ? 'Unlimited' : $cls->max_quota;
+            $quotaId = ($cls->is_unlimited || ! $cls->max_quota) ? 'Tanpa Batas' : $cls->max_quota;
             $milestones[] = [
                 'stage' => 'CLASS',
                 'code' => $cls->class_code,
                 'title_en' => "Training Class Opened: {$cls->batch_name}",
                 'title_id' => "Kelas Pelatihan Dibuka: {$cls->batch_name}",
-                'detail_en' => "Method: {$cls->method} • Enrolled: {$cls->enrollments_count}/{$cls->max_quota} • PIC: ".($cls->pic_name ?: '-'),
-                'detail_id' => "Metode: {$cls->method} • Peserta: {$cls->enrollments_count}/{$cls->max_quota} • PIC: ".($cls->pic_name ?: '-'),
+                'detail_en' => "Method: {$cls->method} • Enrolled: {$cls->enrollments_count}/{$quotaEn} • Person in Charge: ".($cls->pic_name ?: '-'),
+                'detail_id' => "Metode: {$cls->method} • Peserta: {$cls->enrollments_count}/{$quotaId} • Penanggung Jawab: ".($cls->pic_name ?: '-'),
                 'actor' => $cls->maker?->name ?? ($cls->pic_name ?: 'Maker'),
                 'status' => $cls->dual_control_status,
                 'timestamp' => optional($cls->created_at)->toIso8601String(),

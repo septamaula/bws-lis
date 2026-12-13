@@ -97,6 +97,7 @@ const form = ref({
   duration_days: 1,
   location_or_url: 'Ruang 1 - BWS Corporate Learning Center',
   max_quota: 25,
+  is_unlimited: false,
   trainer_name: 'PT Mitra Konsultan Perbankan',
   passing_grade: 70,
   description: '',
@@ -369,6 +370,10 @@ const selectedProgram = computed(() => {
   if (!form.value.program_id) return null
   return allPrograms.value.find(p => Number(p.id) === Number(form.value.program_id)) || null
 })
+
+const isOpenForAllClass = computed(() =>
+  Boolean(selectedProgram.value?.execution_type === 'OPEN_FOR_ALL' || form.value.is_unlimited)
+)
 
 // Available Nominations from Selected Program
 const availableNominations = computed(() => {
@@ -1044,7 +1049,8 @@ async function loadData() {
       form.value.duration_hours = c.duration_hours ?? c.program?.duration_hours ?? 8
       form.value.duration_days = c.duration_days ?? calcInclusiveDays(form.value.start_date, form.value.end_date)
       form.value.location_or_url = c.location_or_url || 'Ruang 1'
-      form.value.max_quota = c.max_quota || 25
+      form.value.is_unlimited = Boolean(c.is_unlimited || c.program?.execution_type === 'OPEN_FOR_ALL')
+      form.value.max_quota = form.value.is_unlimited ? null : (c.max_quota || 25)
       form.value.trainer_name = c.trainer_name || ''
       form.value.passing_grade = c.passing_grade || 70
       form.value.description = c.description || ''
@@ -1230,7 +1236,8 @@ async function submitForm() {
       duration_hours: Number(form.value.duration_hours || 8),
       duration_days: parseInt(String(form.value.duration_days || 1), 10) || 1,
       location_or_url: form.value.location_or_url,
-      max_quota: form.value.max_quota,
+      max_quota: isOpenForAllClass.value ? null : form.value.max_quota,
+      is_unlimited: isOpenForAllClass.value,
       trainer_name: form.value.trainer_name,
       instructors: instructorList,
       passing_grade: form.value.passing_grade || 70,
@@ -1319,7 +1326,7 @@ async function submitForm() {
         <div class="bg-blue-50/50 p-3 rounded-2xl border border-blue-100/60">
           <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Participant Capacity', 'Kapasitas Peserta') }}</span>
           <span class="text-base font-extrabold text-[#002855]">
-            {{ form.enrolled_participants.length }} / {{ form.max_quota || 0 }} {{ $l('Seats', 'Kursi') }}
+            {{ form.enrolled_participants.length }} / {{ isOpenForAllClass ? $l('Unlimited', 'Tanpa Batas') : `${form.max_quota || 0} ${$l('Seats', 'Kursi')}` }}
           </span>
         </div>
 
@@ -1735,11 +1742,18 @@ async function submitForm() {
           <!-- Kuota Peserta -->
           <div>
             <label class="block font-bold text-gray-700 uppercase tracking-wider mb-1.5">{{ $l('Class Quota Capacity', 'Kapasitas Kuota Kelas') }}</label>
+            <div
+              v-if="isOpenForAllClass"
+              class="w-full bg-emerald-50 text-xs font-bold text-emerald-700 rounded-xl px-3.5 py-2.5 border border-emerald-200"
+            >
+              {{ $l('Unlimited (Open for All Program)', 'Tanpa Batas / Unlimited (Program Open for All)') }}
+            </div>
             <input
+              v-else
               v-model.number="form.max_quota"
               type="number"
               min="1"
-              max="200"
+              max="5000"
               class="w-full bg-white text-xs font-semibold text-gray-900 rounded-xl px-3.5 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none transition shadow-2xs"
             />
           </div>
@@ -1765,7 +1779,12 @@ async function submitForm() {
             </div>
             <div>
               <h3 class="text-sm font-extrabold text-gray-900">{{ $l('Training Materials', 'Materi Pelatihan') }}</h3>
-              <p class="text-[11px] text-gray-500">{{ $l('Auto-filled from selected Program (Materials & Day are read-only; Facilitator is editable and syncs back to Program)', 'Terisi otomatis dari Program (Materi & Hari bersifat read-only; Fasilitator dapat diubah & otomatis tersinkron ke Program)') }}</p>
+              <p class="text-[11px] text-gray-500">
+                {{ isOpenForAllClass
+                  ? $l('Open for All program — materials are configured once at the Program menu and synced automatically to this single class.', 'Program Open for All — materi cukup diatur sekali di menu Program dan disinkronkan otomatis ke kelas tunggal ini.')
+                  : $l('Auto-filled from selected Program (Materials & Day are read-only; Facilitator is editable and syncs back to Program)', 'Terisi otomatis dari Program (Materi & Hari bersifat read-only; Fasilitator dapat diubah & otomatis tersinkron ke Program)')
+                }}
+              </p>
             </div>
           </div>
 
@@ -2140,7 +2159,17 @@ async function submitForm() {
             <div>
               <h3 class="text-sm font-extrabold text-gray-900">{{ $l('Enrolled Participants in This Class Batch', 'Peserta Terdaftar di Angkatan Kelas Ini') }}</h3>
               <p class="text-[11px] text-gray-500">
-                {{ $l('Total enrolled:', 'Total terdaftar:') }} <strong>{{ form.enrolled_participants.length }}</strong> {{ $l('of quota', 'dari kuota') }} <strong>{{ form.max_quota }}</strong> {{ $l('participants', 'peserta') }}
+                {{ isOpenForAllClass
+                  ? $l('Total enrolled:', 'Total terdaftar:')
+                  : $l('Total enrolled:', 'Total terdaftar:')
+                }}
+                <strong>{{ form.enrolled_participants.length }}</strong>
+                <template v-if="isOpenForAllClass">
+                  ({{ $l('Open for All — Unlimited Quota', 'Open for All — Kuota Tanpa Batas') }})
+                </template>
+                <template v-else>
+                  {{ $l('of quota', 'dari kuota') }} <strong>{{ form.max_quota }}</strong> {{ $l('participants', 'peserta') }}
+                </template>
               </p>
             </div>
           </div>

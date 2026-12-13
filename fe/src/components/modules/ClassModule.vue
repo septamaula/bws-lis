@@ -582,6 +582,12 @@ defineExpose({
               {{ row.program_title }}
             </p>
             <div class="flex items-center gap-1.5 mt-0.5 text-[10px] text-gray-400">
+              <span
+                v-if="row.is_unlimited || row.program?.execution_type === 'OPEN_FOR_ALL'"
+                class="px-1.5 py-0.2 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 font-bold"
+              >
+                Open for All
+              </span>
               <span class="px-1.5 py-0.2 rounded bg-gray-50 text-gray-600 border border-gray-100 font-medium">
                 {{ row.method || 'In-Classroom' }}
               </span>

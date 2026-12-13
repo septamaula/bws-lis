@@ -43,6 +43,7 @@ class TrainingProgram extends Model
         'facilitator',
         'duration_text',
         'program_type',
+        'execution_type',
         'unit_initiator',
         'activity_type',
         'bi_category',
@@ -113,6 +114,11 @@ class TrainingProgram extends Model
     protected $appends = [
         'remaining_budget',
     ];
+
+    public function isOpenForAll(): bool
+    {
+        return ($this->execution_type ?? 'BATCH') === 'OPEN_FOR_ALL';
+    }
 
     public function getRemainingBudgetAttribute(): float
     {

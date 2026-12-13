@@ -37,6 +37,8 @@ const emit = defineEmits(['refresh-program', 'open-class-detail'])
 
 const classes = computed(() => props.program?.classes || [])
 
+const isOpenForAll = computed(() => (props.program?.execution_type || 'BATCH') === 'OPEN_FOR_ALL')
+
 const totalQuota = computed(() =>
   classes.value.reduce((acc, c) => acc + Number(c.max_quota || 0), 0)
 )
@@ -119,7 +121,8 @@ function buildDefaultBatchForm() {
     location_or_url: props.program?.location || 'BWS Corporate Learning Center',
     trainer_name: props.program?.facilitator || 'Tim Fasilitator BWS',
     pic_user_ids: [],
-    max_quota: Number(props.program?.target_participants_count || 25),
+    max_quota: isOpenForAll.value ? null : Number(props.program?.target_participants_count || 25),
+    is_unlimited: isOpenForAll.value,
     passing_grade: Number(props.program?.passing_grade || 70),
     notes: ''
   }
@@ -217,20 +220,28 @@ function competencyLevelBadgeClass(level) {
 function selectAllKaryawan() {
   const niks = filteredKaryawans.value.map(k => k.nik).filter(Boolean)
   const merged = Array.from(new Set([...selectedParticipantNiks.value, ...niks]))
-  if (merged.length > Number(form.value.max_quota || 0)) {
-    form.value.max_quota = Math.min(200, merged.length)
+  if (isOpenForAll.value || form.value.is_unlimited) {
+    selectedParticipantNiks.value = merged
+    return
   }
-  selectedParticipantNiks.value = merged.slice(0, Number(form.value.max_quota || 200))
+  if (merged.length > Number(form.value.max_quota || 0)) {
+    form.value.max_quota = Math.min(5000, merged.length)
+  }
+  selectedParticipantNiks.value = merged.slice(0, Number(form.value.max_quota || 5000))
 }
 
 function selectAllByTargetJabatan() {
   const niks = matchingTargetKaryawans.value.map(k => k.nik).filter(Boolean)
   if (niks.length === 0) return
   const merged = Array.from(new Set([...selectedParticipantNiks.value, ...niks]))
-  if (merged.length > Number(form.value.max_quota || 0)) {
-    form.value.max_quota = Math.min(200, merged.length)
+  if (isOpenForAll.value || form.value.is_unlimited) {
+    selectedParticipantNiks.value = merged
+    return
   }
-  selectedParticipantNiks.value = merged.slice(0, Number(form.value.max_quota || 200))
+  if (merged.length > Number(form.value.max_quota || 0)) {
+    form.value.max_quota = Math.min(5000, merged.length)
+  }
+  selectedParticipantNiks.value = merged.slice(0, Number(form.value.max_quota || 5000))
 }
 
 function clearSelectedParticipants() {
@@ -242,7 +253,7 @@ function toggleParticipant(nik) {
   if (idx >= 0) {
     selectedParticipantNiks.value.splice(idx, 1)
   } else {
-    if (selectedParticipantNiks.value.length >= Number(form.value.max_quota || 25)) {
+    if (!isOpenForAll.value && !form.value.is_unlimited && selectedParticipantNiks.value.length >= Number(form.value.max_quota || 25)) {
       feedback.value = {
         type: 'error',
         message: l(
@@ -368,8 +379,8 @@ async function submitNewClass() {
     feedback.value = { type: 'error', message: l('Location or virtual URL is required.', 'Lokasi atau tautan kelas wajib diisi.') }
     return
   }
-  const quota = parseInt(String(form.value.max_quota || 0), 10)
-  if (!quota || quota < 1) {
+  const quota = (isOpenForAll.value || form.value.is_unlimited) ? null : parseInt(String(form.value.max_quota || 0), 10)
+  if (!isOpenForAll.value && !form.value.is_unlimited && (!quota || quota < 1)) {
     feedback.value = { type: 'error', message: l('Student count / quota must be at least 1.', 'Jumlah murid / kuota minimal 1 orang.') }
     return
   }
@@ -414,6 +425,7 @@ async function submitNewClass() {
       trainer_name: form.value.trainer_name?.trim() || null,
       pic_user_ids: form.value.pic_user_ids,
       max_quota: quota,
+      is_unlimited: Boolean(isOpenForAll.value || form.value.is_unlimited),
       passing_grade: Number(form.value.passing_grade || 70),
       notes: form.value.notes?.trim() || null,
       sessions,
@@ -493,35 +505,59 @@ onMounted(() => {
             <GraduationCap class="w-5 h-5" />
           </div>
           <div>
-            <h3 class="text-sm font-bold text-gray-900">
-              {{ $l('Program Classes & Student Quotas', 'Daftar Kelas & Jumlah Murid Program') }}
+            <h3 class="text-sm font-bold text-gray-900 flex items-center gap-2 flex-wrap">
+              <span>{{ $l('Program Classes & Student Quotas', 'Daftar Kelas & Jumlah Murid Program') }}</span>
+              <span
+                class="px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                :class="isOpenForAll ? 'bg-indigo-50 text-indigo-700 border-indigo-200' : 'bg-blue-50 text-[#0067AC] border-blue-200'"
+              >
+                {{ isOpenForAll ? 'Open for All' : 'Batch' }}
+              </span>
             </h3>
             <p class="text-xs text-gray-500 mt-0.5">
-              {{ $l(
-                'Create multiple class batches directly from this program and configure student capacity (quota). The Class module is reserved for batch detailing.',
-                'Buat beberapa angkatan kelas (multiple class) langsung dari program ini beserta jumlah muridnya. Modul Class hanya digunakan untuk detailing kelas.'
-              ) }}
+              {{ isOpenForAll
+                ? $l(
+                  'Open for All programs automatically maintain 1 single class with unlimited participant capacity. Use Detail to enroll employees (Select All or individual).',
+                  'Program Open for All otomatis memiliki 1 kelas tunggal dengan kuota tanpa batas (Unlimited). Buka Detail untuk mendaftarkan peserta (Select All atau pilih individu).'
+                )
+                : $l(
+                  'Create multiple class batches directly from this program and configure student capacity (quota). The Class module is reserved for batch detailing.',
+                  'Buat beberapa angkatan kelas (multiple class) langsung dari program ini beserta jumlah muridnya. Modul Class hanya digunakan untuk detailing kelas.'
+                )
+              }}
             </p>
             <div class="flex flex-wrap items-center gap-3 mt-2 text-[11px] font-bold">
               <span class="px-2.5 py-0.5 rounded-full bg-blue-50 text-[#0067AC] border border-blue-200 font-mono">
-                {{ classes.length }} {{ $l('Classes', 'Kelas / Batch') }}
+                {{ classes.length }} {{ $l('Classes', 'Kelas') }}
               </span>
               <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono">
-                {{ $l('Total Capacity:', 'Total Kuota Murid:') }} {{ totalEnrolled }} / {{ totalQuota }} {{ $l('Students', 'Murid') }}
+                <template v-if="isOpenForAll">
+                  {{ $l('Enrolled:', 'Terdaftar:') }} {{ totalEnrolled }} • {{ $l('Quota: Unlimited', 'Kuota: Tanpa Batas (Unlimited)') }}
+                </template>
+                <template v-else>
+                  {{ $l('Total Capacity:', 'Total Kuota Murid:') }} {{ totalEnrolled }} / {{ totalQuota }} {{ $l('Students', 'Murid') }}
+                </template>
               </span>
             </div>
           </div>
         </div>
 
         <button
+          v-if="!isOpenForAll || classes.length === 0"
           type="button"
           @click="showCreateForm ? (showCreateForm = false) : openCreatePanel()"
           class="px-4 py-2.5 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer shrink-0 self-start sm:self-center"
         >
           <Plus v-if="!showCreateForm" class="w-4 h-4" />
           <X v-else class="w-4 h-4" />
-          <span>{{ showCreateForm ? $l('Close Form', 'Tutup Form') : $l('Create Class Batch', 'Buat Class Baru') }}</span>
+          <span>{{ showCreateForm ? $l('Close Form', 'Tutup Form') : (isOpenForAll ? $l('Create Single Class', 'Buat Kelas Tunggal') : $l('Create Class Batch', 'Buat Class Baru')) }}</span>
         </button>
+        <span
+          v-else
+          class="px-3.5 py-2 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-xs font-bold shrink-0 self-start sm:self-center"
+        >
+          {{ $l('Auto 1 Class (Open for All)', 'Otomatis 1 Kelas (Open for All)') }}
+        </span>
       </div>
 
       <!-- Picked Target Jabatan & Competencies from Tab 1 -->
@@ -603,11 +639,18 @@ onMounted(() => {
 
         <div>
           <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Student Quota (Jumlah Murid)', 'Jumlah Murid / Kuota') }} *</label>
+          <div
+            v-if="isOpenForAll || form.is_unlimited"
+            class="w-full px-3.5 py-2.5 rounded-xl border border-emerald-200 bg-emerald-50 font-bold text-emerald-700 text-xs"
+          >
+            {{ $l('Unlimited (Open for All)', 'Tanpa Batas / Unlimited (Open for All)') }}
+          </div>
           <input
+            v-else
             v-model.number="form.max_quota"
             type="number"
             min="1"
-            max="200"
+            max="5000"
             class="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 font-mono font-extrabold text-[#0067AC] focus:border-[#0067AC] focus:outline-none"
           />
         </div>
@@ -810,10 +853,16 @@ onMounted(() => {
               <span>{{ $l('Enroll Students Now (Optional)', 'Masukkan Daftar Murid Awal (Opsional)') }}</span>
             </p>
             <p class="text-[11px] text-gray-500">
-              {{ $l(
-                `Selected ${selectedParticipantNiks.length} of ${form.max_quota} quota. You can also enroll/adjust students later in the Class Detail module.`,
-                `Terpilih ${selectedParticipantNiks.length} dari kuota ${form.max_quota} murid. Peserta juga bisa dikelola nanti di detailing modul Class.`
-              ) }}
+              {{ (isOpenForAll || form.is_unlimited)
+                ? $l(
+                  `Selected ${selectedParticipantNiks.length} participants (Unlimited quota). You can also enroll/adjust later in Class Detail.`,
+                  `Terpilih ${selectedParticipantNiks.length} peserta (Kuota Tanpa Batas). Peserta juga bisa dikelola nanti di detail kelas.`
+                )
+                : $l(
+                  `Selected ${selectedParticipantNiks.length} of ${form.max_quota} quota. You can also enroll/adjust students later in the Class Detail module.`,
+                  `Terpilih ${selectedParticipantNiks.length} dari kuota ${form.max_quota} murid. Peserta juga bisa dikelola nanti di detailing modul Class.`
+                )
+              }}
             </p>
           </div>
 
@@ -994,7 +1043,8 @@ onMounted(() => {
               </td>
               <td class="py-3.5 px-4 text-center whitespace-nowrap">
                 <span class="font-mono font-bold text-[#0067AC]">{{ cls.enrollments_count ?? cls.enrolled_count ?? 0 }}</span>
-                <span class="text-gray-400 font-mono"> / {{ cls.max_quota || 25 }}</span>
+                <span v-if="cls.is_unlimited || isOpenForAll" class="text-emerald-600 font-bold"> / {{ $l('Unlimited', 'Tanpa Batas') }}</span>
+                <span v-else class="text-gray-400 font-mono"> / {{ cls.max_quota || 25 }}</span>
                 <span class="block text-[10px] text-gray-500 font-medium">{{ $l('Students', 'Murid') }}</span>
               </td>
               <td class="py-3.5 px-4 text-center whitespace-nowrap">

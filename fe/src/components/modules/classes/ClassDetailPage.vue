@@ -61,6 +61,10 @@ const trainingClass = ref(null)
 const classStats = ref({})
 const availableNominations = ref([])
 
+const isUnlimitedClass = computed(() =>
+  Boolean(trainingClass.value?.is_unlimited || trainingClass.value?.program?.execution_type === 'OPEN_FOR_ALL')
+)
+
 // Active Sub-Tab: 'overview' | 'attendance' | 'evaluation' | 'roster'
 const activeSubTab = ref('attendance')
 
@@ -1098,7 +1102,7 @@ onMounted(() => {
           <div class="bg-blue-50/50 p-3 rounded-2xl border border-blue-100/60">
             <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Participant Capacity', 'Kapasitas Peserta') }}</span>
             <span class="text-base font-extrabold text-[#002855]">
-              {{ trainingClass.enrollments?.length || 0 }} / {{ trainingClass.max_quota }} {{ $l('Seats', 'Kursi') }}
+              {{ trainingClass.enrollments?.length || 0 }} / {{ isUnlimitedClass ? $l('Unlimited', 'Tanpa Batas') : `${trainingClass.max_quota} ${$l('Seats', 'Kursi')}` }}
             </span>
           </div>
 
@@ -1797,8 +1801,16 @@ onMounted(() => {
 
           <!-- Training Materials List -->
           <div class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs space-y-4">
-            <h3 class="text-sm font-extrabold text-[#002855] pb-3 border-b border-gray-100 flex items-center justify-between">
-              <span>{{ $l('Training Materials', 'Daftar Materi Pelatihan') }}</span>
+            <h3 class="text-sm font-extrabold text-[#002855] pb-3 border-b border-gray-100 flex items-center justify-between flex-wrap gap-2">
+              <span class="flex items-center gap-2">
+                <span>{{ $l('Training Materials', 'Daftar Materi Pelatihan') }}</span>
+                <span
+                  v-if="isUnlimitedClass"
+                  class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold"
+                >
+                  {{ $l('Synced from Program (Open for All)', 'Sinkron dari Program (Open for All)') }}
+                </span>
+              </span>
               <span class="text-xs font-bold text-[#0067AC]">{{ trainingClass.sessions?.length || 0 }} {{ $l('Materials', 'Materi') }}</span>
             </h3>
 
@@ -1893,7 +1905,14 @@ onMounted(() => {
           <div>
             <h3 class="text-sm font-extrabold text-[#002855]">{{ $l('Enrolled Participants (Batch Roster)', 'Daftar Peserta Terdaftar (Anggota Angkatan)') }}</h3>
             <p class="text-[11px] text-gray-500">
-              {{ $l('Currently enrolled participants:', 'Total peserta terdaftar saat ini:') }} {{ trainingClass.enrollments?.length || 0 }} {{ $l('of quota', 'dari kuota') }} {{ trainingClass.max_quota }} {{ $l('seats.', 'kursi.') }}
+              {{ $l('Currently enrolled participants:', 'Total peserta terdaftar saat ini:') }}
+              <strong>{{ trainingClass.enrollments?.length || 0 }}</strong>
+              <template v-if="isUnlimitedClass">
+                • <span class="font-bold text-emerald-700">{{ $l('Open for All — Unlimited Quota', 'Open for All — Kuota Tanpa Batas (Unlimited)') }}</span>
+              </template>
+              <template v-else>
+                {{ $l('of quota', 'dari kuota') }} {{ trainingClass.max_quota }} {{ $l('seats.', 'kursi.') }}
+              </template>
             </p>
           </div>
 
@@ -2467,8 +2486,8 @@ onMounted(() => {
           </div>
 
           <!-- Filter & Search Toolbar -->
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-4 pb-2 text-xs">
-            <div class="sm:col-span-2 relative">
+          <div class="grid grid-cols-1 sm:grid-cols-12 gap-2.5 pt-4 pb-2 text-xs items-center">
+            <div class="sm:col-span-6 relative">
               <input
                 v-model="searchPegawai"
                 type="text"
@@ -2478,7 +2497,7 @@ onMounted(() => {
               <Search class="w-4 h-4 text-gray-400 absolute left-3 top-2.5" />
             </div>
 
-            <div class="w-full">
+            <div class="sm:col-span-4 w-full">
               <AppSearchableSelect
                 v-model="filterPegawaiDept"
                 :options="deptFilterOptions"
@@ -2486,6 +2505,22 @@ onMounted(() => {
                 :search-placeholder="$l('Search work unit...', 'Cari unit kerja...')"
                 input-class="bg-gray-50 border-gray-200 text-gray-700 py-2"
               />
+            </div>
+
+            <div class="sm:col-span-2 flex justify-end">
+              <button
+                type="button"
+                @click="selectAllFilteredPegawai"
+                :disabled="filteredMasterPegawai.filter(k => !isPegawaiEnrolledInDetail(k)).length === 0"
+                class="w-full px-3 py-2 rounded-xl bg-[#EBF4FC] hover:bg-[#d5e9f8] text-[#0067AC] border border-blue-200 font-bold text-[11px] transition cursor-pointer disabled:opacity-40 whitespace-nowrap"
+              >
+                {{
+                  filteredMasterPegawai.filter(k => !isPegawaiEnrolledInDetail(k)).length > 0 &&
+                  filteredMasterPegawai.filter(k => !isPegawaiEnrolledInDetail(k)).every(k => selectedPegawaiIds.includes(k.karyawan_id))
+                    ? $l('Unselect All', 'Batal Pilih Semua')
+                    : $l('Select All', 'Pilih Semua')
+                }}
+              </button>
             </div>
           </div>
 

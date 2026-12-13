@@ -514,7 +514,12 @@ onMounted(() => {
           </div>
           <div>
             <p class="text-[11px] text-gray-400 font-medium">{{ $l('Number of Classes', 'Jumlah Kelas') }}</p>
-            <p class="text-base sm:text-lg font-extrabold text-gray-900 font-mono">{{ program.classes?.length || 0 }} {{ $l('Classes', 'Kelas') }}</p>
+            <p class="text-base sm:text-lg font-extrabold text-gray-900 font-mono">
+              {{ program.classes?.length || 0 }} {{ $l('Classes', 'Kelas') }}
+              <span v-if="program.execution_type === 'OPEN_FOR_ALL'" class="ml-1 text-[10px] font-sans font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 align-middle">
+                Open for All
+              </span>
+            </p>
           </div>
         </div>
       </div>
@@ -601,7 +606,13 @@ onMounted(() => {
           <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-100 space-y-1">
             <span class="text-gray-400 font-medium block">{{ $l('BI Category & Type', 'Kategori BI & Tipe') }}</span>
             <span class="font-bold text-[#0067AC] block">{{ program.bi_category || $l('Banking Regulation', 'Regulasi Perbankan') }}</span>
-            <span class="text-gray-500 block">{{ $l('Type:', 'Tipe:') }} {{ program.activity_type || program.program_type || $l('Training', 'Pelatihan') }}</span>
+            <span class="text-gray-500 block">
+              {{ $l('Type:', 'Tipe:') }} {{ program.activity_type || program.program_type || $l('Training', 'Pelatihan') }}
+              &bull;
+              <strong :class="program.execution_type === 'OPEN_FOR_ALL' ? 'text-indigo-700' : 'text-[#0067AC]'">
+                {{ program.execution_type === 'OPEN_FOR_ALL' ? 'Open for All' : 'Batch' }}
+              </strong>
+            </span>
           </div>
         </div>
 

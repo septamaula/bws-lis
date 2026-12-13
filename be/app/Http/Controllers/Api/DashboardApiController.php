@@ -325,7 +325,8 @@ class DashboardApiController extends Controller
                 'start_date' => $c->start_date ? substr((string) $c->start_date, 0, 10) : null,
                 'end_date' => $c->end_date ? substr((string) $c->end_date, 0, 10) : null,
                 'location' => $c->location_or_url ?? 'BWS Learning Center',
-                'max_quota' => (int) ($c->max_quota ?? 25),
+                'is_unlimited' => (bool) ($c->is_unlimited || $c->program?->isOpenForAll()),
+                'max_quota' => ($c->is_unlimited || $c->program?->isOpenForAll()) ? null : (int) ($c->max_quota ?? 25),
             ])
             ->values()
             ->all();
@@ -388,7 +389,7 @@ class DashboardApiController extends Controller
         }
 
         $currentCount = ClassEnrollment::where('training_class_id', $class->id)->count();
-        if ($class->max_quota && $currentCount >= $class->max_quota) {
+        if (! $class->is_unlimited && ! $class->program?->isOpenForAll() && $class->max_quota && $currentCount >= $class->max_quota) {
             return response()->json([
                 'message' => "Kuota kelas {$class->class_code} ({$class->max_quota} peserta) sudah penuh.",
             ], 422);

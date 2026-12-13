@@ -9,6 +9,7 @@ use App\Models\AuditLog;
 use App\Models\BiCategory;
 use App\Models\Category;
 use App\Models\ClassEnrollment;
+use App\Models\ClassSession;
 use App\Models\Competency;
 use App\Models\Facilitator;
 use App\Models\Karyawan;
@@ -16,6 +17,7 @@ use App\Models\ProgramBudgetItem;
 use App\Models\ProgramEmployeeBudget;
 use App\Models\ProgramParticipant;
 use App\Models\TnaProposal;
+use App\Models\TrainingClass;
 use App\Models\TrainingLocation;
 use App\Models\TrainingMaterial;
 use App\Models\TrainingProgram;
@@ -218,6 +220,7 @@ class ProgramApiController extends Controller
             'duration_days' => 'nullable|integer|min:1|max:365',
             'duration_text' => 'nullable|string|max:100',
             'program_type' => 'nullable|string|max:100',
+            'execution_type' => 'nullable|in:BATCH,OPEN_FOR_ALL',
             'unit_initiator' => 'nullable|string|max:150',
             'activity_type' => 'nullable|string|max:100',
             'bi_category' => 'nullable|string|max:150',
@@ -386,6 +389,7 @@ class ProgramApiController extends Controller
                 'duration_days' => $validated['duration_days'] ?? ((! empty($validated['start_date']) && ! empty($validated['end_date'])) ? max(1, Carbon::parse($validated['start_date'])->diffInDays(Carbon::parse($validated['end_date'])) + 1) : 1),
                 'duration_text' => $validated['duration_text'] ?? (($validated['duration_days'] ?? 1).' Hari ('.($validated['duration_hours'] ?? 8).' Jam)'),
                 'program_type' => $validated['program_type'] ?? 'In-House Training',
+                'execution_type' => $validated['execution_type'] ?? 'BATCH',
                 'unit_initiator' => $validated['unit_initiator'] ?? null,
                 'activity_type' => $validated['activity_type'] ?? 'Pelatihan',
                 'bi_category' => $validated['bi_category'] ?? null,
@@ -472,6 +476,10 @@ class ProgramApiController extends Controller
                     'email' => $p['email'] ?? null,
                     'status' => 'NOMINATED',
                 ]);
+            }
+
+            if ($program->isOpenForAll()) {
+                $this->ensureOpenForAllSingleClass($program, $user, $participants);
             }
 
             // Catat history
@@ -570,6 +578,7 @@ class ProgramApiController extends Controller
             'end_date' => 'nullable|date',
             'facilitator' => 'nullable|string|max:150',
             'program_type' => 'nullable|string|max:100',
+            'execution_type' => 'nullable|in:BATCH,OPEN_FOR_ALL',
             'unit_initiator' => 'nullable|string|max:150',
             'activity_type' => 'nullable|string|max:100',
             'bi_category' => 'nullable|string|max:150',
@@ -687,6 +696,9 @@ class ProgramApiController extends Controller
             }
             if ($request->has('program_type')) {
                 $program->program_type = $request->input('program_type');
+            }
+            if (isset($validated['execution_type'])) {
+                $program->execution_type = $validated['execution_type'];
             }
             if ($request->has('unit_initiator')) {
                 $program->unit_initiator = $request->input('unit_initiator');
@@ -886,7 +898,26 @@ class ProgramApiController extends Controller
 
             $program->save();
 
+            if ($program->isOpenForAll()) {
+                $this->ensureOpenForAllSingleClass($program, $user, [], true);
+            } else {
+                TrainingClass::where('program_id', $program->id)
+                    ->where('is_unlimited', true)
+                    ->whereNull('max_quota')
+                    ->update([
+                        'is_unlimited' => false,
+                        'max_quota' => max(1, (int) ($program->target_participants_count ?? 25)),
+                    ]);
+            }
+
             $freshProgram = $this->budgetSync->recalculateProgramBudgets($program);
+            $freshProgram->load([
+                'tnaProposal',
+                'tnaItem',
+                'budgetItems',
+                'participants',
+                'classes' => fn ($q) => $q->withCount(['sessions', 'enrollments'])->orderByDesc('id'),
+            ]);
             $empPayload = $this->budgetSync->getEmployeeBudgetPayload($freshProgram);
 
             AuditLog::record('UPDATE_TRAINING_PROGRAM', $freshProgram, $oldProgram, $freshProgram->toArray());
@@ -1021,6 +1052,18 @@ class ProgramApiController extends Controller
             }
 
             $program->save();
+
+            if ($program->isOpenForAll()) {
+                $this->ensureOpenForAllSingleClass($program, $user, [], true);
+            } else {
+                TrainingClass::where('program_id', $program->id)
+                    ->where('is_unlimited', true)
+                    ->whereNull('max_quota')
+                    ->update([
+                        'is_unlimited' => false,
+                        'max_quota' => max(1, (int) ($program->target_participants_count ?? 25)),
+                    ]);
+            }
 
             AuditLog::record('WORKFLOW_'.$decision.'_PROGRAM', $program, [
                 'status' => $oldStatus,
@@ -1327,5 +1370,163 @@ class ProgramApiController extends Controller
             })
             ->values()
             ->all();
+    }
+
+    /**
+     * Auto-create (and optionally sync) the single unlimited class for an Open for All program.
+     *
+     * @param  array<int, array<string, mixed>>  $participants
+     */
+    private function ensureOpenForAllSingleClass(
+        TrainingProgram $program,
+        mixed $user,
+        array $participants = [],
+        bool $syncExisting = false
+    ): TrainingClass {
+        $existingClass = TrainingClass::where('program_id', $program->id)
+            ->orderBy('id')
+            ->first();
+
+        $startDate = $program->start_date ? Carbon::parse($program->start_date)->toDateString() : now()->toDateString();
+        $endDate = $program->end_date ? Carbon::parse($program->end_date)->toDateString() : $startDate;
+        if (Carbon::parse($endDate)->lt(Carbon::parse($startDate))) {
+            $endDate = $startDate;
+        }
+
+        if (! $existingClass) {
+            $progCodeClean = preg_replace('/[^A-Za-z0-9]/', '', (string) $program->program_code);
+            $year = $program->year ?: (int) date('Y');
+            $baseCode = 'CLS-'.$year.'-'.substr($progCodeClean, -6).'-ALL';
+            $classCode = $baseCode;
+            $suffix = 2;
+            while (TrainingClass::where('class_code', $classCode)->exists()) {
+                $classCode = $baseCode.$suffix++;
+            }
+
+            $existingClass = TrainingClass::create([
+                'program_id' => $program->id,
+                'tna_proposal_id' => $program->tna_proposal_id,
+                'class_code' => $classCode,
+                'pic_name' => $user?->name ?? 'Staff HC Training',
+                'pic_user_ids' => $user?->id ? [(int) $user->id] : null,
+                'batch_name' => $program->title,
+                'method' => $program->method ?: 'In-Classroom',
+                'start_date' => $startDate,
+                'end_date' => $endDate,
+                'daily_schedule' => '08:30 - 16:30 WIB',
+                'duration_hours' => (float) ($program->duration_hours ?? 8),
+                'duration_days' => (int) ($program->duration_days ?? max(1, Carbon::parse($startDate)->diffInDays(Carbon::parse($endDate)) + 1)),
+                'location_or_url' => $program->location ?: 'BWS Corporate Learning Center',
+                'max_quota' => null,
+                'is_unlimited' => true,
+                'enrolled_count' => 0,
+                'trainer_name' => $program->facilitator ?: 'Tim Fasilitator BWS',
+                'passing_grade' => (int) ($program->passing_grade ?? 70),
+                'description' => "Kelas Open for All untuk program {$program->title}",
+                'documents' => [],
+                'documentation_photos' => [],
+                'evaluation_config' => [],
+                'dual_control_status' => 'PENDING_CHECKER',
+                'maker_id' => $user?->id ?? 1,
+                'is_attendance_open' => true,
+            ]);
+
+            $enrolledCount = 0;
+            foreach ($participants as $p) {
+                if (empty($p['name'])) {
+                    continue;
+                }
+                ClassEnrollment::create([
+                    'training_class_id' => $existingClass->id,
+                    'user_id' => $p['user_id'] ?? null,
+                    'nik' => $p['nik'] ?? null,
+                    'participant_name' => $p['name'],
+                    'department' => $p['department'] ?? ($program->department ?? 'Operations'),
+                    'branch' => $p['branch'] ?? 'Kantor Pusat BWS',
+                    'position' => $p['position'] ?? 'Staff',
+                    'attendance_status' => 'REGISTERED',
+                    'completion_status' => 'NOT_STARTED',
+                    'attendance_percentage' => 0,
+                ]);
+                $enrolledCount++;
+            }
+            if ($enrolledCount > 0) {
+                $existingClass->update(['enrolled_count' => $enrolledCount]);
+            }
+
+            $this->syncProgramMaterialsToSingleClass($program, $existingClass);
+        } elseif ($syncExisting) {
+            $existingClass->update([
+                'batch_name' => $existingClass->batch_name ?: $program->title,
+                'method' => $program->method ?: $existingClass->method,
+                'start_date' => $program->start_date ? $startDate : $existingClass->start_date,
+                'end_date' => $program->end_date ? $endDate : $existingClass->end_date,
+                'duration_hours' => (float) ($program->duration_hours ?? $existingClass->duration_hours ?? 8),
+                'duration_days' => (int) ($program->duration_days ?? $existingClass->duration_days ?? 1),
+                'location_or_url' => $program->location ?: $existingClass->location_or_url,
+                'trainer_name' => $program->facilitator ?: $existingClass->trainer_name,
+                'passing_grade' => (int) ($program->passing_grade ?? $existingClass->passing_grade ?? 70),
+                'max_quota' => null,
+                'is_unlimited' => true,
+            ]);
+
+            $this->syncProgramMaterialsToSingleClass($program, $existingClass);
+        }
+
+        return $existingClass;
+    }
+
+    /**
+     * Sync materials configured at Program level into ClassSession records of its Open-for-All single class.
+     */
+    private function syncProgramMaterialsToSingleClass(TrainingProgram $program, TrainingClass $class): void
+    {
+        $progMaterials = is_array($program->materials) ? $program->materials : [];
+        $existingSessions = $class->sessions()->orderBy('session_number')->get();
+
+        // Preload default facilitators for referenced materials
+        $matIds = collect($progMaterials)->pluck('training_material_id')->filter()->map(fn ($id) => (int) $id)->unique()->all();
+        $masterMaterials = ! empty($matIds)
+            ? TrainingMaterial::with('facilitators:id,name')->whereIn('id', $matIds)->get()->keyBy('id')
+            : collect();
+
+        $baseDate = $class->start_date ? Carbon::parse($class->start_date) : now();
+
+        $class->sessions()->delete();
+        foreach ($progMaterials as $idx => $pm) {
+            $matId = ! empty($pm['training_material_id']) ? (int) $pm['training_material_id'] : null;
+            $topic = trim((string) ($pm['material_name'] ?? $pm['material_code'] ?? ('Materi '.($idx + 1))));
+            $day = max(1, (int) ($pm['day'] ?? 1));
+
+            $matchedExisting = $existingSessions->first(function ($s) use ($matId, $topic) {
+                if ($matId && (int) $s->training_material_id === $matId) {
+                    return true;
+                }
+
+                return $topic !== '' && strcasecmp((string) $s->topic, $topic) === 0;
+            });
+
+            $masterFacName = $matId ? $masterMaterials->get($matId)?->facilitators?->first()?->name : null;
+            $trainerName = trim((string) ($pm['trainer_name'] ?? ''))
+                ?: ($matchedExisting?->trainer_name ?: ($masterFacName ?: ($program->facilitator ?: $class->trainer_name)));
+
+            $sessionDate = $matchedExisting?->session_date
+                ? Carbon::parse($matchedExisting->session_date)->toDateString()
+                : $baseDate->copy()->addDays($day - 1)->toDateString();
+
+            ClassSession::create([
+                'training_class_id' => $class->id,
+                'training_material_id' => $matId,
+                'session_number' => $idx + 1,
+                'session_name' => $topic,
+                'session_date' => $sessionDate,
+                'start_time' => $matchedExisting?->start_time ?? '08:30',
+                'end_time' => $matchedExisting?->end_time ?? '16:30',
+                'topic' => $topic,
+                'day' => $day,
+                'trainer_name' => $trainerName,
+                'location_or_url' => $matchedExisting?->location_or_url ?? $class->location_or_url,
+            ]);
+        }
     }
 }
