@@ -13,6 +13,7 @@ class TrainingClass extends Model
         'tna_proposal_id',
         'class_code',
         'pic_name',
+        'pic_user_ids',
         'batch_name',
         'method',
         'start_date',
@@ -54,7 +55,36 @@ class TrainingClass extends Model
         'documentation_photos' => 'array',
         'evaluation_config' => 'array',
         'instructors' => 'array',
+        'pic_user_ids' => 'array',
     ];
+
+    protected $appends = ['pic_users'];
+
+    /**
+     * Resolve linked Master Pengguna (users) records for class PICs.
+     *
+     * @return array<int, array{id: int, name: string, email: ?string, nik: ?string, department: ?string}>
+     */
+    public function getPicUsersAttribute(): array
+    {
+        $ids = array_values(array_filter(array_map('intval', is_array($this->pic_user_ids) ? $this->pic_user_ids : [])));
+        if (empty($ids)) {
+            return [];
+        }
+
+        return User::whereIn('id', $ids)
+            ->orderBy('name')
+            ->get(['id', 'name', 'email', 'nik', 'department'])
+            ->map(fn (User $u) => [
+                'id' => $u->id,
+                'name' => $u->name,
+                'email' => $u->email,
+                'nik' => $u->nik,
+                'department' => $u->department,
+            ])
+            ->values()
+            ->all();
+    }
 
     public function tnaProposal(): BelongsTo
     {

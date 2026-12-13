@@ -15,7 +15,9 @@ import {
   Search,
   Briefcase,
   Award,
-  CheckSquare
+  CheckSquare,
+  UserCheck,
+  Edit2
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
@@ -56,6 +58,16 @@ const selectedParticipantNiks = ref([])
 const masterLocations = ref([])
 const masterFacilitators = ref([])
 
+// Master Pengguna (Users) for Class PIC (multiple allowed)
+const masterUsers = ref([])
+const loadingUsers = ref(false)
+const picSearch = ref('')
+const showPicModal = ref(false)
+const picEditTarget = ref(null)
+const picEditIds = ref([])
+const picEditSearch = ref('')
+const savingPic = ref(false)
+
 const methodOptions = [
   { value: 'In-Classroom', label: 'In-Classroom (Tatap Muka)' },
   { value: 'Virtual', label: 'Virtual (Live Webinar / Zoom)' },
@@ -74,6 +86,7 @@ const form = ref({
   duration_days: 1,
   location_or_url: '',
   trainer_name: '',
+  pic_user_ids: [],
   max_quota: 25,
   passing_grade: 70,
   notes: ''
@@ -106,6 +119,7 @@ function buildDefaultBatchForm() {
     duration_days: defaultDays,
     location_or_url: props.program?.location || 'BWS Corporate Learning Center',
     trainer_name: props.program?.facilitator || 'Tim Fasilitator BWS',
+    pic_user_ids: [],
     max_quota: Number(props.program?.target_participants_count || 25),
     passing_grade: Number(props.program?.passing_grade || 70),
     notes: ''
@@ -118,10 +132,24 @@ function onBatchDatesChange() {
   form.value.duration_days = calcInclusiveDays(form.value.start_date, form.value.end_date)
 }
 
+async function ensureMasterUsersLoaded() {
+  if (masterUsers.value.length > 0) return
+  loadingUsers.value = true
+  try {
+    const resUsers = await apiClient.get('/users').catch(() => ({ data: { users: [] } }))
+    masterUsers.value = (resUsers.data?.users || []).filter(u => u.is_active !== false)
+  } finally {
+    loadingUsers.value = false
+  }
+}
+
 async function openCreatePanel() {
   buildDefaultBatchForm()
+  picSearch.value = ''
   showCreateForm.value = true
   feedback.value = { type: '', message: '' }
+
+  ensureMasterUsersLoaded()
 
   if (karyawans.value.length === 0) {
     loadingKaryawan.value = true
@@ -229,6 +257,99 @@ function toggleParticipant(nik) {
   }
 }
 
+const selectedPicUsers = computed(() =>
+  form.value.pic_user_ids
+    .map(id => masterUsers.value.find(u => Number(u.id) === Number(id)))
+    .filter(Boolean)
+)
+
+const filteredMasterUsers = computed(() => {
+  const q = picSearch.value.trim().toLowerCase()
+  if (!q) return masterUsers.value
+  return masterUsers.value.filter(u =>
+    u.name?.toLowerCase().includes(q) ||
+    u.nik?.toLowerCase().includes(q) ||
+    u.department?.toLowerCase().includes(q) ||
+    u.email?.toLowerCase().includes(q) ||
+    u.level?.level_name?.toLowerCase().includes(q)
+  )
+})
+
+const filteredEditPicUsers = computed(() => {
+  const q = picEditSearch.value.trim().toLowerCase()
+  if (!q) return masterUsers.value
+  return masterUsers.value.filter(u =>
+    u.name?.toLowerCase().includes(q) ||
+    u.nik?.toLowerCase().includes(q) ||
+    u.department?.toLowerCase().includes(q) ||
+    u.email?.toLowerCase().includes(q) ||
+    u.level?.level_name?.toLowerCase().includes(q)
+  )
+})
+
+function togglePicUser(userId) {
+  const numId = Number(userId)
+  const idx = form.value.pic_user_ids.findIndex(id => Number(id) === numId)
+  if (idx >= 0) {
+    form.value.pic_user_ids.splice(idx, 1)
+  } else {
+    form.value.pic_user_ids.push(numId)
+  }
+}
+
+function toggleEditPicUser(userId) {
+  const numId = Number(userId)
+  const idx = picEditIds.value.findIndex(id => Number(id) === numId)
+  if (idx >= 0) {
+    picEditIds.value.splice(idx, 1)
+  } else {
+    picEditIds.value.push(numId)
+  }
+}
+
+async function openEditPicModal(cls) {
+  picEditTarget.value = cls
+  const existingIds = Array.isArray(cls.pic_user_ids) && cls.pic_user_ids.length > 0
+    ? cls.pic_user_ids.map(Number)
+    : (Array.isArray(cls.pic_users) ? cls.pic_users.map(u => Number(u.id)) : [])
+  picEditIds.value = Array.from(new Set(existingIds.filter(Boolean)))
+  picEditSearch.value = ''
+  showPicModal.value = true
+  await ensureMasterUsersLoaded()
+}
+
+async function saveClassPics() {
+  if (!picEditTarget.value) return
+  const ok = await confirmAction({
+    title: l('Update Class PICs?', 'Perbarui PIC Kelas?'),
+    message: l('Are you sure you want to save the selected Class PICs?', 'Apakah Anda yakin ingin menyimpan daftar PIC kelas ini?'),
+    confirmText: l('Yes, Save', 'Ya, Simpan'),
+    variant: 'primary'
+  })
+  if (!ok) return
+
+  savingPic.value = true
+  try {
+    await apiClient.put(`/classes/${picEditTarget.value.id}`, {
+      pic_user_ids: picEditIds.value
+    })
+    feedback.value = {
+      type: 'success',
+      message: l('Class PICs updated successfully.', 'PIC kelas berhasil diperbarui.')
+    }
+    showPicModal.value = false
+    picEditTarget.value = null
+    emit('refresh-program')
+  } catch (err) {
+    feedback.value = {
+      type: 'error',
+      message: err.response?.data?.message || l('Failed to update Class PICs.', 'Gagal memperbarui PIC kelas.')
+    }
+  } finally {
+    savingPic.value = false
+  }
+}
+
 async function submitNewClass() {
   if (!form.value.batch_name?.trim()) {
     feedback.value = { type: 'error', message: l('Batch / Class name is required.', 'Nama batch / kelas wajib diisi.') }
@@ -292,6 +413,7 @@ async function submitNewClass() {
       duration_days: parseInt(String(form.value.duration_days || 1), 10) || 1,
       location_or_url: form.value.location_or_url.trim(),
       trainer_name: form.value.trainer_name?.trim() || null,
+      pic_user_ids: form.value.pic_user_ids,
       max_quota: quota,
       passing_grade: Number(form.value.passing_grade || 70),
       notes: form.value.notes?.trim() || null,
@@ -606,6 +728,78 @@ onMounted(() => {
             <option v-for="fac in masterFacilitators" :key="fac.id" :value="fac.name" />
           </datalist>
         </div>
+
+        <!-- Class PIC (Multiple from Master Pengguna) -->
+        <div class="md:col-span-3 bg-[#F8FAFC] p-4 rounded-2xl border border-gray-200 space-y-3">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <label class="text-xs font-bold text-gray-800 flex items-center gap-1.5">
+                <UserCheck class="w-3.5 h-3.5 text-[#0067AC]" />
+                <span>{{ $l('Class PIC (Linked to Master Pengguna)', 'PIC Kelas (Terhubung ke Master Pengguna)') }}</span>
+              </label>
+              <p class="text-[11px] text-gray-500">
+                {{ $l('Select one or more PIC users responsible for this class batch.', 'Pilih satu atau lebih pengguna sebagai PIC kelas untuk angkatan ini.') }}
+              </p>
+            </div>
+            <span class="px-2.5 py-1 rounded-full bg-[#EBF4FC] text-[#0067AC] text-[11px] font-bold self-start sm:self-auto">
+              {{ form.pic_user_ids.length }} {{ $l('PIC Selected', 'PIC Terpilih') }}
+            </span>
+          </div>
+
+          <div v-if="selectedPicUsers.length > 0" class="flex flex-wrap gap-1.5">
+            <span
+              v-for="u in selectedPicUsers"
+              :key="u.id"
+              class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-[#0067AC]/30 text-[#002855] text-[11px] font-bold shadow-2xs"
+            >
+              <span>{{ u.name }}</span>
+              <span v-if="u.nik" class="font-mono text-[10px] text-gray-400">({{ u.nik }})</span>
+              <button
+                type="button"
+                @click="togglePicUser(u.id)"
+                class="text-gray-400 hover:text-rose-600 cursor-pointer"
+                :title="$l('Remove PIC', 'Hapus PIC')"
+              >
+                <X class="w-3 h-3" />
+              </button>
+            </span>
+          </div>
+
+          <div class="relative">
+            <Search class="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              v-model="picSearch"
+              type="text"
+              :placeholder="$l('Search user name, NIK, department, or role...', 'Cari nama pengguna, NIK, departemen, atau role...')"
+              class="w-full pl-9 pr-3.5 py-2 rounded-xl border border-gray-300 bg-white text-xs font-medium text-gray-800 focus:border-[#0067AC] focus:outline-none"
+            />
+          </div>
+
+          <div v-if="loadingUsers" class="py-4 text-center text-xs text-gray-400">
+            {{ $l('Loading Master Pengguna...', 'Memuat data Master Pengguna...') }}
+          </div>
+          <div v-else-if="filteredMasterUsers.length === 0" class="py-3 text-center text-xs text-gray-400">
+            {{ $l('No matching users found in Master Pengguna.', 'Tidak ada pengguna yang sesuai di Master Pengguna.') }}
+          </div>
+          <div v-else class="max-h-40 overflow-y-auto grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2 pr-1">
+            <button
+              v-for="u in filteredMasterUsers"
+              :key="u.id"
+              type="button"
+              @click="togglePicUser(u.id)"
+              class="p-2.5 rounded-xl border text-left transition flex items-start justify-between gap-2 cursor-pointer"
+              :class="form.pic_user_ids.includes(Number(u.id)) ? 'bg-[#EBF4FC] border-[#0067AC] text-[#002855]' : 'bg-white border-gray-200 hover:border-gray-300'"
+            >
+              <div class="min-w-0">
+                <p class="font-bold text-gray-900 truncate">{{ u.name }}</p>
+                <p class="text-[10px] text-gray-500 truncate">
+                  {{ u.nik || '-' }} • {{ u.department || u.level?.level_name || 'User' }}
+                </p>
+              </div>
+              <CheckCircle2 v-if="form.pic_user_ids.includes(Number(u.id))" class="w-4 h-4 text-[#0067AC] shrink-0 mt-0.5" />
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Optional Initial Student / Employee Enrollment -->
@@ -727,6 +921,7 @@ onMounted(() => {
               <th class="py-3 px-4 min-w-[160px] whitespace-nowrap">{{ $l('Schedule', 'Jadwal') }}</th>
               <th class="py-3 px-4 min-w-[190px]">{{ $l('Method & Location', 'Metode & Lokasi') }}</th>
               <th class="py-3 px-4 min-w-[160px]">{{ $l('Instructor', 'Pengajar') }}</th>
+              <th class="py-3 px-4 min-w-[180px]">{{ $l('Class PIC', 'PIC Kelas') }}</th>
               <th class="py-3 px-4 w-36 text-center whitespace-nowrap">{{ $l('Students / Quota', 'Jumlah Murid / Kuota') }}</th>
               <th class="py-3 px-4 w-32 text-center">{{ $l('Status', 'Status') }}</th>
               <th class="py-3 px-4 w-28 text-center">{{ $l('Detail', 'Detailing') }}</th>
@@ -734,7 +929,7 @@ onMounted(() => {
           </thead>
           <tbody class="divide-y divide-gray-100">
             <tr v-if="classes.length === 0">
-              <td colspan="8" class="py-10 text-center text-gray-400 font-medium">
+              <td colspan="9" class="py-10 text-center text-gray-400 font-medium">
                 {{ $l('No class batches have been created for this program yet. Click "Create Class Batch" above.', 'Belum ada kelas untuk program ini. Klik tombol "Buat Class Baru" di atas.') }}
               </td>
             </tr>
@@ -764,6 +959,31 @@ onMounted(() => {
                 </p>
               </td>
               <td class="py-3.5 px-4 font-semibold text-gray-800">{{ cls.trainer_name || '-' }}</td>
+              <td class="py-3.5 px-4">
+                <div class="flex flex-wrap items-center gap-1">
+                  <template v-if="Array.isArray(cls.pic_users) && cls.pic_users.length > 0">
+                    <span
+                      v-for="pic in cls.pic_users"
+                      :key="pic.id"
+                      class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EBF4FC] text-[#0067AC] border border-blue-200/70"
+                    >
+                      {{ pic.name }}
+                    </span>
+                  </template>
+                  <span v-else-if="cls.pic_name" class="text-[11px] font-semibold text-gray-700">
+                    {{ cls.pic_name }}
+                  </span>
+                  <span v-else class="text-[11px] text-gray-400">-</span>
+                  <button
+                    type="button"
+                    @click="openEditPicModal(cls)"
+                    class="p-1 rounded-lg text-gray-400 hover:text-[#0067AC] hover:bg-blue-50 transition cursor-pointer"
+                    :title="$l('Edit Class PIC', 'Atur PIC Kelas')"
+                  >
+                    <Edit2 class="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </td>
               <td class="py-3.5 px-4 text-center whitespace-nowrap">
                 <span class="font-mono font-bold text-[#0067AC]">{{ cls.enrollments_count ?? cls.enrolled_count ?? 0 }}</span>
                 <span class="text-gray-400 font-mono"> / {{ cls.max_quota || 25 }}</span>
@@ -791,6 +1011,84 @@ onMounted(() => {
             </tr>
           </tbody>
         </table>
+      </div>
+    </div>
+
+    <!-- Edit Class PIC Modal -->
+    <div v-if="showPicModal" class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
+      <div class="bg-white rounded-3xl border border-gray-100 shadow-2xl max-w-xl w-full p-6 space-y-4 text-xs">
+        <div class="flex items-center justify-between pb-3 border-b border-gray-100">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-2xl bg-[#EBF4FC] text-[#0067AC] flex items-center justify-center">
+              <UserCheck class="w-4 h-4" />
+            </div>
+            <div>
+              <h3 class="text-sm font-extrabold text-[#002855]">
+                {{ $l('Manage Class PICs', 'Atur PIC Kelas') }}
+              </h3>
+              <p class="text-[11px] text-gray-500">
+                {{ picEditTarget?.batch_name }} ({{ picEditIds.length }} {{ $l('selected', 'terpilih') }})
+              </p>
+            </div>
+          </div>
+          <button type="button" @click="showPicModal = false" class="p-1 text-gray-400 hover:text-gray-600 cursor-pointer">
+            <X class="w-4 h-4" />
+          </button>
+        </div>
+
+        <div class="relative">
+          <Search class="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            v-model="picEditSearch"
+            type="text"
+            :placeholder="$l('Search user name, NIK, department, or role...', 'Cari nama pengguna, NIK, departemen, atau role...')"
+            class="w-full pl-9 pr-3.5 py-2 rounded-xl border border-gray-300 bg-white text-xs font-medium text-gray-800 focus:border-[#0067AC] focus:outline-none"
+          />
+        </div>
+
+        <div v-if="loadingUsers" class="py-6 text-center text-gray-400">
+          {{ $l('Loading Master Pengguna...', 'Memuat data Master Pengguna...') }}
+        </div>
+        <div v-else-if="filteredEditPicUsers.length === 0" class="py-6 text-center text-gray-400">
+          {{ $l('No matching users found.', 'Tidak ada pengguna yang sesuai.') }}
+        </div>
+        <div v-else class="max-h-64 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-2 pr-1">
+          <button
+            v-for="u in filteredEditPicUsers"
+            :key="u.id"
+            type="button"
+            @click="toggleEditPicUser(u.id)"
+            class="p-2.5 rounded-xl border text-left transition flex items-start justify-between gap-2 cursor-pointer"
+            :class="picEditIds.includes(Number(u.id)) ? 'bg-[#EBF4FC] border-[#0067AC] text-[#002855]' : 'bg-white border-gray-200 hover:border-gray-300'"
+          >
+            <div class="min-w-0">
+              <p class="font-bold text-gray-900 truncate">{{ u.name }}</p>
+              <p class="text-[10px] text-gray-500 truncate">
+                {{ u.nik || '-' }} • {{ u.department || u.level?.level_name || 'User' }}
+              </p>
+            </div>
+            <CheckCircle2 v-if="picEditIds.includes(Number(u.id))" class="w-4 h-4 text-[#0067AC] shrink-0 mt-0.5" />
+          </button>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-3 border-t border-gray-100">
+          <button
+            type="button"
+            @click="showPicModal = false"
+            class="px-4 py-2 rounded-xl border border-gray-200 text-gray-600 font-bold hover:bg-gray-50 cursor-pointer"
+          >
+            {{ $l('Cancel', 'Batal') }}
+          </button>
+          <button
+            type="button"
+            :disabled="savingPic"
+            @click="saveClassPics"
+            class="px-5 py-2 rounded-xl bg-[#0067AC] hover:bg-[#00558F] text-white font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <Save class="w-3.5 h-3.5" />
+            <span>{{ savingPic ? $l('Saving...', 'Menyimpan...') : $l('Save PICs', 'Simpan PIC') }}</span>
+          </button>
+        </div>
       </div>
     </div>
   </div>

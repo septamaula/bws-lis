@@ -211,6 +211,8 @@ class ClassApiController extends Controller
             'tna_proposal_id' => 'nullable|exists:tna_proposals,id',
             'class_code' => 'nullable|string|max:50',
             'pic_name' => 'nullable|string|max:150',
+            'pic_user_ids' => 'nullable|array|max:20',
+            'pic_user_ids.*' => 'integer|exists:users,id',
             'batch_name' => 'required|string|max:255',
             'method' => 'required|string|max:100',
             'start_date' => 'required|date',
@@ -264,11 +266,22 @@ class ClassApiController extends Controller
             ? (float) $validated['duration_hours']
             : (float) ($program->duration_hours ?? ($durationDays * 8));
 
+        $picUserIds = ! empty($validated['pic_user_ids'])
+            ? array_values(array_unique(array_map('intval', $validated['pic_user_ids'])))
+            : [];
+        $picNamesFromUsers = ! empty($picUserIds)
+            ? User::whereIn('id', $picUserIds)->orderBy('name')->pluck('name')->all()
+            : [];
+        $resolvedPicName = ! empty($picNamesFromUsers)
+            ? mb_substr(implode(', ', $picNamesFromUsers), 0, 150)
+            : ($validated['pic_name'] ?? ($user->name ?? 'Staff HC Training'));
+
         $class = TrainingClass::create([
             'program_id' => $program->id,
             'tna_proposal_id' => $validated['tna_proposal_id'] ?? $program->tna_proposal_id,
             'class_code' => $classCode,
-            'pic_name' => $validated['pic_name'] ?? ($user->name ?? 'Staff HC Training'),
+            'pic_name' => $resolvedPicName,
+            'pic_user_ids' => ! empty($picUserIds) ? $picUserIds : null,
             'batch_name' => $validated['batch_name'],
             'method' => $validated['method'],
             'start_date' => $validated['start_date'],
@@ -364,6 +377,8 @@ class ClassApiController extends Controller
             'tna_proposal_id' => 'nullable|exists:tna_proposals,id',
             'class_code' => 'nullable|string|max:50',
             'pic_name' => 'nullable|string|max:150',
+            'pic_user_ids' => 'nullable|array|max:20',
+            'pic_user_ids.*' => 'integer|exists:users,id',
             'batch_name' => 'sometimes|required|string|max:255',
             'method' => 'sometimes|required|string|max:100',
             'start_date' => 'sometimes|required|date',
@@ -388,6 +403,17 @@ class ClassApiController extends Controller
             'evaluation_config' => 'nullable|array',
             'enrolled_participants' => 'nullable|array',
         ]);
+
+        if (array_key_exists('pic_user_ids', $validated)) {
+            $picUserIds = array_values(array_unique(array_map('intval', $validated['pic_user_ids'] ?? [])));
+            $validated['pic_user_ids'] = ! empty($picUserIds) ? $picUserIds : null;
+            if (! empty($picUserIds)) {
+                $picNames = User::whereIn('id', $picUserIds)->orderBy('name')->pluck('name')->all();
+                $validated['pic_name'] = mb_substr(implode(', ', $picNames), 0, 150);
+            } elseif (! array_key_exists('pic_name', $validated)) {
+                $validated['pic_name'] = null;
+            }
+        }
 
         $class->update($validated);
 
