@@ -563,7 +563,7 @@ defineExpose({
 
         <!-- SS2 Column 3: PIC -->
         <template #cell-pic_name="{ row }">
-          <div class="relative group/pic max-w-[180px]">
+          <div class="relative group/pic max-w-[180px]" data-custom-tooltip>
             <span class="font-semibold text-xs text-gray-800 block truncate cursor-default">{{ row.pic_name }}</span>
             <div
               v-if="row.pic_name"
