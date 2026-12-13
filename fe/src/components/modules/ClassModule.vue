@@ -563,8 +563,8 @@ defineExpose({
 
         <!-- SS2 Column 3: PIC -->
         <template #cell-pic_name="{ row }">
-          <div class="flex items-center gap-1.5">
-            <span class="font-semibold text-xs text-gray-800">{{ row.pic_name }}</span>
+          <div class="max-w-[180px]">
+            <span class="font-semibold text-xs text-gray-800 block truncate" :title="row.pic_name">{{ row.pic_name }}</span>
           </div>
         </template>
 
