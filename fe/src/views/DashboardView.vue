@@ -903,7 +903,7 @@ const totalPendingApprovalsForUser = computed(() => {
                   @click="activeTab = 'tna'"
                   id="side-tna"
                   class="side-btn w-10 h-10 rounded-full flex items-center justify-center transition"
-                  :class="activeTab === 'tna' ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
+                  :class="(activeTab === 'tna' || activeTab === 'tna-history') ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
                   :title="$l('TNA & Training Plan', 'TNA & Perencanaan Pelatihan')"
                 >
                   <Compass class="w-4 h-4" />
@@ -937,6 +937,19 @@ const totalPendingApprovalsForUser = computed(() => {
                           <span class="flex items-center gap-2">
                             <ArrowRightLeft class="w-3.5 h-3.5" />
                             {{ $l('TNA Budget Transfer', 'Transfer Anggaran TNA') }}
+                          </span>
+                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          @click="activeTab = 'tna-history'; selectedTnaHistoryId = null"
+                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition cursor-pointer"
+                          :class="activeTab === 'tna-history' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <span class="flex items-center gap-2">
+                            <History class="w-3.5 h-3.5" />
+                            {{ $l('TNA History', 'Riwayat TNA') }}
                           </span>
                           <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
                         </button>
@@ -982,42 +995,6 @@ const totalPendingApprovalsForUser = computed(() => {
                           <span class="flex items-center gap-2">
                             <CalendarRange class="w-3.5 h-3.5" />
                             {{ $l('Fiscal Years', 'Tahun Anggaran') }}
-                          </span>
-                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
-                        </button>
-                      </li>
-                    </ul>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Dedicated Menu: TNA End-to-End History (Riwayat TNA Hulu ke Hilir) -->
-              <div class="relative group">
-                <button
-                  @click="activeTab = 'tna-history'; selectedTnaHistoryId = null"
-                  id="side-tna-history"
-                  class="side-btn w-10 h-10 rounded-full flex items-center justify-center transition cursor-pointer"
-                  :class="activeTab === 'tna-history' ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
-                  :title="$l('TNA End-to-End History', 'Riwayat TNA (Hulu ke Hilir)')"
-                >
-                  <History class="w-4 h-4" />
-                </button>
-                <div class="absolute left-full top-0 pl-3 hidden group-hover:block z-50">
-                  <div class="bg-white rounded-2xl p-2.5 shadow-xl border border-gray-100 w-64">
-                    <div class="px-3 py-1.5 border-b border-gray-100 mb-1.5 flex items-center justify-between">
-                      <span class="text-[11px] font-bold uppercase tracking-wider text-[#0067AC]">{{ $l('TNA History', 'Riwayat TNA') }}</span>
-                      <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#EBF4FC] text-[#0067AC]">{{ $l('Lineage', 'Hulu-Hilir') }}</span>
-                    </div>
-                    <ul class="space-y-1 text-xs font-medium text-gray-600">
-                      <li>
-                        <button
-                          @click="activeTab = 'tna-history'; selectedTnaHistoryId = null"
-                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition cursor-pointer"
-                          :class="activeTab === 'tna-history' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
-                        >
-                          <span class="flex items-center gap-2">
-                            <History class="w-3.5 h-3.5" />
-                            {{ $l('Trace TNA History & Export', 'Telusuri & Ekspor Riwayat TNA') }}
                           </span>
                           <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
                         </button>
