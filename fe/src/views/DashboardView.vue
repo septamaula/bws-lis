@@ -430,13 +430,16 @@ async function fetchDashboard() {
     auditLogs.value = data.auditLogs
     availableRoles.value = data.availableRoles
 
-    // Fetch active fiscal year
-    try {
-      const { data: yearData } = await apiClient.get('/fiscal-years')
-      if (yearData.active_year) {
-        activeFiscalYear.value = yearData.active_year
-      }
-    } catch (_) {}
+    if (data.active_year) {
+      activeFiscalYear.value = data.active_year
+    } else {
+      try {
+        const { data: yearData } = await apiClient.get('/fiscal-years')
+        if (yearData.active_year) {
+          activeFiscalYear.value = yearData.active_year
+        }
+      } catch (_) {}
+    }
   } catch (err) {
     flashError.value = err.response?.data?.message || l('Failed to load operational dashboard data.', 'Gagal memuat data operasional dasbor.')
   } finally {

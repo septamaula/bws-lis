@@ -90,6 +90,13 @@ const filterPegawaiDept = ref('')
 const selectedPegawaiIds = ref([])
 const isEnrollingPegawai = ref(false)
 
+function openPegawaiModal() {
+  showPegawaiModal.value = true
+  if (masterPegawai.value.length === 0) {
+    fetchMasterPegawai()
+  }
+}
+
 async function fetchMasterPegawai() {
   try {
     const { data } = await apiClient.get('/karyawan')
@@ -1028,7 +1035,6 @@ async function handleRemoveParticipant(enrollmentId) {
 
 onMounted(() => {
   fetchClassDetail()
-  fetchMasterPegawai()
 })
 </script>
 
@@ -1898,7 +1904,7 @@ onMounted(() => {
             </button>
             <button
               type="button"
-              @click="showPegawaiModal = true"
+              @click="openPegawaiModal"
               class="px-4 py-2 bg-[#0067AC] hover:bg-[#00528c] text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-xs cursor-pointer"
             >
               <UserPlus class="w-3.5 h-3.5" />

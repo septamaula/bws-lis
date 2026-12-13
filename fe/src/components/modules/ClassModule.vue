@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, defineAsyncComponent } from 'vue'
+import { ref, computed, onMounted, watch, defineAsyncComponent } from 'vue'
 import {
   Calendar,
   Plus,
@@ -331,11 +331,34 @@ async function executeDelete() {
   }
 }
 
+const listLoaded = ref(false)
+const metaLoaded = ref(false)
+
+async function ensureListData() {
+  const jobs = []
+  if (!listLoaded.value) {
+    listLoaded.value = true
+    jobs.push(fetchClasses())
+  }
+  if (!metaLoaded.value) {
+    metaLoaded.value = true
+    jobs.push(fetchFiscalYears(), fetchPrograms(), fetchTnaList())
+  }
+  if (jobs.length > 0) {
+    await Promise.all(jobs)
+  }
+}
+
+watch(classViewMode, (mode) => {
+  if (mode === 'list') {
+    ensureListData()
+  }
+})
+
 onMounted(() => {
-  fetchClasses()
-  fetchFiscalYears()
-  fetchPrograms()
-  fetchTnaList()
+  if (classViewMode.value === 'list') {
+    ensureListData()
+  }
 })
 
 defineExpose({

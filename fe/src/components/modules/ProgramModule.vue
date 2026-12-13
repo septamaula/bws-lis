@@ -132,8 +132,24 @@ async function fetchPrograms() {
   }
 }
 
+const listLoaded = ref(false)
+
+async function ensureProgramsLoaded() {
+  if (listLoaded.value) return
+  listLoaded.value = true
+  await fetchPrograms()
+}
+
+watch(programViewMode, (mode) => {
+  if (mode === 'list') {
+    ensureProgramsLoaded()
+  }
+})
+
 onMounted(() => {
-  fetchPrograms()
+  if (programViewMode.value === 'list') {
+    ensureProgramsLoaded()
+  }
 })
 
 const availableYears = computed(() => {
