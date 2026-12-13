@@ -693,7 +693,6 @@ onMounted(() => {
             <thead>
               <tr class="bg-gray-50 text-[11px] font-bold text-gray-500 uppercase tracking-wider border-b border-gray-100">
                 <th class="py-2.5 px-3 w-12 text-center">No</th>
-                <th class="py-2.5 px-3 w-36">{{ $l('Material Code', 'Kode Materi') }}</th>
                 <th class="py-2.5 px-3">{{ $l('Material', 'Materi') }}</th>
                 <th class="py-2.5 px-3 w-24 text-center">{{ $l('Day', 'Hari') }}</th>
                 <th class="py-2.5 px-3 w-56">{{ $l('Facilitator', 'Fasilitator') }}</th>
@@ -702,7 +701,6 @@ onMounted(() => {
             <tbody class="divide-y divide-gray-100">
               <tr v-for="(m, idx) in program.materials" :key="idx" class="hover:bg-gray-50/60">
                 <td class="py-2.5 px-3 text-center font-mono font-bold text-gray-500">{{ idx + 1 }}</td>
-                <td class="py-2.5 px-3 font-mono font-bold text-[#0067AC]">{{ m.material_code }}</td>
                 <td class="py-2.5 px-3 font-bold text-gray-900">{{ m.material_name }}</td>
                 <td class="py-2.5 px-3 text-center font-mono font-bold text-gray-700">{{ $l(`Day ${m.day}`, `Hari ${m.day}`) }}</td>
                 <td class="py-2.5 px-3 text-gray-700 font-medium">{{ m.trainer_name || program.facilitator || '-' }}</td>
