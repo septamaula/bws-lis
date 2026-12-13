@@ -128,14 +128,18 @@ const certColumns = computed(() => [
 
       <!-- Custom Cell: Certification Name -->
       <template #cell-certificationName="{ row }">
-        <p class="font-bold text-xs text-gray-900 leading-tight">{{ row.certificationName }}</p>
-        <p class="text-[10px] text-gray-400 mt-0.5">{{ $l('Banking Professional Certification Body', 'Lembaga Sertifikasi Profesi Perbankan') }}</p>
+        <div class="max-w-[250px]">
+          <p class="font-bold text-xs text-gray-900 leading-tight truncate">{{ row.certificationName }}</p>
+          <p class="text-[10px] text-gray-400 mt-0.5 truncate">{{ $l('Banking Professional Certification Body', 'Lembaga Sertifikasi Profesi Perbankan') }}</p>
+        </div>
       </template>
 
       <!-- Custom Cell: Employee Name -->
       <template #cell-employeeName="{ row }">
-        <p class="font-semibold text-xs text-gray-800">{{ row.employeeName }}</p>
-        <p class="font-mono text-[10px] text-gray-400">{{ row.nik }}</p>
+        <div class="max-w-[200px]">
+          <p class="font-semibold text-xs text-gray-800 truncate">{{ row.employeeName }}</p>
+          <p class="font-mono text-[10px] text-gray-400 truncate">{{ row.nik }}</p>
+        </div>
       </template>
 
       <!-- Custom Cell: Status -->

@@ -147,19 +147,23 @@ const taskColumns = computed(() => [
     >
       <!-- Custom Cell: Code -->
       <template #cell-code="{ row }">
-        <span class="font-mono text-xs font-bold text-[#0067AC] block">{{ row.code }}</span>
-        <span class="text-[10px] text-gray-400">{{ row.classTitle }}</span>
+        <div class="max-w-[200px]">
+          <span class="font-mono text-xs font-bold text-[#0067AC] block">{{ row.code }}</span>
+          <span class="text-[10px] text-gray-400 block truncate">{{ row.classTitle }}</span>
+        </div>
       </template>
 
       <!-- Custom Cell: Title -->
       <template #cell-title="{ row }">
-        <p class="font-bold text-xs text-gray-900 leading-tight">{{ row.title }}</p>
+        <p class="font-bold text-xs text-gray-900 leading-tight truncate max-w-[240px]">{{ row.title }}</p>
       </template>
 
       <!-- Custom Cell: Participant -->
       <template #cell-participant="{ row }">
-        <p class="font-semibold text-xs text-gray-800">{{ row.participant }}</p>
-        <p class="font-mono text-[10px] text-gray-400">{{ row.nik }}</p>
+        <div class="max-w-[190px]">
+          <p class="font-semibold text-xs text-gray-800 truncate">{{ row.participant }}</p>
+          <p class="font-mono text-[10px] text-gray-400 truncate">{{ row.nik }}</p>
+        </div>
       </template>
 
       <!-- Custom Cell: File -->

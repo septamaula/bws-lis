@@ -198,8 +198,8 @@ const transactionColumns = computed(() => [
             {{ (row.training_program || row.training_class?.program)?.program_code }}
           </span>
         </div>
-        <p class="font-bold text-xs text-gray-900 leading-tight">{{ row.description }}</p>
-        <p class="text-[10px] text-gray-400 mt-0.5">
+        <p class="font-bold text-xs text-gray-900 leading-tight truncate max-w-[260px]">{{ row.description }}</p>
+        <p class="text-[10px] text-gray-400 mt-0.5 truncate max-w-[260px]">
           {{ (row.training_program || row.training_class?.program)?.title || $l('L&D Operational Expense', 'Biaya Operasional L&D') }}
           <span v-if="row.training_class"> • {{ row.training_class.class_code }}</span>
         </p>

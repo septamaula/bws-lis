@@ -367,11 +367,11 @@ defineExpose({
 
         <!-- Custom Cell: Title & Category -->
         <template #cell-title="{ row }">
-          <div class="flex flex-col cursor-pointer" @click="openDetail(row.id)">
-            <span class="font-bold text-gray-900 hover:text-[#0067AC] transition leading-tight">
+          <div class="flex flex-col cursor-pointer max-w-[260px]" @click="openDetail(row.id)">
+            <span class="font-bold text-gray-900 hover:text-[#0067AC] transition leading-tight truncate">
               {{ row.title }}
             </span>
-            <span class="text-[10px] text-gray-400 mt-0.5">
+            <span class="text-[10px] text-gray-400 mt-0.5 truncate">
               {{ row.bi_category || row.category }} • {{ row.program_type || 'In-House' }}
             </span>
           </div>
@@ -395,7 +395,7 @@ defineExpose({
 
         <!-- Custom Cell: Facilitator -->
         <template #cell-facilitator="{ row }">
-          <span class="text-gray-700 font-medium">{{ row.facilitator || '-' }}</span>
+          <span class="text-gray-700 font-medium block truncate max-w-[180px]">{{ row.facilitator || '-' }}</span>
         </template>
 
         <!-- Custom Cell: Budget -->

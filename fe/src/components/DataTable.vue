@@ -593,10 +593,10 @@ function clearDateRange() {
                   :value="getNestedValue(row, col.key)"
                   :index="(currentPage - 1) * perPage + idx"
                 >
-                  <span v-if="col.format">
+                  <span v-if="col.format" class="block truncate max-w-[240px]">
                     {{ col.format(getNestedValue(row, col.key), row) }}
                   </span>
-                  <span v-else class="text-gray-800">
+                  <span v-else class="text-gray-800 block truncate max-w-[240px]">
                     {{ getNestedValue(row, col.key) ?? '-' }}
                   </span>
                 </slot>

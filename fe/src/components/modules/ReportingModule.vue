@@ -140,14 +140,18 @@ const selectedLogDiffs = computed(() => {
 
       <!-- Custom Cell: User -->
       <template #cell-user-name="{ row }">
-        <p class="font-bold text-xs text-gray-900">{{ row.user_name || row.user?.name || $l('System Service', 'Layanan Sistem') }}</p>
-        <p class="text-[11px] text-gray-400">{{ row.role || row.user?.role_name || '-' }}</p>
+        <div class="max-w-[180px]">
+          <p class="font-bold text-xs text-gray-900 truncate">{{ row.user_name || row.user?.name || $l('System Service', 'Layanan Sistem') }}</p>
+          <p class="text-[11px] text-gray-400 truncate">{{ row.role || row.user?.role_name || '-' }}</p>
+        </div>
       </template>
 
       <!-- Custom Cell: Entity -->
       <template #cell-entity_type="{ row }">
-        <span class="text-xs font-semibold text-gray-800 block">{{ getEntityDisplayLabel(row) }}</span>
-        <span class="text-[11px] text-gray-500">{{ getHumanSummary(row, locale) }}</span>
+        <div class="max-w-[260px]">
+          <span class="text-xs font-semibold text-gray-800 block truncate">{{ getEntityDisplayLabel(row) }}</span>
+          <span class="text-[11px] text-gray-500 block truncate">{{ getHumanSummary(row, locale) }}</span>
+        </div>
       </template>
 
       <!-- Custom Cell: Change Details -->

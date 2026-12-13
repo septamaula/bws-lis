@@ -533,17 +533,21 @@ onMounted(() => {
     >
       <!-- Custom Cell: Name & NIK -->
       <template #cell-name="{ row }">
-        <p class="font-bold text-xs text-gray-900 leading-tight">{{ row.name }}</p>
-        <p class="font-mono text-[10px] text-gray-400 mt-0.5">{{ row.nik }}<span v-if="row.participant_code"> • {{ row.participant_code }}</span></p>
+        <div class="max-w-[200px]">
+          <p class="font-bold text-xs text-gray-900 leading-tight truncate">{{ row.name }}</p>
+          <p class="font-mono text-[10px] text-gray-400 mt-0.5 truncate">{{ row.nik }}<span v-if="row.participant_code"> • {{ row.participant_code }}</span></p>
+        </div>
       </template>
 
       <!-- Custom Cell: Program & Batch -->
       <template #cell-program_title="{ row }">
-        <p class="font-bold text-xs text-[#002855] leading-tight">{{ row.program_title }}</p>
-        <div class="flex items-center gap-1.5 mt-0.5">
-          <span class="font-mono text-[10px] text-[#0067AC] font-bold">{{ row.class_code }}</span>
-          <span class="text-gray-300">•</span>
-          <span class="text-[10px] text-gray-500 font-semibold">{{ row.batch_name }}</span>
+        <div class="max-w-[250px]">
+          <p class="font-bold text-xs text-[#002855] leading-tight truncate">{{ row.program_title }}</p>
+          <div class="flex items-center gap-1.5 mt-0.5 min-w-0">
+            <span class="font-mono text-[10px] text-[#0067AC] font-bold shrink-0">{{ row.class_code }}</span>
+            <span class="text-gray-300 shrink-0">•</span>
+            <span class="text-[10px] text-gray-500 font-semibold truncate">{{ row.batch_name }}</span>
+          </div>
         </div>
       </template>
 

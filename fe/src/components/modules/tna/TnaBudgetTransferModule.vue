@@ -778,8 +778,8 @@ const transferColumns = computed(() => [
         </template>
 
         <template #cell-source_program_name="{ row }">
-          <div class="text-xs space-y-0.5">
-            <span class="font-bold text-gray-900 block">{{ row.source_program_name }}</span>
+          <div class="text-xs space-y-0.5 max-w-[220px]">
+            <span class="font-bold text-gray-900 block truncate">{{ row.source_program_name }}</span>
             <span class="text-[10px] font-mono text-rose-700 block">
               {{ formatRupiah(row.source_budget_before) }} <ArrowRight class="w-2.5 h-2.5 inline" /> {{ formatRupiah(row.source_budget_after) }}
             </span>
@@ -787,8 +787,8 @@ const transferColumns = computed(() => [
         </template>
 
         <template #cell-destination_program_name="{ row }">
-          <div class="text-xs space-y-0.5">
-            <span class="font-bold text-gray-900 block">{{ row.destination_program_name }}</span>
+          <div class="text-xs space-y-0.5 max-w-[220px]">
+            <span class="font-bold text-gray-900 block truncate">{{ row.destination_program_name }}</span>
             <span class="text-[10px] font-mono text-emerald-700 block">
               {{ formatRupiah(row.dest_budget_before) }} <ArrowRight class="w-2.5 h-2.5 inline" /> {{ formatRupiah(row.dest_budget_after) }}
             </span>
@@ -800,7 +800,7 @@ const transferColumns = computed(() => [
         </template>
 
         <template #cell-reason="{ row }">
-          <span class="text-xs text-gray-600">{{ row.reason || '-' }}</span>
+          <span class="text-xs text-gray-600 block truncate max-w-[220px]">{{ row.reason || '-' }}</span>
         </template>
 
         <template #cell-status="{ row }">

@@ -935,8 +935,10 @@ onMounted(() => {
             <tr v-for="(cls, idx) in classes" :key="cls.id" class="hover:bg-blue-50/20 transition">
               <td class="py-3.5 px-4 text-center font-mono font-bold text-gray-400">{{ idx + 1 }}</td>
               <td class="py-3.5 px-4">
-                <p class="font-bold text-gray-900">{{ cls.batch_name }}</p>
-                <p class="font-mono text-[11px] font-semibold text-[#0067AC] mt-0.5">{{ cls.class_code }}</p>
+                <div class="max-w-[240px]">
+                  <p class="font-bold text-gray-900 truncate">{{ cls.batch_name }}</p>
+                  <p class="font-mono text-[11px] font-semibold text-[#0067AC] mt-0.5 truncate">{{ cls.class_code }}</p>
+                </div>
               </td>
               <td class="py-3.5 px-4 whitespace-nowrap">
                 <p class="font-bold text-gray-900">{{ formatScheduleRange(cls.start_date, cls.end_date) }}</p>
@@ -952,12 +954,14 @@ onMounted(() => {
                 <span class="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-[#0067AC] border border-blue-100 mb-1">
                   {{ cls.method || 'In-Classroom' }}
                 </span>
-                <p class="text-[11px] text-gray-600 flex items-start gap-1">
-                  <MapPin class="w-3 h-3 text-gray-400 shrink-0 mt-0.5" />
-                  <span>{{ cls.location_or_url || '-' }}</span>
+                <p class="text-[11px] text-gray-600 flex items-center gap-1 max-w-[200px]">
+                  <MapPin class="w-3 h-3 text-gray-400 shrink-0" />
+                  <span class="truncate">{{ cls.location_or_url || '-' }}</span>
                 </p>
               </td>
-              <td class="py-3.5 px-4 font-semibold text-gray-800">{{ cls.trainer_name || '-' }}</td>
+              <td class="py-3.5 px-4 font-semibold text-gray-800">
+                <span class="block truncate max-w-[180px]">{{ cls.trainer_name || '-' }}</span>
+              </td>
               <td class="py-3.5 px-4">
                 <div class="flex items-start justify-between gap-2">
                   <div class="flex flex-col items-start gap-1 min-w-0">

@@ -127,14 +127,18 @@ const participantColumns = computed(() => [
 
       <!-- Custom Cell: Name -->
       <template #cell-user-name="{ row }">
-        <p class="font-bold text-xs text-gray-900">{{ row.participant_name || row.user?.name }}</p>
-        <p class="text-[10px] text-gray-400">{{ row.position || row.user?.email || '-' }}</p>
+        <div class="max-w-[210px]">
+          <p class="font-bold text-xs text-gray-900 truncate">{{ row.participant_name || row.user?.name }}</p>
+          <p class="text-[10px] text-gray-400 truncate">{{ row.position || row.user?.email || '-' }}</p>
+        </div>
       </template>
 
       <!-- Custom Cell: Class -->
       <template #cell-training_class-program-title="{ row }">
-        <p class="font-semibold text-xs text-gray-800 line-clamp-1">{{ row.training_class?.program?.title || $l('Training Batch', 'Angkatan Pelatihan') }}</p>
-        <p class="text-[10px] text-gray-400">{{ row.training_class?.batch_name || $l('Batch I', 'Angkatan I') }}</p>
+        <div class="max-w-[240px]">
+          <p class="font-semibold text-xs text-gray-800 truncate">{{ row.training_class?.program?.title || $l('Training Batch', 'Angkatan Pelatihan') }}</p>
+          <p class="text-[10px] text-gray-400 truncate">{{ row.training_class?.batch_name || $l('Batch I', 'Angkatan I') }}</p>
+        </div>
       </template>
 
       <!-- Custom Cell: Attendance & Points -->

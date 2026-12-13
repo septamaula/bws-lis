@@ -434,21 +434,21 @@ defineExpose({
 
         <!-- PIC -->
         <template #cell-pic="{ row }">
-          <span class="font-semibold text-xs text-gray-800">
+          <span class="font-semibold text-xs text-gray-800 block truncate max-w-[160px]">
             {{ row.pic }}
           </span>
         </template>
 
         <!-- Receiver / Penerima -->
         <template #cell-receiver_display="{ row }">
-          <span class="text-xs font-medium" :class="row.category === 'EKSTERNAL' ? 'text-gray-900 font-bold' : 'text-gray-400 italic'">
+          <span class="text-xs font-medium block truncate max-w-[180px]" :class="row.category === 'EKSTERNAL' ? 'text-gray-900 font-bold' : 'text-gray-400 italic'">
             {{ row.receiver_display }}
           </span>
         </template>
 
         <!-- Perihal / Subject -->
         <template #cell-subject="{ row }">
-          <div class="max-w-md">
+          <div class="max-w-[260px]">
             <p class="font-bold text-xs text-gray-900 truncate" :title="row.subject">
               {{ row.subject }}
             </p>

@@ -388,14 +388,18 @@ const priorityColumns = computed(() => [
 
           <!-- Custom Cell: Deskripsi Aktivitas -->
           <template #cell-title="{ row }">
-            <p class="font-semibold text-gray-900 leading-tight">{{ row.title }}</p>
-            <p class="text-[11px] text-gray-400 mt-0.5">{{ row.subtitle }}</p>
+            <div class="max-w-[260px]">
+              <p class="font-semibold text-gray-900 leading-tight truncate">{{ row.title }}</p>
+              <p class="text-[11px] text-gray-400 mt-0.5 truncate">{{ row.subtitle }}</p>
+            </div>
           </template>
 
           <!-- Custom Cell: Pengaju / PIC -->
           <template #cell-pic="{ row }">
-            <p class="font-medium text-gray-800">{{ row.pic }}</p>
-            <p class="text-[11px] text-gray-400">{{ row.picRole }}</p>
+            <div class="max-w-[180px]">
+              <p class="font-medium text-gray-800 truncate">{{ row.pic }}</p>
+              <p class="text-[11px] text-gray-400 truncate">{{ row.picRole }}</p>
+            </div>
           </template>
 
           <!-- Custom Cell: Posisi Approval -->
