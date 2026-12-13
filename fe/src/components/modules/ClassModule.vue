@@ -176,7 +176,7 @@ const formattedClasses = computed(() => {
 const classColumns = computed(() => [
   { key: 'class_code', label: l('Class ID', 'Kode Kelas'), sortable: true, width: '130px', align: 'center' },
   { key: 'program_code', label: l('Program ID', 'Kode Program'), sortable: true, width: '130px', align: 'center' },
-  { key: 'pic_name', label: l('PIC', 'Penanggung Jawab'), sortable: true, width: '140px' },
+  { key: 'pic_name', label: l('Person in Charge', 'Penanggung Jawab'), sortable: true, width: '140px' },
   { key: 'program_title', label: l('Program', 'Program'), sortable: true },
   { key: 'start_date', label: l('Start Date', 'Tanggal Mulai'), sortable: true, width: '120px', align: 'center' },
   { key: 'end_date', label: l('End Date', 'Tanggal Selesai'), sortable: true, width: '120px', align: 'center' },

@@ -741,7 +741,7 @@ onMounted(() => {
               </p>
             </div>
             <span class="px-2.5 py-1 rounded-full bg-[#EBF4FC] text-[#0067AC] text-[11px] font-bold self-start sm:self-auto">
-              {{ form.pic_user_ids.length }} {{ $l('PIC Selected', 'PIC Terpilih') }}
+              {{ form.pic_user_ids.length }} {{ $l('Person in Charge Selected', 'Penanggung Jawab Terpilih') }}
             </span>
           </div>
 
@@ -757,7 +757,7 @@ onMounted(() => {
                 type="button"
                 @click="togglePicUser(u.id)"
                 class="text-gray-400 hover:text-rose-600 cursor-pointer"
-                :title="$l('Remove PIC', 'Hapus PIC')"
+                :title="$l('Remove Person in Charge', 'Hapus Penanggung Jawab')"
               >
                 <X class="w-3 h-3" />
               </button>
@@ -1094,7 +1094,7 @@ onMounted(() => {
             class="px-5 py-2 rounded-xl bg-[#0067AC] hover:bg-[#00558F] text-white font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <Save class="w-3.5 h-3.5" />
-            <span>{{ savingPic ? $l('Saving...', 'Menyimpan...') : $l('Save PICs', 'Simpan PIC') }}</span>
+            <span>{{ savingPic ? $l('Saving...', 'Menyimpan...') : $l('Save Person in Charge', 'Simpan Penanggung Jawab') }}</span>
           </button>
         </div>
       </div>

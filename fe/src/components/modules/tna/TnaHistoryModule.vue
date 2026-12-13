@@ -562,7 +562,7 @@ function buildFlattenedLineageRows() {
       code: cls.class_code,
       parent_code: cls.program?.program_code || p.proposal_code,
       name: cls.batch_name,
-      actor: `PIC: ${resolvePicNames(cls)} | ${l('Instructor', 'Pengajar')}: ${cls.trainer_name || '-'}`,
+      actor: `${l('Person in Charge', 'Penanggung Jawab')}: ${resolvePicNames(cls)} | ${l('Instructor', 'Pengajar')}: ${cls.trainer_name || '-'}`,
       schedule: `${formatDate(cls.start_date)} - ${formatDate(cls.end_date)}`,
       budget: 0,
       realization: 0,
@@ -613,7 +613,7 @@ async function handleExportCsv() {
     l('Reference Code', 'Kode Referensi'),
     l('Parent Code', 'Kode Induk'),
     l('Title / Description', 'Judul / Uraian'),
-    l('PIC / Facilitator / Unit', 'PIC / Fasilitator / Unit'),
+    l('Person in Charge / Facilitator / Unit', 'Penanggung Jawab / Fasilitator / Unit'),
     l('Schedule / Date', 'Jadwal / Tanggal'),
     l('Budget / Amount (IDR)', 'Anggaran / Nominal (Rp)'),
     l('Realization / Final Score', 'Realisasi / Nilai Akhir'),
@@ -1287,7 +1287,7 @@ async function handleExportPdf() {
           :class="activeSubTab === 'classes' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:bg-gray-100'"
         >
           <GraduationCap class="w-3.5 h-3.5" />
-          <span>{{ $l('Classes & PICs', 'Kelas & PIC') }} ({{ summary.classes_count ?? classes.length }})</span>
+          <span>{{ $l('Classes & Person in Charge', 'Kelas & Penanggung Jawab') }} ({{ summary.classes_count ?? classes.length }})</span>
         </button>
         <button
           type="button"
@@ -1431,7 +1431,7 @@ async function handleExportPdf() {
                       <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-gray-500 mt-1">
                         <span class="inline-flex items-center gap-1">
                           <UserCheck class="w-3.5 h-3.5 text-[#0067AC]" />
-                          <span>PIC: <strong class="text-gray-800">{{ resolvePicNames(cls) }}</strong></span>
+                          <span>{{ $l('Person in Charge', 'Penanggung Jawab') }}: <strong class="text-gray-800">{{ resolvePicNames(cls) }}</strong></span>
                         </span>
                         <span class="inline-flex items-center gap-1">
                           <MapPin class="w-3.5 h-3.5 text-gray-400" />
