@@ -920,7 +920,7 @@ onMounted(() => {
               <th class="py-3 px-4 min-w-[160px] whitespace-nowrap">{{ $l('Schedule', 'Jadwal') }}</th>
               <th class="py-3 px-4 min-w-[190px]">{{ $l('Method & Location', 'Metode & Lokasi') }}</th>
               <th class="py-3 px-4 min-w-[160px]">{{ $l('Instructor', 'Pengajar') }}</th>
-              <th class="py-3 px-4 min-w-[180px]">{{ $l('Class PIC', 'PIC Kelas') }}</th>
+              <th class="py-3 px-4 min-w-[220px]">{{ $l('Class PIC', 'PIC Kelas') }}</th>
               <th class="py-3 px-4 w-36 text-center whitespace-nowrap">{{ $l('Students / Quota', 'Jumlah Murid / Kuota') }}</th>
               <th class="py-3 px-4 w-32 text-center">{{ $l('Status', 'Status') }}</th>
               <th class="py-3 px-4 w-28 text-center">{{ $l('Detail', 'Detailing') }}</th>
@@ -959,24 +959,29 @@ onMounted(() => {
               </td>
               <td class="py-3.5 px-4 font-semibold text-gray-800">{{ cls.trainer_name || '-' }}</td>
               <td class="py-3.5 px-4">
-                <div class="flex flex-wrap items-center gap-1">
-                  <template v-if="Array.isArray(cls.pic_users) && cls.pic_users.length > 0">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="flex flex-col items-start gap-1 min-w-0">
+                    <template v-if="Array.isArray(cls.pic_users) && cls.pic_users.length > 0">
+                      <span
+                        v-for="pic in cls.pic_users"
+                        :key="pic.id"
+                        class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#EBF4FC] text-[#0067AC] border border-blue-200/70 whitespace-nowrap"
+                      >
+                        {{ pic.name }}
+                      </span>
+                    </template>
                     <span
-                      v-for="pic in cls.pic_users"
-                      :key="pic.id"
-                      class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-[#EBF4FC] text-[#0067AC] border border-blue-200/70"
+                      v-else-if="cls.pic_name"
+                      class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-gray-100 text-gray-700 border border-gray-200/80 whitespace-nowrap"
                     >
-                      {{ pic.name }}
+                      {{ cls.pic_name }}
                     </span>
-                  </template>
-                  <span v-else-if="cls.pic_name" class="text-[11px] font-semibold text-gray-700">
-                    {{ cls.pic_name }}
-                  </span>
-                  <span v-else class="text-[11px] text-gray-400">-</span>
+                    <span v-else class="text-[11px] text-gray-400">-</span>
+                  </div>
                   <button
                     type="button"
                     @click="openEditPicModal(cls)"
-                    class="p-1 rounded-lg text-gray-400 hover:text-[#0067AC] hover:bg-blue-50 transition cursor-pointer"
+                    class="p-1.5 rounded-lg text-gray-400 hover:text-[#0067AC] hover:bg-blue-50 transition cursor-pointer shrink-0"
                     :title="$l('Edit Class PIC', 'Atur PIC Kelas')"
                   >
                     <Edit2 class="w-3.5 h-3.5" />
