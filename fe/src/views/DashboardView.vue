@@ -92,6 +92,7 @@ import TnaModal from '@/components/modals/TnaModal.vue'
 import ClassModal from '@/components/modals/ClassModal.vue'
 import VoucherModal from '@/components/modals/VoucherModal.vue'
 import CertificateModal from '@/components/modals/CertificateModal.vue'
+import AppBreadcrumb from '@/components/AppBreadcrumb.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -128,6 +129,7 @@ const selectedTnaProposalId = ref(null)
 const selectedTnaHistoryId = ref(null)
 const selectedProgramId = ref(null)
 const selectedClassId = ref(null)
+const breadcrumbSource = ref(null) // { type: 'program', id, label } | { type: 'tna-history', id, label }
 const programModuleRef = ref(null)
 const classModuleRef = ref(null)
 const memoModuleRef = ref(null)
@@ -242,6 +244,7 @@ const fullDashboardLoaded = ref(false)
 
 watch(activeTab, (newTab, oldTab) => {
   if (!isSyncingFromRoute) {
+    breadcrumbSource.value = null
     if (oldTab === 'tna' && newTab !== 'tna') {
       tnaViewMode.value = 'list'
     }
@@ -318,6 +321,8 @@ function handleCreateProgram() {
 }
 
 function handleOpenClassCreateFromProgram(programId) {
+  const prog = trainingPrograms.value.find(p => Number(p.id) === Number(programId))
+  breadcrumbSource.value = programId ? { type: 'program', id: programId, label: prog?.title || prog?.program_code || `#${programId}` } : null
   activeTab.value = 'class'
   setTimeout(() => {
     classModuleRef.value?.openCreate(programId)
@@ -325,6 +330,12 @@ function handleOpenClassCreateFromProgram(programId) {
 }
 
 function handleOpenClassDetailFromProgram(classId) {
+  if (activeTab.value === 'program' && selectedProgramId.value) {
+    const prog = trainingPrograms.value.find(p => Number(p.id) === Number(selectedProgramId.value))
+    breadcrumbSource.value = { type: 'program', id: selectedProgramId.value, label: prog?.title || prog?.program_code || `#${selectedProgramId.value}` }
+  } else if (activeTab.value === 'tna-history' && selectedTnaHistoryId.value) {
+    breadcrumbSource.value = { type: 'tna-history', id: selectedTnaHistoryId.value, label: l('TNA History', 'Riwayat TNA') }
+  }
   activeTab.value = 'class'
   selectedClassId.value = classId
   classViewMode.value = 'detail'
@@ -332,16 +343,265 @@ function handleOpenClassDetailFromProgram(classId) {
 }
 
 function handleOpenProgramDetailFromHistory(programId) {
+  if (activeTab.value === 'tna-history' && selectedTnaHistoryId.value) {
+    breadcrumbSource.value = { type: 'tna-history', id: selectedTnaHistoryId.value, label: l('TNA History', 'Riwayat TNA') }
+  }
   activeTab.value = 'program'
   selectedProgramId.value = programId
   programViewMode.value = 'detail'
 }
 
 function handleOpenTnaDetailFromHistory(proposalId) {
+  if (activeTab.value === 'tna-history' && selectedTnaHistoryId.value) {
+    breadcrumbSource.value = { type: 'tna-history', id: selectedTnaHistoryId.value, label: l('TNA History', 'Riwayat TNA') }
+  }
   activeTab.value = 'tna'
   selectedTnaProposalId.value = proposalId
   tnaViewMode.value = 'detail'
 }
+
+const breadcrumbItems = computed(() => {
+  if (activeTab.value === 'dashboard') return []
+
+  const items = [
+    {
+      key: 'root-dashboard',
+      label: l('Dashboard', 'Dasbor'),
+      onClick: () => {
+        breadcrumbSource.value = null
+        activeTab.value = 'dashboard'
+      }
+    }
+  ]
+
+  const src = breadcrumbSource.value
+  const currentTna = selectedTnaProposalId.value
+    ? tnaProposals.value.find(t => Number(t.id) === Number(selectedTnaProposalId.value))
+    : null
+  const currentProg = selectedProgramId.value
+    ? trainingPrograms.value.find(p => Number(p.id) === Number(selectedProgramId.value))
+    : null
+  const currentClass = selectedClassId.value
+    ? trainingClasses.value.find(c => Number(c.id) === Number(selectedClassId.value))
+    : null
+
+  if (src?.type === 'tna-history' && activeTab.value !== 'tna-history') {
+    items.push({
+      key: 'src-tna-history',
+      label: l('TNA History', 'Riwayat TNA'),
+      onClick: () => {
+        selectedTnaHistoryId.value = src.id
+        activeTab.value = 'tna-history'
+        breadcrumbSource.value = null
+      }
+    })
+  }
+
+  switch (activeTab.value) {
+    case 'tna': {
+      items.push({
+        key: 'tna-list',
+        label: l('TNA & Plan', 'TNA & Perencanaan'),
+        onClick: tnaViewMode.value !== 'list' ? () => { selectedTnaProposalId.value = null; tnaViewMode.value = 'list' } : null
+      })
+      if (tnaViewMode.value === 'create') {
+        items.push({ key: 'tna-create', label: l('New TNA Proposal', 'Usulan TNA Baru') })
+      } else if (tnaViewMode.value === 'detail' && selectedTnaProposalId.value) {
+        items.push({
+          key: 'tna-detail',
+          label: currentTna?.proposal_code || `TNA #${selectedTnaProposalId.value}`,
+          fullLabel: currentTna?.proposal_code || `TNA #${selectedTnaProposalId.value}`
+        })
+      } else if (tnaViewMode.value === 'edit' && selectedTnaProposalId.value) {
+        items.push({
+          key: 'tna-detail',
+          label: currentTna?.proposal_code || `TNA #${selectedTnaProposalId.value}`,
+          onClick: () => { tnaViewMode.value = 'detail' }
+        })
+        items.push({ key: 'tna-edit', label: l('Edit TNA', 'Ubah TNA') })
+      } else if (tnaViewMode.value === 'budget_transfer') {
+        items.push({ key: 'tna-transfer', label: l('Budget Transfer', 'Transfer Anggaran') })
+      } else if (tnaViewMode.value === 'categories') {
+        items.push({ key: 'tna-cat', label: l('Training Categories', 'Kategori Pelatihan') })
+      } else if (tnaViewMode.value === 'main_categories') {
+        items.push({ key: 'tna-main-cat', label: l('Main Categories', 'Main Category') })
+      } else if (tnaViewMode.value === 'years') {
+        items.push({ key: 'tna-years', label: l('Fiscal Years', 'Tahun Anggaran') })
+      }
+      break
+    }
+
+    case 'tna-history': {
+      items.push({
+        key: 'tna-history',
+        label: l('TNA History', 'Riwayat TNA'),
+        onClick: selectedTnaHistoryId.value ? () => { selectedTnaHistoryId.value = null } : null
+      })
+      if (selectedTnaHistoryId.value) {
+        const histTna = tnaProposals.value.find(t => Number(t.id) === Number(selectedTnaHistoryId.value))
+        items.push({
+          key: 'tna-history-item',
+          label: histTna?.proposal_code || `TNA #${selectedTnaHistoryId.value}`
+        })
+      }
+      break
+    }
+
+    case 'program': {
+      items.push({
+        key: 'program-list',
+        label: l('Training Programs', 'Program Pelatihan'),
+        onClick: programViewMode.value !== 'list' ? () => { selectedProgramId.value = null; programViewMode.value = 'list' } : null
+      })
+      if (programViewMode.value === 'create') {
+        items.push({ key: 'program-create', label: l('New Program', 'Program Baru') })
+      } else if (programViewMode.value === 'detail' && selectedProgramId.value) {
+        const label = currentProg?.title || currentProg?.program_code || `Program #${selectedProgramId.value}`
+        items.push({ key: 'program-detail', label, fullLabel: label })
+      } else if (programViewMode.value === 'edit' && selectedProgramId.value) {
+        const label = currentProg?.title || currentProg?.program_code || `Program #${selectedProgramId.value}`
+        items.push({
+          key: 'program-detail',
+          label,
+          fullLabel: label,
+          onClick: () => { programViewMode.value = 'detail' }
+        })
+        items.push({ key: 'program-edit', label: l('Edit Program', 'Ubah Program') })
+      } else if (programViewMode.value === 'facilitator') {
+        items.push({ key: 'program-fac', label: l('Facilitators', 'Lembaga & Fasilitator') })
+      } else if (programViewMode.value === 'bi_categories') {
+        items.push({ key: 'program-bi', label: l('BI Categories', 'Kategori BI') })
+      }
+      break
+    }
+
+    case 'class': {
+      if (src?.type === 'program' && src.id) {
+        items.push({
+          key: 'src-prog-list',
+          label: l('Training Programs', 'Program Pelatihan'),
+          onClick: () => {
+            breadcrumbSource.value = null
+            selectedProgramId.value = null
+            activeTab.value = 'program'
+            programViewMode.value = 'list'
+          }
+        })
+        items.push({
+          key: 'src-prog-detail',
+          label: src.label,
+          fullLabel: src.label,
+          onClick: () => {
+            const pid = src.id
+            breadcrumbSource.value = null
+            activeTab.value = 'program'
+            selectedProgramId.value = pid
+            programViewMode.value = 'detail'
+          }
+        })
+      } else {
+        items.push({
+          key: 'class-list',
+          label: l('Training Classes', 'Kelas Pelatihan'),
+          onClick: classViewMode.value !== 'list' ? () => { selectedClassId.value = null; classViewMode.value = 'list' } : null
+        })
+      }
+
+      if (classViewMode.value === 'detail' && selectedClassId.value) {
+        const label = currentClass?.batch_name || currentClass?.class_code || `Class #${selectedClassId.value}`
+        items.push({ key: 'class-detail', label, fullLabel: label })
+      } else if (classViewMode.value === 'edit' && selectedClassId.value) {
+        const label = currentClass?.batch_name || currentClass?.class_code || `Class #${selectedClassId.value}`
+        items.push({
+          key: 'class-detail',
+          label,
+          fullLabel: label,
+          onClick: () => { classViewMode.value = 'detail' }
+        })
+        items.push({ key: 'class-edit', label: l('Edit Class', 'Ubah Kelas') })
+      } else if (classViewMode.value === 'locations') {
+        items.push({ key: 'class-loc', label: l('Rooms & Locations', 'Ruangan & Lokasi') })
+      } else if (classViewMode.value === 'materials') {
+        items.push({ key: 'class-mat', label: l('Training Materials', 'Master Materi') })
+      }
+      break
+    }
+
+    case 'competency': {
+      items.push({
+        key: 'comp-dash',
+        label: l('Competencies', 'Kompetensi'),
+        onClick: competencyViewMode.value !== 'dashboard' ? () => { competencyViewMode.value = 'dashboard' } : null
+      })
+      if (competencyViewMode.value === 'dictionary') {
+        items.push({ key: 'comp-dict', label: l('Competency Dictionary', 'Kamus Kompetensi') })
+      } else if (competencyViewMode.value === 'employees') {
+        items.push({ key: 'comp-emp', label: l('Employee Competencies', 'Kompetensi Karyawan') })
+      } else if (competencyViewMode.value === 'master') {
+        items.push({ key: 'comp-master', label: l('Master Competencies', 'Master Kompetensi') })
+      }
+      break
+    }
+
+    case 'eval-master': {
+      items.push({
+        key: 'eval-root',
+        label: l('Evaluation & Scores', 'Evaluasi & Nilai'),
+        onClick: () => { activeTab.value = 'eval' }
+      })
+      items.push({ key: 'eval-master-sub', label: l('Evaluation Master', 'Master Evaluasi') })
+      break
+    }
+
+    case 'memo': {
+      const mView = memoModuleRef.value?.viewMode
+      items.push({
+        key: 'memo-list',
+        label: l('Memos', 'Memo Kedinasan'),
+        onClick: mView && mView !== 'list' ? () => { memoModuleRef.value.viewMode = 'list' } : null
+      })
+      if (mView === 'create') {
+        items.push({ key: 'memo-create', label: l('New Memo', 'Memo Baru') })
+      } else if (mView === 'edit') {
+        items.push({ key: 'memo-edit', label: l('Edit Memo', 'Ubah Memo') })
+      } else if (mView === 'detail') {
+        items.push({ key: 'memo-detail', label: l('Memo Details', 'Rincian Memo') })
+      }
+      break
+    }
+
+    case 'rbac': {
+      items.push({
+        key: 'rbac-root',
+        label: l('Users & RBAC', 'Pengguna & RBAC'),
+        onClick: rbacSubTab.value !== 'users' ? () => { rbacSubTab.value = 'users' } : null
+      })
+      if (rbacSubTab.value === 'karyawan') {
+        items.push({ key: 'rbac-kar', label: l('Employee Master', 'Master Karyawan') })
+      } else if (rbacSubTab.value === 'levels') {
+        items.push({ key: 'rbac-lvl', label: l('Role Levels', 'Tingkat Peran') })
+      } else if (rbacSubTab.value === 'matrix') {
+        items.push({ key: 'rbac-mtx', label: l('Access Matrix', 'Matriks Hak Akses') })
+      } else if (rbacSubTab.value === 'approvals' || rbacSubTab.value === 'approval_settings') {
+        items.push({ key: 'rbac-app', label: l('Multi-Approval Rules', 'Pengaturan Persetujuan') })
+      } else if (rbacSubTab.value === 'flowchart') {
+        items.push({ key: 'rbac-flow', label: l('Process Flowchart', 'Bagan Alir Proses') })
+      }
+      break
+    }
+
+    default: {
+      const mod = navigationModules.value.find(m => m.id === activeTab.value)
+      items.push({
+        key: `mod-${activeTab.value}`,
+        label: mod?.name || currentTabTitle.value
+      })
+      break
+    }
+  }
+
+  return items
+})
 
 const navigationModules = computed(() => [
   { id: 'dashboard', name: l('LIS Dashboard', 'Dasbor LIS') },
@@ -1573,6 +1833,12 @@ const totalPendingApprovalsForUser = computed(() => {
         <!-- RIGHT CONTENT AREA (FULL WIDTH, DYNAMIC VIEWS)             -->
         <!-- ========================================================== -->
         <div class="flex-1 min-w-0 flex flex-col gap-5">
+
+          <!-- Clickable Breadcrumb Bar (with ... collapse for long trails & truncation for long labels) -->
+          <AppBreadcrumb
+            v-if="breadcrumbItems.length > 0"
+            :items="breadcrumbItems"
+          />
 
           <!-- Page Sub-header (Title + Contextual Quick Actions) -->
           <div v-if="!isSubViewActive" id="page-subheader" class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 px-1">

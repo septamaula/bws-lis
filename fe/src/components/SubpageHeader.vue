@@ -55,11 +55,18 @@ const emit = defineEmits(['back'])
 
       <div class="flex flex-col min-w-0">
         <!-- Breadcrumb / Badge -->
-        <div v-if="badge || backLabel" class="flex items-center gap-1.5 text-xs text-gray-400 truncate">
-          <span class="hover:text-[#0067AC] cursor-pointer" @click="emit('back')">{{ backLabel || t('common.back') }}</span>
+        <div v-if="badge || backLabel" class="flex items-center gap-1.5 text-xs text-gray-400 min-w-0">
+          <button
+            type="button"
+            class="hover:text-[#0067AC] transition cursor-pointer truncate max-w-[160px] sm:max-w-[220px]"
+            :title="backLabel || t('common.back')"
+            @click="emit('back')"
+          >
+            {{ backLabel || t('common.back') }}
+          </button>
           <template v-if="badge">
             <ChevronRight class="w-3 h-3 text-gray-300 shrink-0" />
-            <span class="font-semibold text-gray-600">{{ badge }}</span>
+            <span class="font-semibold text-gray-600 truncate max-w-[160px] sm:max-w-[240px]" :title="badge">{{ badge }}</span>
           </template>
         </div>
 
