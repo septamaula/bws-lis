@@ -1110,23 +1110,23 @@ onMounted(() => {
       </div>
 
       <div v-else class="overflow-x-auto">
-        <table class="w-full text-left border-collapse text-xs">
+        <table class="w-full text-left border-collapse text-xs whitespace-nowrap">
           <thead>
             <tr class="bg-[#E2E8F0]/80 text-[10px] font-extrabold text-gray-700 uppercase tracking-wider border-b-2 border-gray-300">
               <th class="py-3 px-2.5 w-10 text-center border-r border-gray-200 bg-gray-100 sticky left-0 z-20">No</th>
-              <th class="py-3 px-2.5 min-w-[100px] border-r border-gray-200">Program ID</th>
-              <th class="py-3 px-2.5 min-w-[145px] border-r border-gray-200">NIK</th>
-              <th class="py-3 px-2.5 min-w-[200px] border-r border-gray-200">Name</th>
-              <th class="py-3 px-2.5 min-w-[155px] border-r border-gray-200">Position</th>
-              <th class="py-3 px-2.5 min-w-[145px] border-r border-gray-200">Placement</th>
-              <th class="py-3 px-2.5 w-20 text-center border-r border-gray-200">Grade</th>
-              <th class="py-3 px-2.5 min-w-[175px] border-r border-gray-200">
+              <th class="py-3 px-3 min-w-[95px] border-r border-gray-200">Program ID</th>
+              <th class="py-3 px-3 min-w-[125px] border-r border-gray-200">NIK</th>
+              <th class="py-3 px-3 min-w-[200px] border-r border-gray-200">Name</th>
+              <th class="py-3 px-3 min-w-[165px] border-r border-gray-200">Position</th>
+              <th class="py-3 px-3 min-w-[155px] border-r border-gray-200">Placement</th>
+              <th class="py-3 px-3 min-w-[125px] text-center border-r border-gray-200">Grade</th>
+              <th class="py-3 px-3 min-w-[170px] border-r border-gray-200">
                 {{ $l('Payment Method', 'Metode Pembayaran') }}
               </th>
               <th
                 v-for="col in schema"
                 :key="col.key"
-                class="py-3 px-2.5 min-w-[145px] border-r border-gray-200"
+                class="py-3 px-3 min-w-[160px] border-r border-gray-200"
               >
                 <div class="flex items-center gap-1">
                   <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="col.is_custom ? 'bg-emerald-500' : 'bg-[#0067AC]'"></span>
@@ -1165,12 +1165,12 @@ onMounted(() => {
               </td>
 
               <!-- Program ID -->
-              <td class="py-2 px-2 font-mono text-[11px] text-gray-500 border-r border-gray-100">
+              <td class="py-2 px-3 font-mono text-[11px] text-gray-500 border-r border-gray-100">
                 {{ programCode || '-' }}
               </td>
 
               <!-- NIK -->
-              <td class="py-2 px-2 border-r border-gray-100">
+              <td class="py-2 px-3 border-r border-gray-100">
                 <span v-if="row.is_enrollment" class="font-mono text-[11px] text-gray-700">{{ row.nik || '-' }}</span>
                 <input
                   v-else
@@ -1185,8 +1185,8 @@ onMounted(() => {
               </td>
 
               <!-- Name (editable for non-enrollment including "To Be Discuss") -->
-              <td class="py-2 px-2 border-r border-gray-100">
-                <span v-if="row.is_enrollment" class="font-bold text-gray-900 block truncate max-w-[190px]" :title="row.employee_name">
+              <td class="py-2 px-3 border-r border-gray-100">
+                <span v-if="row.is_enrollment" class="font-bold text-gray-900 block truncate max-w-[200px]" :title="row.employee_name">
                   {{ row.employee_name }}
                 </span>
                 <input
@@ -1199,8 +1199,8 @@ onMounted(() => {
               </td>
 
               <!-- Position -->
-              <td class="py-2 px-2 border-r border-gray-100">
-                <span v-if="row.is_enrollment" class="text-[11px] text-gray-700 block truncate max-w-[150px]">{{ row.position || '-' }}</span>
+              <td class="py-2 px-3 border-r border-gray-100">
+                <span v-if="row.is_enrollment" class="text-[11px] text-gray-700 block truncate max-w-[165px]" :title="row.position || '-'">{{ row.position || '-' }}</span>
                 <input
                   v-else
                   v-model="row.position"
@@ -1211,8 +1211,8 @@ onMounted(() => {
               </td>
 
               <!-- Placement -->
-              <td class="py-2 px-2 border-r border-gray-100">
-                <span v-if="row.is_enrollment" class="text-[11px] text-gray-700 block truncate max-w-[135px]">{{ row.placement || '-' }}</span>
+              <td class="py-2 px-3 border-r border-gray-100">
+                <span v-if="row.is_enrollment" class="text-[11px] text-gray-700 block truncate max-w-[155px]" :title="row.placement || '-'">{{ row.placement || '-' }}</span>
                 <input
                   v-else
                   v-model="row.placement"
@@ -1223,14 +1223,14 @@ onMounted(() => {
               </td>
 
               <!-- Grade -->
-              <td class="py-2 px-2 text-center border-r border-gray-100">
+              <td class="py-2 px-3 text-center border-r border-gray-100 whitespace-nowrap">
                 <span v-if="row.is_enrollment" class="font-mono text-[11px] font-bold text-gray-700">{{ row.grade || '-' }}</span>
                 <input
                   v-else
                   v-model="row.grade"
                   type="text"
                   placeholder="-"
-                  class="w-14 px-1.5 py-1 rounded-lg border border-gray-300 bg-white text-center font-mono text-[11px] text-gray-800 focus:border-[#0067AC] focus:outline-none"
+                  class="w-24 px-1.5 py-1 rounded-lg border border-gray-300 bg-white text-center font-mono text-[11px] text-gray-800 focus:border-[#0067AC] focus:outline-none"
                 />
               </td>
 
