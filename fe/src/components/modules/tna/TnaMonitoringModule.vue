@@ -9,6 +9,8 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
   Compass,
   ExternalLink,
   FileSpreadsheet,
@@ -852,11 +854,23 @@ async function exportPdf() {
         </div>
 
         <div v-if="activeSection === 'ALL' || activeSection === 'HIERARCHY'" class="flex items-center gap-1.5 shrink-0 ml-auto">
-          <button type="button" @click="expandAllPrograms" class="px-2.5 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700 cursor-pointer whitespace-nowrap transition">
-            {{ $l('Expand All', 'Buka Semua') }}
+          <button
+            type="button"
+            @click="expandAllPrograms"
+            :title="$l('Expand All', 'Buka Semua')"
+            :aria-label="$l('Expand All', 'Buka Semua')"
+            class="w-8 h-8 rounded-xl bg-gray-100 hover:bg-[#EBF4FC] text-gray-600 hover:text-[#0067AC] flex items-center justify-center cursor-pointer transition"
+          >
+            <ChevronsUpDown class="w-4 h-4" />
           </button>
-          <button type="button" @click="collapseAllPrograms" class="px-2.5 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700 cursor-pointer whitespace-nowrap transition">
-            {{ $l('Collapse', 'Tutup') }}
+          <button
+            type="button"
+            @click="collapseAllPrograms"
+            :title="$l('Collapse All', 'Tutup Semua')"
+            :aria-label="$l('Collapse All', 'Tutup Semua')"
+            class="w-8 h-8 rounded-xl bg-gray-100 hover:bg-[#EBF4FC] text-gray-600 hover:text-[#0067AC] flex items-center justify-center cursor-pointer transition"
+          >
+            <ChevronsDownUp class="w-4 h-4" />
           </button>
         </div>
       </div>
