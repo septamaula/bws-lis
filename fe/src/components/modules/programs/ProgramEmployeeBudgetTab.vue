@@ -1044,31 +1044,10 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- Filter + Add Row + Quick Fill Bar -->
+      <!-- Quick Fill + Add Row Bar -->
       <div class="flex flex-wrap items-end justify-between gap-3 text-xs">
         <div class="flex flex-wrap items-end gap-2.5">
-          <div>
-            <label class="block text-[10px] font-bold uppercase text-gray-500 mb-1">{{ $l('Search Row', 'Cari Baris') }}</label>
-            <input
-              v-model="searchKeyword"
-              type="text"
-              :placeholder="$l('NIK, Name, Position, Placement...', 'NIK, Nama, Jabatan, Penempatan...')"
-              class="px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 font-medium text-gray-800 w-52 focus:border-[#0067AC] focus:outline-none"
-            />
-          </div>
-
-          <div>
-            <label class="block text-[10px] font-bold uppercase text-gray-500 mb-1">{{ $l('Filter Class ID', 'Filter Class ID') }}</label>
-            <select
-              v-model="selectedClassId"
-              class="px-3 py-2 rounded-xl bg-gray-50 border border-gray-200 font-semibold text-gray-800 focus:border-[#0067AC] focus:outline-none"
-            >
-              <option value="ALL">{{ $l('All Classes', 'Semua Kelas') }} ({{ classes.length }})</option>
-              <option v-for="c in classes" :key="c.id" :value="c.id">{{ c.class_code }} — {{ c.batch_name }}</option>
-            </select>
-          </div>
-
-          <div class="flex flex-wrap items-end gap-2 pl-0 md:pl-3 md:border-l border-gray-200">
+          <div class="flex flex-wrap items-end gap-2">
             <div>
               <label class="block text-[10px] font-bold uppercase text-gray-500 mb-1">{{ $l('Quick Fill Column', 'Isi Cepat Kolom') }}</label>
               <select
