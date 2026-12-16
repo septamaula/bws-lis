@@ -1094,8 +1094,11 @@ async function exportPdf() {
                   </td>
                   <td class="px-3 py-2.5 text-right font-mono">{{ cls.avg_attendance !== null ? `${cls.avg_attendance}%` : '-' }}</td>
                   <td class="px-3 py-2.5 text-right font-mono">
-                    <span class="text-gray-500">{{ formatScore(cls.avg_pre_test) }} &rarr; {{ formatScore(cls.avg_post_test) }}</span>
-                    <strong class="block text-[#002855]">{{ $l('Fin:', 'Akhir:') }} {{ formatScore(cls.avg_final_score) }}</strong>
+                    <template v-if="cls.avg_pre_test != null || cls.avg_post_test != null || cls.avg_final_score != null">
+                      <span class="text-gray-500">{{ formatScore(cls.avg_pre_test) }} &rarr; {{ formatScore(cls.avg_post_test) }}</span>
+                      <strong class="block text-[#002855]">{{ $l('Fin:', 'Akhir:') }} {{ formatScore(cls.avg_final_score) }}</strong>
+                    </template>
+                    <span v-else class="font-sans text-[10px] text-gray-400 italic">{{ $l('No scores yet', 'Belum ada nilai') }}</span>
                   </td>
                   <td class="px-3 py-2.5 text-right font-mono">
                     <span v-if="cls.avg_eval_overall" class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 font-bold border border-amber-200">
@@ -1282,7 +1285,12 @@ async function exportPdf() {
                   <div class="text-[10px] text-gray-500">{{ p.program_code }} &bull; {{ p.batch_name }}</div>
                 </td>
                 <td class="px-3 py-2 text-right font-mono">{{ p.attendance_percentage ?? '-' }}%</td>
-                <td class="px-3 py-2 text-right font-mono text-gray-600">{{ formatScore(p.pre_test_score) }} / {{ formatScore(p.post_test_score) }} / {{ formatScore(p.task_score) }}</td>
+                <td class="px-3 py-2 text-right font-mono text-gray-600">
+                  <template v-if="p.pre_test_score != null || p.post_test_score != null || p.task_score != null">
+                    {{ formatScore(p.pre_test_score) }} / {{ formatScore(p.post_test_score) }} / {{ formatScore(p.task_score) }}
+                  </template>
+                  <span v-else class="font-sans text-[10px] text-gray-400 italic">{{ $l('No scores yet', 'Belum ada nilai') }}</span>
+                </td>
                 <td class="px-3 py-2 text-right font-mono font-extrabold text-[#002855]">{{ formatScore(p.final_score) }}</td>
                 <td class="px-3 py-2 text-center">
                   <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(p.completion_status)">
