@@ -380,45 +380,99 @@ onMounted(() => {
               </div>
             </div>
 
-            <!-- Role Standards Comparison Chips -->
-            <div v-if="detail.aggregation" class="p-4 rounded-2xl bg-[#F8FAFC] border border-gray-200/80 space-y-2">
-              <div class="flex items-center justify-between text-xs">
-                <span class="font-bold text-gray-800">{{ $l('Position Standard Fulfillment (Role vs Actual):', 'Agregasi Pemenuhan Standar Jabatan:') }}</span>
-                <span class="font-mono font-extrabold text-[#0067AC]">
-                  {{ detail.aggregation.readiness_pct !== null ? `${detail.aggregation.met_count}/${detail.aggregation.required_count} (${detail.aggregation.readiness_pct}%)` : $l('Role Unmapped', 'Jabatan Belum Dipetakan') }}
-                </span>
+            <!-- Role Standards Comparison Chips (with Per-Competency Progress Bar) -->
+            <div v-if="detail.aggregation" class="p-4 rounded-2xl bg-[#F8FAFC] border border-gray-200/80 space-y-3">
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between text-xs gap-2 flex-wrap">
+                  <span class="font-bold text-gray-800">{{ $l('Position Standard Fulfillment (Role vs Actual):', 'Agregasi Pemenuhan Standar Jabatan:') }}</span>
+                  <div class="flex items-center gap-2 font-mono font-extrabold text-[#0067AC]">
+                    <span>
+                      {{ detail.aggregation.readiness_pct !== null ? `${detail.aggregation.met_count}/${detail.aggregation.required_count} Met (${detail.aggregation.readiness_pct}%)` : $l('Role Unmapped', 'Jabatan Belum Dipetakan') }}
+                    </span>
+                    <span
+                      v-if="detail.aggregation.avg_competency_progress_pct !== null && detail.aggregation.avg_competency_progress_pct !== undefined"
+                      class="px-2 py-0.5 rounded-full bg-white border border-blue-200 text-[10px]"
+                    >
+                      {{ $l('Avg Progress:', 'Rata-rata Progres:') }} {{ detail.aggregation.avg_competency_progress_pct }}%
+                    </span>
+                  </div>
+                </div>
+                <div v-if="detail.aggregation.required_count > 0" class="w-full h-1.5 rounded-full bg-gray-200/80 overflow-hidden">
+                  <div
+                    class="h-full rounded-full transition-all duration-300"
+                    :class="(detail.aggregation.avg_competency_progress_pct ?? detail.aggregation.readiness_pct ?? 0) >= 100 ? 'bg-emerald-500' : 'bg-[#0067AC]'"
+                    :style="{ width: Math.min(100, Number(detail.aggregation.avg_competency_progress_pct ?? detail.aggregation.readiness_pct ?? 0)) + '%' }"
+                  ></div>
+                </div>
               </div>
 
-              <div v-if="detail.aggregation.items.length > 0" class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+              <div v-if="detail.aggregation.items.length > 0" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
                 <div
                   v-for="item in detail.aggregation.items"
                   :key="item.competency_id"
-                  class="p-2.5 rounded-xl border bg-white flex items-center justify-between gap-2 text-xs"
+                  class="p-3 rounded-xl border bg-white flex flex-col justify-between gap-2 text-xs"
                   :class="item.status === 'MET' ? 'border-emerald-200' : item.status === 'BELOW_LEVEL' ? 'border-amber-200' : 'border-rose-200'"
                 >
-                  <div class="min-w-0 flex-1">
-                    <span class="font-mono text-[10px] font-bold text-[#0067AC]">{{ item.code }}</span>
-                    <p class="font-bold text-gray-900 truncate">{{ item.name }}</p>
-                    <p class="text-[10px] text-gray-500">
-                      {{ $l('Target:', 'Standar:') }} Lv.{{ item.required_level }} • {{ $l('Actual:', 'Aktual:') }} {{ item.actual_level > 0 ? `Lv.${item.actual_level}` : $l('None', 'Belum') }}
-                      <span v-if="item.status === 'MET'" class="ml-1 font-bold text-emerald-700">&bull; 100% CLEAR</span>
-                      <span v-else-if="(item.progress_weight || 0) > 0 && !item.is_cleared" class="ml-1 font-bold text-[#0067AC]">
-                        &bull; {{ item.progress_weight }}% / 100% (Lv.{{ item.target_level || item.required_level }})
+                  <div class="flex items-start justify-between gap-2">
+                    <div class="min-w-0 flex-1">
+                      <span class="font-mono text-[10px] font-bold text-[#0067AC]">{{ item.code }}</span>
+                      <p class="font-bold text-gray-900 truncate">{{ item.name }}</p>
+                      <p class="text-[10px] text-gray-500 mt-0.5">
+                        {{ $l('Target:', 'Standar:') }} Lv.{{ item.required_level }} • {{ $l('Actual:', 'Aktual:') }} {{ item.actual_level > 0 ? `Lv.${item.actual_level}` : $l('None', 'Belum') }}
+                      </p>
+                    </div>
+                    <button
+                      v-if="item.status !== 'MET'"
+                      type="button"
+                      @click="openAddModal(item.competency_id, item.required_level)"
+                      class="px-2.5 py-1 rounded-lg bg-[#EBF4FC] text-[#0067AC] hover:bg-[#d5e9f8] text-[10px] font-bold shrink-0 cursor-pointer"
+                    >
+                      {{ $l('Update', 'Lengkapi') }}
+                    </button>
+                    <CheckCircle2 v-else class="w-4 h-4 text-emerald-500 shrink-0" />
+                  </div>
+
+                  <!-- Per-Competency Progress Bar -->
+                  <div class="space-y-1">
+                    <div class="flex items-center justify-between text-[10px] font-bold">
+                      <span
+                        v-if="item.status === 'MET'"
+                        class="text-emerald-700"
+                      >
+                        100% CLEAR (Lv.{{ item.actual_level }}/{{ item.required_level }})
                       </span>
-                    </p>
-                    <div v-if="(item.progress_weight || 0) > 0 && item.status !== 'MET'" class="w-full h-1.5 rounded-full bg-gray-100 overflow-hidden mt-1">
-                      <div class="h-full bg-[#0067AC] rounded-full transition-all" :style="{ width: Math.min(100, Number(item.progress_weight || 0)) + '%' }"></div>
+                      <span
+                        v-else-if="(item.progress_weight || 0) > 0 && !item.is_cleared"
+                        class="text-[#0067AC]"
+                      >
+                        {{ $l('Weight Progress:', 'Progres Bobot:') }} {{ item.progress_weight }}% / 100% (Lv.{{ item.target_level || item.required_level }})
+                      </span>
+                      <span
+                        v-else-if="item.actual_level > 0"
+                        class="text-amber-700"
+                      >
+                        Lv.{{ item.actual_level }} / Lv.{{ item.required_level }}
+                      </span>
+                      <span v-else class="text-gray-400">
+                        {{ $l('Not Started', 'Belum Ditempuh') }}
+                      </span>
+
+                      <span
+                        class="font-mono"
+                        :class="item.status === 'MET' ? 'text-emerald-700' : (item.fulfillment_pct ?? 0) > 0 ? 'text-[#0067AC]' : 'text-gray-400'"
+                      >
+                        {{ item.fulfillment_pct ?? (item.status === 'MET' ? 100 : item.progress_weight || 0) }}%
+                      </span>
+                    </div>
+
+                    <div class="w-full h-2 rounded-full bg-gray-100 overflow-hidden">
+                      <div
+                        class="h-full rounded-full transition-all duration-300"
+                        :class="item.status === 'MET' ? 'bg-emerald-500' : (item.fulfillment_pct ?? 0) > 0 ? 'bg-[#0067AC]' : 'bg-gray-300'"
+                        :style="{ width: Math.min(100, Number(item.fulfillment_pct ?? (item.status === 'MET' ? 100 : item.progress_weight || 0))) + '%' }"
+                      ></div>
                     </div>
                   </div>
-                  <button
-                    v-if="item.status !== 'MET'"
-                    type="button"
-                    @click="openAddModal(item.competency_id, item.required_level)"
-                    class="px-2 py-1 rounded-lg bg-[#EBF4FC] text-[#0067AC] hover:bg-[#d5e9f8] text-[10px] font-bold shrink-0 cursor-pointer"
-                  >
-                    {{ $l('Update', 'Lengkapi') }}
-                  </button>
-                  <CheckCircle2 v-else class="w-4 h-4 text-emerald-500 shrink-0" />
                 </div>
               </div>
             </div>

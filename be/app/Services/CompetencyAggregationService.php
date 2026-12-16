@@ -274,6 +274,7 @@ class CompetencyAggregationService
             $metCount = 0;
             $belowCount = 0;
             $missingCount = 0;
+            $fulfillmentSum = 0.0;
 
             foreach ($roleReqs as $req) {
                 $comp = $req->competency;
@@ -284,6 +285,20 @@ class CompetencyAggregationService
                 $progWeight = $actual ? (float) ($actual->progress_weight ?? ($actLevel > 0 ? 100.0 : 0.0)) : 0.0;
                 $isCleared = $actual ? (bool) ($actual->is_cleared ?? ($actLevel > 0 && $progWeight >= 100.0)) : false;
                 $gap = $actLevel - $reqLevel;
+
+                if ($actLevel >= $reqLevel) {
+                    $itemFulfillmentPct = 100.0;
+                } elseif ($progTargetLevel >= $reqLevel && ! $isCleared) {
+                    $itemFulfillmentPct = min(100.0, max(0.0, round($progWeight, 1)));
+                } elseif ($actLevel > 0) {
+                    $partialFrac = (! $isCleared && $progTargetLevel > $actLevel) ? ($progWeight / 100.0) : 0.0;
+                    $itemFulfillmentPct = min(99.9, round((($actLevel + $partialFrac) / max(1, $reqLevel)) * 100.0, 1));
+                } elseif ($progWeight > 0) {
+                    $itemFulfillmentPct = min(99.9, round(($progWeight / max(1, $reqLevel)), 1));
+                } else {
+                    $itemFulfillmentPct = 0.0;
+                }
+                $fulfillmentSum += $itemFulfillmentPct;
 
                 if (! $actual || ($actLevel === 0 && $progWeight <= 0)) {
                     $status = 'MISSING';
@@ -329,6 +344,7 @@ class CompetencyAggregationService
                     'target_level' => $progTargetLevel,
                     'progress_weight' => $progWeight,
                     'is_cleared' => $isCleared,
+                    'fulfillment_pct' => $itemFulfillmentPct,
                     'gap' => $gap,
                     'status' => $status,
                     'source' => $actual?->source,
@@ -360,6 +376,7 @@ class CompetencyAggregationService
 
             $reqCount = $roleReqs->count();
             $readinessPct = $reqCount > 0 ? round(($metCount / $reqCount) * 100, 1) : null;
+            $avgCompProgressPct = $reqCount > 0 ? round($fulfillmentSum / $reqCount, 1) : null;
 
             if ($reqCount === 0) {
                 $overallStatus = 'UNMAPPED_ROLE';
@@ -394,6 +411,7 @@ class CompetencyAggregationService
                 'extra_count' => count($extraItems),
                 'total_actual_count' => $empComps->count(),
                 'readiness_pct' => $readinessPct,
+                'avg_competency_progress_pct' => $avgCompProgressPct,
                 'overall_status' => $overallStatus,
                 'items' => $items,
                 'extra_items' => $extraItems,

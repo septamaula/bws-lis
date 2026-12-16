@@ -351,7 +351,7 @@ onMounted(() => {
                   >
                     <span class="w-1.5 h-1.5 rounded-full" :class="itemDotClass(item.status)"></span>
                     <span class="font-mono">{{ item.code }}</span>
-                    <span>({{ item.actual_level }}/{{ item.required_level }})</span>
+                    <span>({{ item.actual_level }}/{{ item.required_level }} • {{ item.fulfillment_pct ?? (item.status === 'MET' ? 100 : item.progress_weight || 0) }}%)</span>
                   </span>
                 </div>
                 <span v-else class="text-[11px] text-gray-400 italic">
