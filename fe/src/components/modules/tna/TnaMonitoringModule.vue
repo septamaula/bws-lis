@@ -36,11 +36,8 @@ const emit = defineEmits(['open-tna', 'open-program', 'open-class'])
 const loadingIndex = ref(true)
 const errorMsg = ref('')
 const rawTree = ref([])
-const filterOptions = ref({ years: [], departments: [], statuses: [] })
 
-// TNA Selector & Filters
-const selectedYear = ref('ALL')
-const selectedDept = ref('ALL')
+// TNA Selector
 const selectedTnaId = ref(null)
 
 // Single-TNA full inheritance payload (cached per TNA id -> 0ms re-switch)
@@ -100,13 +97,7 @@ function statusBadgeClass(st) {
 }
 
 // Options available in Pilih TNA dropdown
-const tnaOptions = computed(() => {
-  return rawTree.value.filter((t) => {
-    if (selectedYear.value !== 'ALL' && String(t.year) !== String(selectedYear.value)) return false
-    if (selectedDept.value !== 'ALL' && t.department !== selectedDept.value) return false
-    return true
-  })
-})
+const tnaOptions = computed(() => rawTree.value)
 
 const selectedTnaNode = computed(() => {
   if (!selectedTnaId.value) return null
@@ -138,7 +129,6 @@ async function fetchIndexAndSelect(forceRefresh = false) {
   try {
     const { data } = await apiClient.get('/tna/monitoring')
     rawTree.value = data.tree || []
-    filterOptions.value = data.filters || { years: [], departments: [], statuses: [] }
 
     // Default to existing selectedTnaId if still in options, else pick smartest first TNA (with programs/classes, or latest)
     const opts = tnaOptions.value
@@ -189,14 +179,6 @@ watch(selectedTnaId, (newId) => {
   if (newId) {
     participantSearch.value = ''
     loadSingleTnaInheritance(newId)
-  }
-})
-
-// Keep selectedTnaId valid when Year or Division filter narrows options
-watch([selectedYear, selectedDept], () => {
-  const opts = tnaOptions.value
-  if (!opts.some((t) => Number(t.id) === Number(selectedTnaId.value))) {
-    selectedTnaId.value = opts[0]?.id ?? null
   }
 })
 
@@ -707,16 +689,6 @@ async function exportPdf() {
             <option v-for="t in tnaOptions" :key="t.id" :value="t.id">
               {{ t.proposal_code }} — {{ t.department }} (FY {{ t.year }}) • {{ t.programs_count }} {{ $l('Programs', 'Program') }} • {{ t.classes_count }} {{ $l('Classes', 'Kelas') }} • {{ t.status }}
             </option>
-          </select>
-
-          <select v-model="selectedYear" class="bg-white/95 text-gray-800 text-xs font-bold rounded-xl px-3 py-2.5 focus:outline-none cursor-pointer">
-            <option value="ALL">{{ $l('All Years', 'Semua Tahun') }}</option>
-            <option v-for="y in filterOptions.years" :key="y" :value="y">FY {{ y }}</option>
-          </select>
-
-          <select v-model="selectedDept" class="bg-white/95 text-gray-800 text-xs font-bold rounded-xl px-3 py-2.5 focus:outline-none max-w-[190px] cursor-pointer">
-            <option value="ALL">{{ $l('All Divisions', 'Semua Divisi') }}</option>
-            <option v-for="d in filterOptions.departments" :key="d" :value="d">{{ d }}</option>
           </select>
 
           <button
