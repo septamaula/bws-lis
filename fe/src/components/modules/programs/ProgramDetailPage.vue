@@ -34,12 +34,59 @@ import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
 import { useConfirm } from '@/composables/useConfirm'
 import { downloadClassAttachment } from '@/utils/classAttachment'
+import DataTable from '@/components/DataTable.vue'
 const AuditTrailPanel = defineAsyncComponent(() => import('@/components/AuditTrailPanel.vue'))
 const ProgramClassTab = defineAsyncComponent(() => import('./ProgramClassTab.vue'))
 const ProgramEmployeeBudgetTab = defineAsyncComponent(() => import('./ProgramEmployeeBudgetTab.vue'))
 
 const { l, locale } = useI18n()
 const { confirmAction } = useConfirm()
+
+const classSessionColumns = computed(() => [
+  { key: 'topic', label: l('Material', 'Materi'), sortable: true },
+  { key: 'day', label: l('Day', 'Hari'), sortable: true, align: 'center' },
+  { key: 'session_date', label: l('Date', 'Tanggal'), sortable: true },
+  { key: 'duration_hours', label: l('Hours', 'Jam'), sortable: true, align: 'center' },
+  { key: 'trainer_name', label: l('Facilitator', 'Fasilitator'), sortable: true },
+  { key: 'material_file_name', label: l('Module', 'Modul'), sortable: false }
+])
+
+const programMaterialColumns = computed(() => [
+  { key: 'material_name', label: l('Material', 'Materi'), sortable: true },
+  { key: 'day', label: l('Day', 'Hari'), sortable: true, align: 'center' },
+  { key: 'trainer_name', label: l('Facilitator', 'Fasilitator'), sortable: true }
+])
+
+const standardBudgetColumns = computed(() => [
+  { key: 'label', label: l('Standard Budget Component', 'Komponen Anggaran Standar'), sortable: true },
+  { key: 'bulky', label: l('Company / Vendor (BULKY)', 'Perusahaan / Vendor (BULKY)'), sortable: true, align: 'right' },
+  { key: 'employee', label: l('Employee / Reimburse', 'Karyawan / Reimburse'), sortable: true, align: 'right' },
+  { key: 'total', label: l('Total Component (RAB)', 'Total Komponen (RAB)'), sortable: true, align: 'right' }
+])
+
+const additionalBudgetColumns = computed(() => [
+  { key: 'description', label: l('Additional Cost Description', 'Uraian Biaya Tambahan'), sortable: true },
+  { key: 'bulky', label: l('Company / Vendor (BULKY)', 'Perusahaan / Vendor (BULKY)'), sortable: false, align: 'right' },
+  { key: 'employee', label: l('Employee / Reimburse', 'Karyawan / Reimburse'), sortable: false, align: 'right' },
+  { key: 'total', label: l('Total (IDR)', 'Total (Rp)'), sortable: false, align: 'right' }
+])
+
+const participantColumns = computed(() => [
+  { key: 'nik', label: l('Employee NIK', 'NIK Pegawai'), sortable: true },
+  { key: 'name', label: l('Full Name', 'Nama Lengkap'), sortable: true },
+  { key: 'branch', label: l('Unit / Branch Office', 'Unit / Kantor Cabang'), sortable: true },
+  { key: 'position', label: l('Position', 'Jabatan'), sortable: true },
+  { key: 'status', label: 'Status', sortable: true, align: 'center' }
+])
+
+const approvalHistoryColumns = computed(() => [
+  { key: 'action_at', label: l('Timestamp', 'Waktu'), sortable: true },
+  { key: 'step_name', label: l('Stage', 'Tahapan'), sortable: true },
+  { key: 'approver_name', label: l('Authorizing Official', 'Pejabat Otorisator'), sortable: true },
+  { key: 'role_name', label: l('Role', 'Peran'), sortable: true },
+  { key: 'action', label: l('Decision', 'Keputusan'), sortable: true, align: 'center' },
+  { key: 'notes', label: l('Notes / Comments', 'Catatan / Komentar'), sortable: false }
+])
 
 const props = defineProps({
   programId: {
@@ -784,42 +831,48 @@ onMounted(() => {
                 {{ $l('No materials added to this class yet.', 'Belum ada materi pada kelas ini.') }}
               </div>
 
-              <div v-else class="overflow-x-auto">
-                <table class="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr class="bg-gray-50/80 text-[11px] font-bold text-gray-500 uppercase tracking-wider border-b border-gray-100">
-                      <th class="py-2 px-3 w-10 text-center">No</th>
-                      <th class="py-2 px-3">{{ $l('Material', 'Materi') }}</th>
-                      <th class="py-2 px-3 w-20 text-center">{{ $l('Day', 'Hari') }}</th>
-                      <th class="py-2 px-3 w-28">{{ $l('Date', 'Tanggal') }}</th>
-                      <th class="py-2 px-3 w-20 text-center">{{ $l('Hours', 'Jam') }}</th>
-                      <th class="py-2 px-3 w-44">{{ $l('Facilitator', 'Fasilitator') }}</th>
-                      <th class="py-2 px-3 w-40">{{ $l('Module', 'Modul') }}</th>
-                    </tr>
-                  </thead>
-                  <tbody class="divide-y divide-gray-100">
-                    <tr v-for="(s, idx) in cls.sessions" :key="s.id || idx" class="hover:bg-gray-50/60">
-                      <td class="py-2 px-3 text-center font-mono font-bold text-gray-500">{{ idx + 1 }}</td>
-                      <td class="py-2 px-3 font-bold text-gray-900">{{ s.topic || s.session_name }}</td>
-                      <td class="py-2 px-3 text-center font-mono font-bold text-gray-700">{{ $l(`Day ${s.day || 1}`, `Hari ${s.day || 1}`) }}</td>
-                      <td class="py-2 px-3 font-mono text-gray-600">{{ s.session_date ? String(s.session_date).substring(0, 10) : '-' }}</td>
-                      <td class="py-2 px-3 text-center font-mono text-gray-700">{{ s.duration_hours || 2 }}j</td>
-                      <td class="py-2 px-3 text-gray-700 font-medium">{{ s.trainer_name || cls.trainer_name || program.facilitator || '-' }}</td>
-                      <td class="py-2 px-3">
-                        <button
-                          v-if="s.location_or_url && (String(s.location_or_url).includes('class-attachments/') || String(s.location_or_url).startsWith('/storage/'))"
-                          type="button"
-                          @click="downloadClassAttachment(s.location_or_url, s.material_file_name)"
-                          class="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#0067AC] text-[11px] font-semibold inline-flex items-center gap-1 max-w-[150px] truncate cursor-pointer"
-                        >
-                          <Download class="w-3 h-3 shrink-0" />
-                          <span class="truncate">{{ s.material_file_name || $l('Download', 'Unduh') }}</span>
-                        </button>
-                        <span v-else class="text-gray-400">-</span>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+              <div v-else class="p-3">
+                <DataTable
+                  :data="cls.sessions"
+                  :columns="classSessionColumns"
+                  :export-filename="`BWS_Materi_Kelas_${cls.class_code || cls.id}`"
+                  :show-search="true"
+                  :show-date-range="false"
+                  :show-export="true"
+                  :show-selection="false"
+                  :show-numbering="true"
+                  :default-per-page="10"
+                >
+                  <template #cell-topic="{ row: s }">
+                    <span class="font-bold text-gray-900 block truncate max-w-[240px]" :title="s.topic || s.session_name">{{ s.topic || s.session_name }}</span>
+                  </template>
+                  <template #cell-day="{ row: s }">
+                    <span class="font-mono font-bold text-gray-700">{{ $l(`Day ${s.day || 1}`, `Hari ${s.day || 1}`) }}</span>
+                  </template>
+                  <template #cell-session_date="{ row: s }">
+                    <span class="font-mono text-gray-600">{{ s.session_date ? String(s.session_date).substring(0, 10) : '-' }}</span>
+                  </template>
+                  <template #cell-duration_hours="{ row: s }">
+                    <span class="font-mono text-gray-700">{{ s.duration_hours || 2 }}j</span>
+                  </template>
+                  <template #cell-trainer_name="{ row: s }">
+                    <span class="text-gray-700 font-medium block truncate max-w-[180px]" :title="s.trainer_name || cls.trainer_name || program.facilitator || '-'">
+                      {{ s.trainer_name || cls.trainer_name || program.facilitator || '-' }}
+                    </span>
+                  </template>
+                  <template #cell-material_file_name="{ row: s }">
+                    <button
+                      v-if="s.location_or_url && (String(s.location_or_url).includes('class-attachments/') || String(s.location_or_url).startsWith('/storage/'))"
+                      type="button"
+                      @click="downloadClassAttachment(s.location_or_url, s.material_file_name)"
+                      class="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#0067AC] text-[11px] font-semibold inline-flex items-center gap-1 max-w-[150px] truncate cursor-pointer"
+                    >
+                      <Download class="w-3 h-3 shrink-0" />
+                      <span class="truncate">{{ s.material_file_name || $l('Download', 'Unduh') }}</span>
+                    </button>
+                    <span v-else class="text-gray-400">-</span>
+                  </template>
+                </DataTable>
               </div>
             </div>
           </div>
@@ -830,26 +883,28 @@ onMounted(() => {
             {{ $l('No materials added to this program yet.', 'Belum ada materi yang ditambahkan pada program ini.') }}
           </div>
 
-          <div v-else class="overflow-x-auto rounded-2xl border border-gray-100">
-            <table class="w-full text-left border-collapse text-xs">
-              <thead>
-                <tr class="bg-gray-50 text-[11px] font-bold text-gray-500 uppercase tracking-wider border-b border-gray-100">
-                  <th class="py-2.5 px-3 w-12 text-center">No</th>
-                  <th class="py-2.5 px-3">{{ $l('Material', 'Materi') }}</th>
-                  <th class="py-2.5 px-3 w-24 text-center">{{ $l('Day', 'Hari') }}</th>
-                  <th class="py-2.5 px-3 w-56">{{ $l('Facilitator', 'Fasilitator') }}</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-gray-100">
-                <tr v-for="(m, idx) in program.materials" :key="idx" class="hover:bg-gray-50/60">
-                  <td class="py-2.5 px-3 text-center font-mono font-bold text-gray-500">{{ idx + 1 }}</td>
-                  <td class="py-2.5 px-3 font-bold text-gray-900">{{ m.material_name }}</td>
-                  <td class="py-2.5 px-3 text-center font-mono font-bold text-gray-700">{{ $l(`Day ${m.day}`, `Hari ${m.day}`) }}</td>
-                  <td class="py-2.5 px-3 text-gray-700 font-medium">{{ m.trainer_name || program.facilitator || '-' }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            v-else
+            :data="program.materials"
+            :columns="programMaterialColumns"
+            :export-filename="`BWS_Materi_${program.program_code || program.id}`"
+            :show-search="true"
+            :show-date-range="false"
+            :show-export="true"
+            :show-selection="false"
+            :show-numbering="true"
+            :default-per-page="10"
+          >
+            <template #cell-material_name="{ row: m }">
+              <span class="font-bold text-gray-900">{{ m.material_name }}</span>
+            </template>
+            <template #cell-day="{ row: m }">
+              <span class="font-mono font-bold text-gray-700">{{ $l(`Day ${m.day}`, `Hari ${m.day}`) }}</span>
+            </template>
+            <template #cell-trainer_name="{ row: m }">
+              <span class="text-gray-700 font-medium">{{ m.trainer_name || program.facilitator || '-' }}</span>
+            </template>
+          </DataTable>
         </template>
       </div>
 
@@ -873,29 +928,33 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="overflow-x-auto rounded-2xl border border-gray-100">
-          <table class="w-full text-xs text-left border-collapse">
-            <thead class="bg-[#F8FAFC] text-gray-700 font-bold border-b border-gray-200">
-              <tr>
-                <th class="py-2.5 px-4 w-12 text-center">No</th>
-                <th class="py-2.5 px-4">{{ $l('Standard Budget Component', 'Komponen Anggaran Standar') }}</th>
-                <th class="py-2.5 px-4 text-right w-48">{{ $l('Company / Vendor (BULKY)', 'Perusahaan / Vendor (BULKY)') }}</th>
-                <th class="py-2.5 px-4 text-right w-48">{{ $l('Employee / Reimburse', 'Karyawan / Reimburse') }}</th>
-                <th class="py-2.5 px-4 text-right w-48">{{ $l('Total Component (RAB)', 'Total Komponen (RAB)') }}</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-              <tr v-for="(row, idx) in standardBudgetRows" :key="row.key" class="hover:bg-gray-50/60 transition">
-                <td class="py-2.5 px-4 text-center font-mono font-bold text-gray-400">{{ idx + 1 }}</td>
-                <td class="py-2.5 px-4 font-semibold text-gray-800">{{ $l(row.en, row.id) }}</td>
-                <td class="py-2.5 px-4 text-right font-mono font-semibold text-gray-800">{{ formatRupiah(row.bulky) }}</td>
-                <td class="py-2.5 px-4 text-right font-mono font-bold" :class="row.employee > 0 ? 'text-emerald-700' : 'text-gray-400'">
-                  {{ formatRupiah(row.employee) }}
-                </td>
-                <td class="py-2.5 px-4 text-right font-mono font-extrabold text-[#002855]">{{ formatRupiah(row.total) }}</td>
-              </tr>
-            </tbody>
-            <tfoot class="bg-[#F8FAFC] border-t-2 border-gray-200 font-bold text-xs">
+        <DataTable
+          :data="standardBudgetRows"
+          :columns="standardBudgetColumns"
+          :export-filename="`BWS_RAB_Standar_${program.program_code || program.id}`"
+          :show-search="true"
+          :show-date-range="false"
+          :show-export="true"
+          :show-selection="false"
+          :show-numbering="true"
+          :default-per-page="25"
+        >
+          <template #cell-label="{ row }">
+            <span class="font-semibold text-gray-800">{{ $l(row.en, row.id) }}</span>
+          </template>
+          <template #cell-bulky="{ row }">
+            <span class="font-mono font-semibold text-gray-800">{{ formatRupiah(row.bulky) }}</span>
+          </template>
+          <template #cell-employee="{ row }">
+            <span class="font-mono font-bold" :class="row.employee > 0 ? 'text-emerald-700' : 'text-gray-400'">
+              {{ formatRupiah(row.employee) }}
+            </span>
+          </template>
+          <template #cell-total="{ row }">
+            <span class="font-mono font-extrabold text-[#002855]">{{ formatRupiah(row.total) }}</span>
+          </template>
+          <template #tfoot>
+            <tfoot class="bg-[#f8faf9] border-t-2 border-gray-200 font-bold text-xs">
               <tr>
                 <td colspan="2" class="py-3 px-4 text-gray-800 font-extrabold text-right">
                   {{ $l('Standard Components Subtotal', 'Subtotal 10 Komponen Standar') }}
@@ -905,8 +964,8 @@ onMounted(() => {
                 <td class="py-3 px-4 text-right font-mono text-sm text-[#0067AC] font-black">{{ formatRupiah(standardBudgetSum) }}</td>
               </tr>
             </tfoot>
-          </table>
-        </div>
+          </template>
+        </DataTable>
       </div>
 
       <!-- TABEL RINCIAN BIAYA TAMBAHAN -->
@@ -929,36 +988,36 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="overflow-x-auto">
-          <table class="w-full text-xs text-left border-collapse">
-            <thead class="bg-[#F8FAFC] text-gray-700 font-bold border-b border-gray-200">
-              <tr>
-                <th class="py-3 px-4 text-center w-14">No</th>
-                <th class="py-3 px-4">{{ $l('Additional Cost Description', 'Uraian Biaya Tambahan') }}</th>
-                <th class="py-3 px-4 text-right w-44">{{ $l('Company / Vendor (BULKY)', 'Perusahaan / Vendor (BULKY)') }}</th>
-                <th class="py-3 px-4 text-right w-44">{{ $l('Employee / Reimburse', 'Karyawan / Reimburse') }}</th>
-                <th class="py-3 px-4 text-right w-44">{{ $l('Total (IDR)', 'Total (Rp)') }}</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-              <tr v-for="(item, idx) in program.budget_items" :key="item.id" class="hover:bg-gray-50/60 transition">
-                <td class="py-3.5 px-4 text-center font-bold text-gray-400 font-mono">{{ idx + 1 }}</td>
-                <td class="py-3.5 px-4">
-                  <span class="font-bold text-gray-900 block text-xs">{{ item.description }}</span>
-                  <span v-if="item.notes" class="text-[11px] text-gray-400 italic block mt-0.5">{{ item.notes }}</span>
-                </td>
-                <td class="py-3.5 px-4 text-right font-mono font-semibold text-gray-800 text-xs">
-                  {{ formatRupiah(additionalItemBreakdown(item).bulky) }}
-                </td>
-                <td class="py-3.5 px-4 text-right font-mono font-bold text-xs" :class="additionalItemBreakdown(item).employee > 0 ? 'text-emerald-700' : 'text-gray-400'">
-                  {{ formatRupiah(additionalItemBreakdown(item).employee) }}
-                </td>
-                <td class="py-3.5 px-4 text-right font-mono font-extrabold text-[#002855] text-xs">
-                  {{ formatRupiah(additionalItemBreakdown(item).total) }}
-                </td>
-              </tr>
-            </tbody>
-            <tfoot class="bg-[#F8FAFC] border-t-2 border-gray-200 font-bold text-xs">
+        <DataTable
+          :data="program.budget_items"
+          :columns="additionalBudgetColumns"
+          :export-filename="`BWS_RAB_Tambahan_${program.program_code || program.id}`"
+          :show-search="true"
+          :show-date-range="false"
+          :show-export="true"
+          :show-selection="false"
+          :show-numbering="true"
+          :default-per-page="10"
+        >
+          <template #cell-description="{ row: item }">
+            <div>
+              <span class="font-bold text-gray-900 block text-xs">{{ item.description }}</span>
+              <span v-if="item.notes" class="text-[11px] text-gray-400 italic block mt-0.5">{{ item.notes }}</span>
+            </div>
+          </template>
+          <template #cell-bulky="{ row: item }">
+            <span class="font-mono font-semibold text-gray-800 text-xs">{{ formatRupiah(additionalItemBreakdown(item).bulky) }}</span>
+          </template>
+          <template #cell-employee="{ row: item }">
+            <span class="font-mono font-bold text-xs" :class="additionalItemBreakdown(item).employee > 0 ? 'text-emerald-700' : 'text-gray-400'">
+              {{ formatRupiah(additionalItemBreakdown(item).employee) }}
+            </span>
+          </template>
+          <template #cell-total="{ row: item }">
+            <span class="font-mono font-extrabold text-[#002855] text-xs">{{ formatRupiah(additionalItemBreakdown(item).total) }}</span>
+          </template>
+          <template #tfoot>
+            <tfoot class="bg-[#f8faf9] border-t-2 border-gray-200 font-bold text-xs">
               <tr>
                 <td colspan="2" class="py-3.5 px-4 text-gray-800 font-extrabold text-right">
                   {{ $l('Additional Cost Subtotal', 'Subtotal Biaya Tambahan') }}
@@ -974,8 +1033,8 @@ onMounted(() => {
                 </td>
               </tr>
             </tfoot>
-          </table>
-        </div>
+          </template>
+        </DataTable>
       </div>
 
       <!-- TABEL DAFTAR NOMINASI PESERTA -->
@@ -988,39 +1047,35 @@ onMounted(() => {
           <span class="text-xs font-semibold text-gray-500 font-mono">{{ program.participants?.length || 0 }} {{ $l('Registered Employees', 'Pegawai Terdaftar') }}</span>
         </div>
 
-        <div class="overflow-x-auto">
-          <table class="w-full text-xs text-left border-collapse">
-            <thead class="bg-[#F8FAFC] text-gray-700 font-bold border-b border-gray-200">
-              <tr>
-                <th class="py-2.5 px-3 text-center w-12">No</th>
-                <th class="py-2.5 px-3 w-36">{{ $l('Employee NIK', 'NIK Pegawai') }}</th>
-                <th class="py-2.5 px-4">{{ $l('Full Name', 'Nama Lengkap') }}</th>
-                <th class="py-2.5 px-3">{{ $l('Unit / Branch Office', 'Unit / Kantor Cabang') }}</th>
-                <th class="py-2.5 px-3">{{ $l('Position', 'Jabatan') }}</th>
-                <th class="py-2.5 px-3 text-center w-28">{{ $l('Status', 'Status') }}</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-              <tr v-for="(p, idx) in program.participants" :key="p.id" class="hover:bg-gray-50/50">
-                <td class="py-2.5 px-3 text-center font-bold text-gray-400 font-mono">{{ idx + 1 }}</td>
-                <td class="py-2.5 px-3 font-mono font-bold text-[#0067AC]">{{ p.nik || '-' }}</td>
-                <td class="py-2.5 px-4 font-bold text-gray-900">{{ p.name }}</td>
-                <td class="py-2.5 px-3 text-gray-700">{{ p.branch || p.department }}</td>
-                <td class="py-2.5 px-3 text-gray-600">{{ p.position }}</td>
-                <td class="py-2.5 px-3 text-center">
-                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#0067AC]">
-                    {{ p.status }}
-                  </span>
-                </td>
-              </tr>
-              <tr v-if="!program.participants || program.participants.length === 0">
-                <td colspan="6" class="py-6 text-center text-gray-400">
-                  {{ $l('Participant nominations have not been added to this program yet.', 'Daftar nominasi peserta belum diisi pada program ini.') }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+        <DataTable
+          :data="program.participants || []"
+          :columns="participantColumns"
+          :export-filename="`BWS_Nominasi_Peserta_${program.program_code || program.id}`"
+          :show-search="true"
+          :show-date-range="false"
+          :show-export="true"
+          :show-selection="false"
+          :show-numbering="true"
+          :default-per-page="10"
+        >
+          <template #cell-nik="{ row: p }">
+            <span class="font-mono font-bold text-[#0067AC]">{{ p.nik || '-' }}</span>
+          </template>
+          <template #cell-name="{ row: p }">
+            <span class="font-bold text-gray-900">{{ p.name }}</span>
+          </template>
+          <template #cell-branch="{ row: p }">
+            <span class="text-gray-700">{{ p.branch || p.department || '-' }}</span>
+          </template>
+          <template #cell-position="{ row: p }">
+            <span class="text-gray-600">{{ p.position || '-' }}</span>
+          </template>
+          <template #cell-status="{ row: p }">
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#0067AC]">
+              {{ p.status }}
+            </span>
+          </template>
+        </DataTable>
       </div>
 
       <!-- PANEL OTORISASI: APPROVAL BY DOCUMENT vs MULTI-APPROVAL WORKFLOW -->
@@ -1132,40 +1187,41 @@ onMounted(() => {
         <!-- Approval History Logs Table -->
         <div class="mt-4 pt-3 border-t border-gray-100 space-y-2">
           <span class="text-xs font-bold text-gray-700 block">{{ $l('Authorization Audit Trail Log:', 'Rekam Jejak Audit Otorisasi:') }}</span>
-          <div class="overflow-x-auto rounded-2xl border border-gray-100">
-            <table class="w-full text-xs text-left border-collapse">
-              <thead class="bg-gray-50 text-[11px] text-gray-500 font-bold uppercase tracking-wider border-b border-gray-100">
-                <tr>
-                  <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('Timestamp', 'Waktu') }}</th>
-                  <th class="py-2.5 px-3">{{ $l('Stage', 'Tahapan') }}</th>
-                  <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('Authorizing Official', 'Pejabat Otorisator') }}</th>
-                  <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('Role', 'Peran') }}</th>
-                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Decision', 'Keputusan') }}</th>
-                  <th class="py-2.5 px-3">{{ $l('Notes / Comments', 'Catatan / Komentar') }}</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-gray-100">
-                <tr v-for="h in program.approval_histories" :key="h.id" class="hover:bg-gray-50/60">
-                  <td class="py-2.5 px-3 font-mono text-[11px] text-gray-500 whitespace-nowrap align-middle">{{ h.action_at ? h.action_at.substring(0, 16).replace('T', ' ') : '-' }}</td>
-                  <td class="py-2.5 px-3 font-semibold text-gray-800 align-middle">{{ h.step_name }}</td>
-                  <td class="py-2.5 px-3 font-medium text-gray-900 whitespace-nowrap align-middle">{{ h.approver_name }}</td>
-                  <td class="py-2.5 px-3 text-gray-600 whitespace-nowrap align-middle">{{ h.role_name }}</td>
-                  <td class="py-2.5 px-3 text-center whitespace-nowrap align-middle">
-                    <span
-                      class="px-2.5 py-0.5 rounded-full text-[10px] font-bold inline-block"
-                      :class="h.action === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : h.action === 'REJECTED' ? 'bg-rose-100 text-rose-800' : 'bg-blue-100 text-blue-800'"
-                    >
-                      {{ h.action }}
-                    </span>
-                  </td>
-                  <td class="py-2.5 px-3 text-gray-600 italic align-middle">"{{ h.notes || '-' }}"</td>
-                </tr>
-                <tr v-if="!program.approval_histories || program.approval_histories.length === 0">
-                  <td colspan="6" class="py-5 text-center text-gray-400">{{ $l('No authorization history recorded for this program yet.', 'Belum ada riwayat otorisasi untuk program ini.') }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            :data="program.approval_histories || []"
+            :columns="approvalHistoryColumns"
+            :export-filename="`BWS_Otorisasi_${program.program_code || program.id}`"
+            :show-search="true"
+            :show-date-range="false"
+            :show-export="true"
+            :show-selection="false"
+            :show-numbering="true"
+            :default-per-page="10"
+          >
+            <template #cell-action_at="{ row: h }">
+              <span class="font-mono text-[11px] text-gray-500">{{ h.action_at ? h.action_at.substring(0, 16).replace('T', ' ') : '-' }}</span>
+            </template>
+            <template #cell-step_name="{ row: h }">
+              <span class="font-semibold text-gray-800">{{ h.step_name }}</span>
+            </template>
+            <template #cell-approver_name="{ row: h }">
+              <span class="font-medium text-gray-900">{{ h.approver_name }}</span>
+            </template>
+            <template #cell-role_name="{ row: h }">
+              <span class="text-gray-600">{{ h.role_name }}</span>
+            </template>
+            <template #cell-action="{ row: h }">
+              <span
+                class="px-2.5 py-0.5 rounded-full text-[10px] font-bold inline-block"
+                :class="h.action === 'APPROVED' ? 'bg-emerald-100 text-emerald-800' : h.action === 'REJECTED' ? 'bg-rose-100 text-rose-800' : 'bg-blue-100 text-blue-800'"
+              >
+                {{ h.action }}
+              </span>
+            </template>
+            <template #cell-notes="{ row: h }">
+              <span class="text-gray-600 italic">"{{ h.notes || '-' }}"</span>
+            </template>
+          </DataTable>
         </div>
 
         <!-- CONTEXTUAL APPROVAL ACTION PANEL -->

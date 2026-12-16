@@ -1131,9 +1131,10 @@ onMounted(() => {
       v-else
       :data="visibleRows"
       :columns="budgetTableColumns"
-      :show-search="false"
+      :export-filename="`BWS_RAB_Peserta_${programCode || 'program'}`"
+      :show-search="true"
       :show-date-range="false"
-      :show-export="false"
+      :show-export="true"
       :show-selection="false"
       :show-numbering="true"
       :default-per-page="25"

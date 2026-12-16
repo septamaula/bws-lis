@@ -24,6 +24,7 @@ import {
   AlertTriangle
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
+import DataTable from '@/components/DataTable.vue'
 import { useI18n } from '@/i18n'
 import { useConfirm } from '@/composables/useConfirm'
 
@@ -40,6 +41,16 @@ const props = defineProps({
 const emit = defineEmits(['refresh-program', 'open-class-detail'])
 
 const classes = computed(() => props.program?.classes || [])
+
+const classTableColumns = computed(() => [
+  { key: 'batch_name', label: l('Class Code & Batch Name', 'Kode & Nama Angkatan'), sortable: true },
+  { key: 'start_date', label: l('Schedule', 'Jadwal'), sortable: true },
+  { key: 'method', label: l('Method & Location', 'Metode & Lokasi'), sortable: true },
+  { key: 'trainer_name', label: l('Instructor', 'Pengajar'), sortable: true },
+  { key: 'pic_name', label: l('Person in Charge', 'Penanggung Jawab'), sortable: true },
+  { key: 'enrollments_count', label: l('Students / Quota', 'Jumlah Murid / Kuota'), sortable: true, align: 'center' },
+  { key: 'dual_control_status', label: 'Status', sortable: true, align: 'center' }
+])
 
 const isOpenForAll = computed(() => (props.program?.execution_type || 'BATCH') === 'OPEN_FOR_ALL')
 
@@ -1413,119 +1424,115 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- Existing Classes Table -->
-    <div class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
-      <div class="overflow-x-auto">
-        <table class="w-full text-xs text-left border-collapse">
-          <thead class="bg-[#F8FAFC] text-gray-700 font-bold border-b border-gray-200">
-            <tr>
-              <th class="py-3 px-4 w-12 text-center">No</th>
-              <th class="py-3 px-4 min-w-[220px]">{{ $l('Class Code & Batch Name', 'Kode & Nama Angkatan') }}</th>
-              <th class="py-3 px-4 min-w-[160px] whitespace-nowrap">{{ $l('Schedule', 'Jadwal') }}</th>
-              <th class="py-3 px-4 min-w-[190px]">{{ $l('Method & Location', 'Metode & Lokasi') }}</th>
-              <th class="py-3 px-4 min-w-[160px]">{{ $l('Instructor', 'Pengajar') }}</th>
-              <th class="py-3 px-4 min-w-[220px]">{{ $l('Person in Charge', 'Penanggung Jawab') }}</th>
-              <th class="py-3 px-4 w-36 text-center whitespace-nowrap">{{ $l('Students / Quota', 'Jumlah Murid / Kuota') }}</th>
-              <th class="py-3 px-4 w-32 text-center">{{ $l('Status', 'Status') }}</th>
-              <th class="py-3 px-4 w-28 text-center">{{ $l('Detail', 'Detailing') }}</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-gray-100">
-            <tr v-if="classes.length === 0">
-              <td colspan="9" class="py-10 text-center text-gray-400 font-medium">
-                {{ $l('No class batches have been created for this program yet. Click "Create Class Batch" above.', 'Belum ada kelas untuk program ini. Klik tombol "Buat Class Baru" di atas.') }}
-              </td>
-            </tr>
-            <tr v-for="(cls, idx) in classes" :key="cls.id" class="hover:bg-blue-50/20 transition">
-              <td class="py-3.5 px-4 text-center font-mono font-bold text-gray-400">{{ idx + 1 }}</td>
-              <td class="py-3.5 px-4">
-                <div class="max-w-[240px]">
-                  <p class="font-bold text-gray-900 truncate">{{ cls.batch_name }}</p>
-                  <p class="font-mono text-[11px] font-semibold text-[#0067AC] mt-0.5 truncate">{{ cls.class_code }}</p>
-                </div>
-              </td>
-              <td class="py-3.5 px-4 whitespace-nowrap">
-                <p class="font-bold text-gray-900">{{ formatScheduleRange(cls.start_date, cls.end_date) }}</p>
-                <p class="text-[11px] text-gray-500 font-mono flex items-center gap-1 mt-0.5">
-                  <Clock class="w-3 h-3 text-gray-400" />
-                  <span>{{ cls.daily_schedule || '08:30 - 16:30 WIB' }}</span>
-                </p>
-                <p v-if="cls.duration_days || cls.duration_hours" class="text-[10px] font-bold text-[#0067AC] font-mono mt-0.5">
-                  {{ cls.duration_days || 1 }} {{ $l('Days', 'Hari') }} • {{ cls.duration_hours || 8 }} {{ $l('Hours', 'Jam') }}
-                </p>
-              </td>
-              <td class="py-3.5 px-4">
-                <span class="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-[#0067AC] border border-blue-100 mb-1">
-                  {{ cls.method || 'In-Classroom' }}
-                </span>
-                <p class="text-[11px] text-gray-600 flex items-center gap-1 max-w-[200px]">
-                  <MapPin class="w-3 h-3 text-gray-400 shrink-0" />
-                  <span class="truncate">{{ cls.location_or_url || '-' }}</span>
-                </p>
-              </td>
-              <td class="py-3.5 px-4 font-semibold text-gray-800">
-                <span class="block truncate max-w-[180px]">{{ cls.trainer_name || '-' }}</span>
-              </td>
-              <td class="py-3.5 px-4">
-                <div class="flex items-start justify-between gap-2">
-                  <div class="flex flex-col items-start gap-1 min-w-0">
-                    <template v-if="Array.isArray(cls.pic_users) && cls.pic_users.length > 0">
-                      <span
-                        v-for="pic in cls.pic_users"
-                        :key="pic.id"
-                        class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#EBF4FC] text-[#0067AC] border border-blue-200/70 whitespace-nowrap"
-                      >
-                        {{ pic.name }}
-                      </span>
-                    </template>
-                    <span
-                      v-else-if="cls.pic_name"
-                      class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-gray-100 text-gray-700 border border-gray-200/80 whitespace-nowrap"
-                    >
-                      {{ cls.pic_name }}
-                    </span>
-                    <span v-else class="text-[11px] text-gray-400">-</span>
-                  </div>
-                  <button
-                    type="button"
-                    @click="openEditPicModal(cls)"
-                    class="p-1.5 rounded-lg text-gray-400 hover:text-[#0067AC] hover:bg-blue-50 transition cursor-pointer shrink-0"
-                    :title="$l('Edit Person in Charge', 'Atur Penanggung Jawab')"
-                  >
-                    <Edit2 class="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </td>
-              <td class="py-3.5 px-4 text-center whitespace-nowrap">
-                <span class="font-mono font-bold text-[#0067AC]">{{ cls.enrollments_count ?? cls.enrolled_count ?? 0 }}</span>
-                <span v-if="cls.is_unlimited || isOpenForAll" class="text-emerald-600 font-bold"> / {{ $l('Unlimited', 'Tanpa Batas') }}</span>
-                <span v-else class="text-gray-400 font-mono"> / {{ cls.max_quota || 25 }}</span>
-                <span class="block text-[10px] text-gray-500 font-medium">{{ $l('Students', 'Murid') }}</span>
-              </td>
-              <td class="py-3.5 px-4 text-center whitespace-nowrap">
-                <span
-                  class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border"
-                  :class="cls.dual_control_status === 'APPROVED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'"
-                >
-                  {{ cls.dual_control_status === 'APPROVED' ? $l('Approved', 'Disetujui') : $l('Pending Checker', 'Menunggu Checker') }}
-                </span>
-              </td>
-              <td class="py-3.5 px-4 text-center">
-                <button
-                  type="button"
-                  @click="emit('open-class-detail', cls.id)"
-                  class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#EBF4FC] hover:bg-[#d5e9f8] text-[#0067AC] font-bold text-[11px] transition cursor-pointer"
-                  :title="$l('Open Class Detail in Class Module', 'Buka Detailing Kelas di Modul Class')"
-                >
-                  <Eye class="w-3.5 h-3.5" />
-                  <span>{{ $l('Detail', 'Detail') }}</span>
-                </button>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
+    <!-- Existing Classes Table (Standard DataTable) -->
+    <DataTable
+      :data="classes"
+      :columns="classTableColumns"
+      :export-filename="`BWS_Kelas_${program?.program_code || 'program'}`"
+      :show-search="true"
+      :show-date-range="false"
+      :show-export="true"
+      :show-selection="false"
+      :show-numbering="true"
+      :default-per-page="10"
+    >
+      <template #cell-batch_name="{ row: cls }">
+        <div class="max-w-[240px]">
+          <p class="font-bold text-gray-900 truncate" :title="cls.batch_name">{{ cls.batch_name }}</p>
+          <p class="font-mono text-[11px] font-semibold text-[#0067AC] mt-0.5 truncate" :title="cls.class_code">{{ cls.class_code }}</p>
+        </div>
+      </template>
+
+      <template #cell-start_date="{ row: cls }">
+        <div class="whitespace-nowrap">
+          <p class="font-bold text-gray-900">{{ formatScheduleRange(cls.start_date, cls.end_date) }}</p>
+          <p class="text-[11px] text-gray-500 font-mono flex items-center gap-1 mt-0.5">
+            <Clock class="w-3 h-3 text-gray-400" />
+            <span>{{ cls.daily_schedule || '08:30 - 16:30 WIB' }}</span>
+          </p>
+          <p v-if="cls.duration_days || cls.duration_hours" class="text-[10px] font-bold text-[#0067AC] font-mono mt-0.5">
+            {{ cls.duration_days || 1 }} {{ $l('Days', 'Hari') }} • {{ cls.duration_hours || 8 }} {{ $l('Hours', 'Jam') }}
+          </p>
+        </div>
+      </template>
+
+      <template #cell-method="{ row: cls }">
+        <div>
+          <span class="inline-block text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 text-[#0067AC] border border-blue-100 mb-1">
+            {{ cls.method || 'In-Classroom' }}
+          </span>
+          <p class="text-[11px] text-gray-600 flex items-center gap-1 max-w-[200px]">
+            <MapPin class="w-3 h-3 text-gray-400 shrink-0" />
+            <span class="truncate" :title="cls.location_or_url || '-'">{{ cls.location_or_url || '-' }}</span>
+          </p>
+        </div>
+      </template>
+
+      <template #cell-trainer_name="{ row: cls }">
+        <span class="block font-semibold text-gray-800 truncate max-w-[180px]" :title="cls.trainer_name || '-'">{{ cls.trainer_name || '-' }}</span>
+      </template>
+
+      <template #cell-pic_name="{ row: cls }">
+        <div class="flex items-start justify-between gap-2">
+          <div class="flex flex-col items-start gap-1 min-w-0">
+            <template v-if="Array.isArray(cls.pic_users) && cls.pic_users.length > 0">
+              <span
+                v-for="pic in cls.pic_users"
+                :key="pic.id"
+                class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-[#EBF4FC] text-[#0067AC] border border-blue-200/70 whitespace-nowrap"
+              >
+                {{ pic.name }}
+              </span>
+            </template>
+            <span
+              v-else-if="cls.pic_name"
+              class="inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold bg-gray-100 text-gray-700 border border-gray-200/80 whitespace-nowrap"
+            >
+              {{ cls.pic_name }}
+            </span>
+            <span v-else class="text-[11px] text-gray-400">-</span>
+          </div>
+          <button
+            type="button"
+            @click="openEditPicModal(cls)"
+            class="p-1.5 rounded-lg text-gray-400 hover:text-[#0067AC] hover:bg-blue-50 transition cursor-pointer shrink-0"
+            :title="$l('Edit Person in Charge', 'Atur Penanggung Jawab')"
+          >
+            <Edit2 class="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </template>
+
+      <template #cell-enrollments_count="{ row: cls }">
+        <div class="text-center whitespace-nowrap">
+          <span class="font-mono font-bold text-[#0067AC]">{{ cls.enrollments_count ?? cls.enrolled_count ?? 0 }}</span>
+          <span v-if="cls.is_unlimited || isOpenForAll" class="text-emerald-600 font-bold"> / {{ $l('Unlimited', 'Tanpa Batas') }}</span>
+          <span v-else class="text-gray-400 font-mono"> / {{ cls.max_quota || 25 }}</span>
+          <span class="block text-[10px] text-gray-500 font-medium">{{ $l('Students', 'Murid') }}</span>
+        </div>
+      </template>
+
+      <template #cell-dual_control_status="{ row: cls }">
+        <span
+          class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border"
+          :class="cls.dual_control_status === 'APPROVED' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'"
+        >
+          {{ cls.dual_control_status === 'APPROVED' ? $l('Approved', 'Disetujui') : $l('Pending Checker', 'Menunggu Checker') }}
+        </span>
+      </template>
+
+      <template #action="{ row: cls }">
+        <button
+          type="button"
+          @click="emit('open-class-detail', cls.id)"
+          class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#EBF4FC] hover:bg-[#d5e9f8] text-[#0067AC] font-bold text-[11px] transition cursor-pointer"
+          :title="$l('Open Class Detail in Class Module', 'Buka Detailing Kelas di Modul Class')"
+        >
+          <Eye class="w-3.5 h-3.5" />
+          <span>{{ $l('Detail', 'Detail') }}</span>
+        </button>
+      </template>
+    </DataTable>
 
     <!-- Edit Class PIC Modal -->
     <div v-if="showPicModal" class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4">
