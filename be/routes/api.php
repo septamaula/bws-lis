@@ -253,6 +253,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Master Karyawan Endpoints (Bank Woori Saudara HR Core)
     Route::get('/karyawan', [UserRbacApiController::class, 'indexKaryawan']);
+    Route::post('/karyawan/import', [UserRbacApiController::class, 'importKaryawan']);
     Route::post('/karyawan', [UserRbacApiController::class, 'storeKaryawan']);
     Route::put('/karyawan/{id}', [UserRbacApiController::class, 'updateKaryawan']);
     Route::delete('/karyawan/{id}', [UserRbacApiController::class, 'destroyKaryawan']);

@@ -904,8 +904,378 @@ class UserRbacApiController extends Controller
     }
 
     /**
+     * POST /api/karyawan/import
+     * Import Excel Master Karyawan (preview & commit) sekaligus menonaktifkan (disable)
+     * karyawan dan akun user yang sudah tidak ada dalam data master.
+     */
+    public function importKaryawan(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'mode' => 'required|in:preview,commit',
+            'disable_missing' => 'nullable|boolean',
+            'rows' => 'required|array|min:1',
+        ]);
+
+        $mode = $validated['mode'];
+        $disableMissing = $request->boolean('disable_missing', true);
+        $actor = $request->user();
+
+        $levelsByName = UserLevel::all()->keyBy(fn ($l) => strtolower(trim((string) $l->level)));
+        $defaultEmpLevel = $levelsByName->get('employee / participant');
+        $existingAll = Karyawan::withTrashed()->with('user.level')->get();
+        $existingByNik = $existingAll->keyBy(fn ($k) => strtolower(trim((string) $k->nik)));
+
+        $parseBool = static function ($val, ?bool $fallback): ?bool {
+            if ($val === null || $val === '') {
+                return $fallback;
+            }
+            if (is_bool($val)) {
+                return $val;
+            }
+            $str = strtolower(trim((string) $val));
+            if (in_array($str, ['1', 'true', 'yes', 'ya', 'y', 'aktif', 'active'], true)) {
+                return true;
+            }
+            if (in_array($str, ['0', 'false', 'no', 'tidak', 't', 'nonaktif', 'disabled', 'inactive'], true)) {
+                return false;
+            }
+
+            return $fallback;
+        };
+
+        $seenNiks = [];
+        $previewRows = [];
+        $createCount = 0;
+        $updateCount = 0;
+        $restoreCount = 0;
+        $invalidCount = 0;
+        $importedNikSet = [];
+        $importedEmailSet = [];
+
+        foreach ($validated['rows'] as $idx => $raw) {
+            $nik = trim((string) ($raw['nik'] ?? ''));
+            $nama = trim((string) ($raw['nama'] ?? ''));
+            $email = trim((string) ($raw['email'] ?? ''));
+
+            $rowNo = (int) ($raw['row_no'] ?? ($idx + 2));
+
+            if ($nik === '' || $nama === '') {
+                $invalidCount++;
+                $previewRows[] = [
+                    'row_no' => $rowNo,
+                    'nik' => $nik,
+                    'nama' => $nama,
+                    'email' => $email,
+                    'departemen' => trim((string) ($raw['departemen'] ?? '')),
+                    'jabatan' => trim((string) ($raw['jabatan'] ?? '')),
+                    'st_kerja' => strtoupper(trim((string) ($raw['st_kerja'] ?? 'AKTIF'))),
+                    'action' => 'INVALID',
+                    'note' => 'NIK dan Nama Lengkap wajib diisi.',
+                ];
+
+                continue;
+            }
+
+            $nikKey = strtolower($nik);
+            if (isset($seenNiks[$nikKey])) {
+                $invalidCount++;
+                $previewRows[] = [
+                    'row_no' => $rowNo,
+                    'nik' => $nik,
+                    'nama' => $nama,
+                    'email' => $email,
+                    'departemen' => trim((string) ($raw['departemen'] ?? '')),
+                    'jabatan' => trim((string) ($raw['jabatan'] ?? '')),
+                    'st_kerja' => strtoupper(trim((string) ($raw['st_kerja'] ?? 'AKTIF'))),
+                    'action' => 'INVALID',
+                    'note' => 'Duplikat NIK dalam file Excel.',
+                ];
+
+                continue;
+            }
+            $seenNiks[$nikKey] = true;
+
+            $existing = $existingByNik->get($nikKey);
+            $resolvedEmail = $email !== ''
+                ? $email
+                : ($existing?->email ?: strtolower(preg_replace('/[^A-Za-z0-9._-]/', '', $nik)).'@bws.co.id');
+
+            $jkRaw = strtoupper(trim((string) ($raw['jk'] ?? ($existing?->jk ?? 'L'))));
+            $jk = in_array($jkRaw, ['P', 'F', 'FEMALE', 'PEREMPUAN', 'WANITA'], true) ? 'P' : 'L';
+
+            $stRaw = strtoupper(trim((string) ($raw['st_kerja'] ?? ($existing?->st_kerja ?? 'AKTIF'))));
+            if (in_array($stRaw, ['ACTIVE', 'TETAP'], true)) {
+                $stRaw = 'AKTIF';
+            } elseif (in_array($stRaw, ['DISABLED', 'INACTIVE', 'TIDAK AKTIF'], true)) {
+                $stRaw = 'NONAKTIF';
+            }
+            $allowedStatuses = ['AKTIF', 'KONTRAK', 'PROBATION', 'RESIGN', 'NONAKTIF'];
+            $stKerja = in_array($stRaw, $allowedStatuses, true) ? $stRaw : 'AKTIF';
+
+            $roleInput = strtolower(trim((string) ($raw['role_name'] ?? '')));
+            $matchedLevel = $roleInput !== '' ? $levelsByName->get($roleInput) : null;
+            $levelId = $matchedLevel?->level_id ?? $existing?->user?->level_id ?? $defaultEmpLevel?->level_id;
+            $levelName = $matchedLevel?->level ?? $existing?->user?->level?->level ?? $existing?->user?->role_name ?? ($defaultEmpLevel?->level ?? 'Employee / Participant');
+
+            $canEmp = $parseBool($raw['can_access_employee_portal'] ?? null, $existing?->user ? (bool) ($existing->user->can_access_employee_portal ?? true) : true);
+            $canSuper = $parseBool($raw['can_access_superapp'] ?? null, $existing?->user ? (bool) $existing->user->can_access_superapp : false);
+
+            $action = 'CREATE';
+            if ($existing) {
+                $action = $existing->trashed() ? 'RESTORE' : 'UPDATE';
+            }
+
+            if ($action === 'CREATE') {
+                $createCount++;
+            } elseif ($action === 'RESTORE') {
+                $restoreCount++;
+            } else {
+                $updateCount++;
+            }
+
+            $importedNikSet[$nikKey] = true;
+            $importedEmailSet[strtolower($resolvedEmail)] = true;
+
+            $previewRows[] = [
+                'row_no' => $rowNo,
+                'nik' => $nik,
+                'nama' => $nama,
+                'nama_panggilan' => trim((string) ($raw['nama_panggilan'] ?? ($existing?->nama_panggilan ?: explode(' ', $nama)[0]))),
+                'jk' => $jk,
+                'email' => $resolvedEmail,
+                'hp' => trim((string) ($raw['hp'] ?? ($existing?->hp ?: '+62 811-'))),
+                'departemen' => trim((string) ($raw['departemen'] ?? ($existing?->departemen ?: 'Human Capital'))),
+                'jabatan' => trim((string) ($raw['jabatan'] ?? ($existing?->jabatan ?: 'Staff'))),
+                'kantor_cabang' => trim((string) ($raw['kantor_cabang'] ?? ($existing?->kantor_cabang ?: 'Kantor Pusat Sudirman'))),
+                'golongan' => trim((string) ($raw['golongan'] ?? ($existing?->golongan ?: 'Officer'))),
+                'st_kerja' => $stKerja,
+                'target_jam_pelatihan' => max(1, (int) ($raw['target_jam_pelatihan'] ?? ($existing?->target_jam_pelatihan ?? 20))),
+                'bank_name' => trim((string) ($raw['bank_name'] ?? ($existing?->bank_name ?? ''))),
+                'account_number' => trim((string) ($raw['account_number'] ?? ($existing?->account_number ?? ''))),
+                'account_name' => trim((string) ($raw['account_name'] ?? ($existing?->account_name ?: $nama))),
+                'can_access_employee_portal' => (bool) $canEmp,
+                'can_access_superapp' => (bool) $canSuper,
+                'level_id' => $levelId,
+                'role_name' => $levelName,
+                'action' => $action,
+                'note' => $action === 'CREATE'
+                    ? 'Karyawan & akun user baru akan dibuat otomatis'
+                    : ($action === 'RESTORE' ? 'Data terhapus akan dipulihkan & diaktifkan kembali' : 'Data & akun user terhubung akan diperbarui'),
+            ];
+        }
+
+        // Detect missing active employees and orphan active users (where Karyawan no longer exists)
+        $missingEmployees = [];
+        $orphanUsers = [];
+
+        if ($disableMissing && count($importedNikSet) > 0) {
+            $activeKaryawans = Karyawan::with('user')->where(function ($q) {
+                $q->where('is_active', true)->orWhereNotIn('st_kerja', ['NONAKTIF', 'RESIGN']);
+            })->get();
+
+            foreach ($activeKaryawans as $k) {
+                $kNik = strtolower(trim((string) $k->nik));
+                $kEmail = strtolower(trim((string) $k->email));
+                if (isset($importedNikSet[$kNik]) || isset($importedEmailSet[$kEmail])) {
+                    continue;
+                }
+                if ($actor && $actor->karyawan_id && (int) $actor->karyawan_id === (int) $k->karyawan_id) {
+                    continue;
+                }
+                if ($k->user && ($k->user->role_name === 'Super Admin' || $k->user->level?->is_admin)) {
+                    continue;
+                }
+                $missingEmployees[] = [
+                    'karyawan_id' => $k->karyawan_id,
+                    'nik' => $k->nik,
+                    'nama' => $k->nama,
+                    'email' => $k->email,
+                    'jabatan' => $k->jabatan,
+                    'user_id' => $k->user?->id,
+                    'user_email' => $k->user?->email,
+                ];
+            }
+
+            $activeUsers = User::with(['level', 'karyawan'])->where('is_active', true)->get();
+            foreach ($activeUsers as $u) {
+                if ($actor && (int) $u->id === (int) $actor->id) {
+                    continue;
+                }
+                if ($u->role_name === 'Super Admin' || $u->level?->is_admin) {
+                    continue;
+                }
+                $uNik = strtolower(trim((string) $u->nik));
+                $uEmail = strtolower(trim((string) $u->email));
+                if (isset($importedNikSet[$uNik]) || isset($importedEmailSet[$uEmail])) {
+                    continue;
+                }
+                $hasValidActiveKaryawan = $u->karyawan && $u->karyawan->is_active && ! in_array($u->karyawan->st_kerja, ['NONAKTIF', 'RESIGN'], true);
+                if (! $u->karyawan_id || ! $hasValidActiveKaryawan) {
+                    $orphanUsers[] = [
+                        'id' => $u->id,
+                        'name' => $u->name,
+                        'email' => $u->email,
+                        'nik' => $u->nik,
+                        'role_name' => $u->role_name,
+                    ];
+                }
+            }
+        }
+
+        if ($mode === 'preview') {
+            return response()->json([
+                'mode' => 'preview',
+                'summary' => [
+                    'total_rows' => count($previewRows),
+                    'create_count' => $createCount,
+                    'update_count' => $updateCount,
+                    'restore_count' => $restoreCount,
+                    'invalid_count' => $invalidCount,
+                    'to_disable_karyawan_count' => count($missingEmployees),
+                    'to_disable_user_count' => count($missingEmployees) + count($orphanUsers),
+                ],
+                'rows_preview' => $previewRows,
+                'missing_employees' => $missingEmployees,
+                'orphan_users' => $orphanUsers,
+            ]);
+        }
+
+        $disabledKaryawanCount = 0;
+        $disabledUserCount = 0;
+
+        DB::transaction(function () use ($previewRows, $disableMissing, $missingEmployees, $orphanUsers, &$disabledKaryawanCount, &$disabledUserCount) {
+            foreach ($previewRows as $r) {
+                if ($r['action'] === 'INVALID') {
+                    continue;
+                }
+
+                $isActiveEmp = ! in_array($r['st_kerja'], ['NONAKTIF', 'RESIGN'], true);
+                $karyawan = Karyawan::withTrashed()->where('nik', $r['nik'])->first();
+
+                $payload = [
+                    'nik' => $r['nik'],
+                    'nama' => $r['nama'],
+                    'nama_panggilan' => $r['nama_panggilan'],
+                    'jk' => $r['jk'],
+                    'email' => $r['email'],
+                    'hp' => $r['hp'],
+                    'departemen' => $r['departemen'],
+                    'jabatan' => $r['jabatan'],
+                    'kantor_cabang' => $r['kantor_cabang'],
+                    'golongan' => $r['golongan'],
+                    'st_kerja' => $r['st_kerja'],
+                    'target_jam_pelatihan' => $r['target_jam_pelatihan'],
+                    'bank_name' => $r['bank_name'] ?: null,
+                    'account_number' => $r['account_number'] ?: null,
+                    'account_name' => $r['account_name'] ?: $r['nama'],
+                    'is_active' => $isActiveEmp,
+                ];
+
+                if ($karyawan) {
+                    if ($karyawan->trashed()) {
+                        $karyawan->restore();
+                    }
+                    $karyawan->update($payload);
+                } else {
+                    $payload['tgl_masuk'] = now()->toDateString();
+                    $karyawan = Karyawan::create($payload);
+                }
+
+                $this->syncLinkedUserFromKaryawan($karyawan, [
+                    'can_access_employee_portal' => $r['can_access_employee_portal'],
+                    'can_access_superapp' => $r['can_access_superapp'],
+                    'level_id' => $r['level_id'],
+                ]);
+            }
+
+            if ($disableMissing) {
+                $missingIds = array_column($missingEmployees, 'karyawan_id');
+                if (! empty($missingIds)) {
+                    $toDisableKaryawans = Karyawan::whereIn('karyawan_id', $missingIds)->get();
+                    foreach ($toDisableKaryawans as $dk) {
+                        $dk->update([
+                            'is_active' => false,
+                            'st_kerja' => 'NONAKTIF',
+                        ]);
+                        $disabledKaryawanCount++;
+
+                        $linkedUsers = User::where('karyawan_id', $dk->karyawan_id)
+                            ->orWhere('nik', $dk->nik)
+                            ->orWhere('email', $dk->email)
+                            ->get();
+                        foreach ($linkedUsers as $lu) {
+                            if ($this->markUserDisabled($lu)) {
+                                $disabledUserCount++;
+                            }
+                        }
+                    }
+                }
+
+                $orphanIds = array_column($orphanUsers, 'id');
+                if (! empty($orphanIds)) {
+                    $orphans = User::whereIn('id', $orphanIds)->get();
+                    foreach ($orphans as $ou) {
+                        if ($this->markUserDisabled($ou)) {
+                            $disabledUserCount++;
+                        }
+                    }
+                }
+            }
+        });
+
+        AuditLog::record('IMPORT_KARYAWAN_EXCEL', null, null, [
+            'created' => $createCount,
+            'updated' => $updateCount,
+            'restored' => $restoreCount,
+            'disabled_karyawan' => $disabledKaryawanCount,
+            'disabled_users' => $disabledUserCount,
+        ]);
+
+        return response()->json([
+            'mode' => 'commit',
+            'message' => sprintf(
+                'Import Excel Master Karyawan selesai: %d baru, %d diperbarui, %d dipulihkan, %d karyawan dinonaktifkan & %d akun user di-disable.',
+                $createCount,
+                $updateCount,
+                $restoreCount,
+                $disabledKaryawanCount,
+                $disabledUserCount
+            ),
+            'created_count' => $createCount,
+            'updated_count' => $updateCount,
+            'restored_count' => $restoreCount,
+            'disabled_karyawan_count' => $disabledKaryawanCount,
+            'disabled_user_count' => $disabledUserCount,
+        ]);
+    }
+
+    /**
+     * Mark a User account disabled in both `users` and legacy `"user"` table and revoke active tokens.
+     */
+    private function markUserDisabled(User $user): bool
+    {
+        if ($user->role_name === 'Super Admin' || $user->level?->is_admin) {
+            return false;
+        }
+
+        $changed = (bool) $user->is_active;
+        $user->tokens()->delete();
+        $user->is_active = false;
+        $user->save();
+
+        if (DB::getSchemaBuilder()->hasTable('user') && ! empty($user->email)) {
+            DB::table('user')->where('email', $user->email)->update([
+                'is_active' => false,
+                'updated_at' => now(),
+            ]);
+        }
+
+        return $changed;
+    }
+
+    /**
      * DELETE /api/karyawan/{id}
-     * Menghapus data karyawan
+     * Menghapus data karyawan & menonaktifkan (disable) akun user terhubung
      */
     public function destroyKaryawan(Request $request, int $id): JsonResponse
     {
@@ -913,13 +1283,36 @@ class UserRbacApiController extends Controller
         $oldKaryawan = $karyawan->toArray();
         $nama = $karyawan->nama;
         $nik = $karyawan->nik;
+        $email = $karyawan->email;
 
         try {
             DB::beginTransaction();
 
-            // Unlink dari user jika ada
-            User::where('karyawan_id', $id)->update(['karyawan_id' => null]);
-            DB::table('user')->where('karyawan_id', $id)->update(['karyawan_id' => null]);
+            // Disable user terhubung karena data karyawan sudah tidak ada
+            $linkedUsers = User::where('karyawan_id', $id)
+                ->orWhere('nik', $nik)
+                ->orWhere('email', $email)
+                ->get();
+
+            foreach ($linkedUsers as $lu) {
+                if ($request->user() && (int) $request->user()->id === (int) $lu->id) {
+                    continue;
+                }
+                $this->markUserDisabled($lu);
+                $lu->karyawan_id = null;
+                $lu->save();
+            }
+
+            if (DB::getSchemaBuilder()->hasTable('user')) {
+                DB::table('user')
+                    ->where('karyawan_id', $id)
+                    ->orWhere('email', $email)
+                    ->update([
+                        'karyawan_id' => null,
+                        'is_active' => false,
+                        'updated_at' => now(),
+                    ]);
+            }
 
             // Nonaktifkan dan soft-delete karyawan
             $karyawan->is_active = false;
@@ -932,7 +1325,7 @@ class UserRbacApiController extends Controller
             DB::commit();
 
             return response()->json([
-                'message' => "Data karyawan {$nama} ({$nik}) berhasil dihapus.",
+                'message' => "Data karyawan {$nama} ({$nik}) berhasil dihapus dan akun user terkait otomatis di-disable.",
             ]);
         } catch (\Throwable $e) {
             DB::rollBack();

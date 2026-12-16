@@ -1,5 +1,6 @@
 <script setup>
 import { ref, computed, onMounted, watch, defineAsyncComponent } from 'vue'
+import * as XLSX from 'xlsx'
 import { useAuthStore } from '@/stores/auth'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
@@ -38,7 +39,11 @@ import {
   Clock,
   Sparkles,
   Plus,
-  Smartphone
+  Smartphone,
+  Upload,
+  Download,
+  FileSpreadsheet,
+  AlertTriangle
 } from 'lucide-vue-next'
 
 const { l } = useI18n()
@@ -211,7 +216,8 @@ const stKerjaFilterOptions = computed(() => [
   { value: 'ALL', label: l('All Statuses', 'Semua Status') },
   { value: 'AKTIF', label: l('Permanent Active', 'Aktif Tetap') },
   { value: 'KONTRAK', label: l('Contract', 'Kontrak') },
-  { value: 'RESIGN', label: l('Resigned / Inactive', 'Berhenti / Nonaktif') }
+  { value: 'NONAKTIF', label: l('Disabled / Nonaktif', 'Nonaktif / Disabled') },
+  { value: 'RESIGN', label: l('Resigned', 'Berhenti') }
 ])
 
 const cabangFilterOptions = computed(() => [
@@ -617,6 +623,226 @@ async function confirmDeleteKaryawan() {
   }
 }
 
+// Employee Master Excel Template / Export / Import
+const karyawanFileInput = ref(null)
+const importKaryawanLoading = ref(false)
+const committingKaryawanImport = ref(false)
+const showKaryawanImportModal = ref(false)
+const karyawanImportRows = ref([])
+const karyawanImportPreview = ref(null)
+const disableMissingOnImport = ref(true)
+
+function exportKaryawanExcel(isTemplate = false) {
+  const headers = [
+    'NIK',
+    'Full Name',
+    'Preferred Name',
+    'Gender (L/P)',
+    'Email',
+    'Mobile Number',
+    'Department',
+    'Job Title',
+    'Branch Office',
+    'Grade',
+    'Employment Status',
+    'Annual Training Target',
+    'Bank Name',
+    'Account Number',
+    'Account Holder',
+    'Portal Employee (YES/NO)',
+    'Superapps (YES/NO)',
+    'RBAC Role'
+  ]
+
+  const rows = isTemplate
+    ? [
+        [
+          'BWS-EMP-2001',
+          'Andi Wijaya',
+          'Andi',
+          'L',
+          'andi.wijaya@bankwoorisaudara.com',
+          '+62 811-2233-4455',
+          'Information Technology',
+          'IT Security Officer',
+          'Kantor Pusat Sudirman',
+          'Officer',
+          'AKTIF',
+          20,
+          'Bank BWS',
+          '1001-2002-3004',
+          'Andi Wijaya',
+          'YES',
+          'NO',
+          'Employee / Participant'
+        ]
+      ]
+    : filteredKaryawans.value.map((k) => [
+        k.nik || '',
+        k.nama || '',
+        k.nama_panggilan || '',
+        k.jk || 'L',
+        k.email || '',
+        k.hp || '',
+        k.departemen || '',
+        k.jabatan || '',
+        k.kantor_cabang || '',
+        k.golongan || 'Officer',
+        k.st_kerja || 'AKTIF',
+        Number(k.target_jam_pelatihan || 20),
+        k.bank_name || '',
+        k.account_number || '',
+        k.account_name || '',
+        (k.user?.can_access_employee_portal ?? true) ? 'YES' : 'NO',
+        k.user?.can_access_superapp ? 'YES' : 'NO',
+        k.user?.level?.level || k.user?.role_name || 'Employee / Participant'
+      ])
+
+  const ws = XLSX.utils.aoa_to_sheet([headers, ...rows])
+  ws['!cols'] = headers.map((h) => ({ wch: Math.max(h.length + 4, 18) }))
+  const wb = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(wb, ws, 'Employee Master')
+  const filename = isTemplate
+    ? 'Template_Import_Employee_Master_BWS.xlsx'
+    : `BWS_Employee_Master_${new Date().toISOString().slice(0, 10)}.xlsx`
+  XLSX.writeFile(wb, filename)
+}
+
+function triggerKaryawanImport() {
+  karyawanFileInput.value?.click()
+}
+
+async function runKaryawanImportPreview() {
+  if (!karyawanImportRows.value.length) return
+  importKaryawanLoading.value = true
+  feedbackMsg.value = ''
+  try {
+    const { data } = await apiClient.post('/karyawan/import', {
+      mode: 'preview',
+      disable_missing: disableMissingOnImport.value,
+      rows: karyawanImportRows.value
+    })
+    karyawanImportPreview.value = data
+    showKaryawanImportModal.value = true
+  } catch (err) {
+    feedbackType.value = 'error'
+    feedbackMsg.value = err.response?.data?.message || l('Failed to preview employee Excel import.', 'Gagal memproses preview import Excel karyawan.')
+  } finally {
+    importKaryawanLoading.value = false
+  }
+}
+
+async function handleKaryawanImportFile(event) {
+  const file = event.target.files?.[0]
+  event.target.value = ''
+  if (!file) return
+
+  importKaryawanLoading.value = true
+  feedbackMsg.value = ''
+  try {
+    const buf = await file.arrayBuffer()
+    const wb = XLSX.read(buf, { type: 'array' })
+    const sheet = wb.Sheets[wb.SheetNames[0]]
+    const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' })
+    if (!aoa || aoa.length < 2) {
+      feedbackType.value = 'error'
+      feedbackMsg.value = l('Excel file contains no data rows.', 'File Excel tidak memiliki baris data karyawan.')
+      return
+    }
+
+    const norm = (v) => String(v ?? '').trim().toLowerCase()
+    const headerRowIdx = aoa.findIndex((r) => r.some((c) => norm(c) === 'nik' || norm(c).includes('employee id')))
+    const hdrIdx = headerRowIdx >= 0 ? headerRowIdx : 0
+    const headers = aoa[hdrIdx].map(norm)
+
+    const colIdx = (patterns) => headers.findIndex((h) => patterns.some((p) => h === p || h.includes(p)))
+    const iNik = colIdx(['nik', 'employee id'])
+    const iNama = colIdx(['full name', 'nama lengkap', 'nama'])
+    const iNick = colIdx(['preferred name', 'nama panggilan'])
+    const iJk = colIdx(['gender', 'jenis kelamin', 'jk'])
+    const iEmail = colIdx(['email'])
+    const iHp = colIdx(['mobile', 'phone', 'no hp', 'no. ponsel', 'hp'])
+    const iDept = colIdx(['department', 'departemen', 'divisi'])
+    const iJob = colIdx(['job title', 'jabatan', 'position'])
+    const iBranch = colIdx(['branch', 'kantor cabang', 'unit kerja'])
+    const iGrade = colIdx(['grade', 'golongan'])
+    const iStatus = colIdx(['employment status', 'status kerja', 'st_kerja', 'status'])
+    const iTarget = colIdx(['target', 'target jam'])
+    const iBank = colIdx(['bank name', 'nama bank'])
+    const iAccNo = colIdx(['account number', 'no. rekening', 'no rekening'])
+    const iAccName = colIdx(['account holder', 'nama rekening', 'account name'])
+    const iEmpPortal = colIdx(['portal employee', 'employee portal'])
+    const iSuperapp = colIdx(['superapp', 'superapps'])
+    const iRole = colIdx(['rbac role', 'role'])
+
+    const parsed = []
+    for (let i = hdrIdx + 1; i < aoa.length; i++) {
+      const r = aoa[i]
+      if (!r || r.every((c) => String(c ?? '').trim() === '')) continue
+      parsed.push({
+        row_no: i + 1,
+        nik: iNik >= 0 ? String(r[iNik] ?? '').trim() : '',
+        nama: iNama >= 0 ? String(r[iNama] ?? '').trim() : '',
+        nama_panggilan: iNick >= 0 ? String(r[iNick] ?? '').trim() : '',
+        jk: iJk >= 0 ? String(r[iJk] ?? '').trim() : '',
+        email: iEmail >= 0 ? String(r[iEmail] ?? '').trim() : '',
+        hp: iHp >= 0 ? String(r[iHp] ?? '').trim() : '',
+        departemen: iDept >= 0 ? String(r[iDept] ?? '').trim() : '',
+        jabatan: iJob >= 0 ? String(r[iJob] ?? '').trim() : '',
+        kantor_cabang: iBranch >= 0 ? String(r[iBranch] ?? '').trim() : '',
+        golongan: iGrade >= 0 ? String(r[iGrade] ?? '').trim() : '',
+        st_kerja: iStatus >= 0 ? String(r[iStatus] ?? '').trim() : '',
+        target_jam_pelatihan: iTarget >= 0 && r[iTarget] !== '' ? Number(r[iTarget]) : null,
+        bank_name: iBank >= 0 ? String(r[iBank] ?? '').trim() : '',
+        account_number: iAccNo >= 0 ? String(r[iAccNo] ?? '').trim() : '',
+        account_name: iAccName >= 0 ? String(r[iAccName] ?? '').trim() : '',
+        can_access_employee_portal: iEmpPortal >= 0 ? String(r[iEmpPortal] ?? '').trim() : '',
+        can_access_superapp: iSuperapp >= 0 ? String(r[iSuperapp] ?? '').trim() : '',
+        role_name: iRole >= 0 ? String(r[iRole] ?? '').trim() : ''
+      })
+    }
+
+    if (!parsed.length) {
+      feedbackType.value = 'error'
+      feedbackMsg.value = l('No valid employee rows found in the Excel sheet.', 'Tidak ada baris karyawan valid pada sheet Excel.')
+      return
+    }
+
+    karyawanImportRows.value = parsed
+    await runKaryawanImportPreview()
+  } catch (err) {
+    feedbackType.value = 'error'
+    feedbackMsg.value = err.response?.data?.message || l('Failed to parse Excel file.', 'Gagal membaca file Excel.')
+  } finally {
+    importKaryawanLoading.value = false
+  }
+}
+
+async function commitKaryawanImport() {
+  if (!karyawanImportRows.value.length) return
+  committingKaryawanImport.value = true
+  feedbackMsg.value = ''
+  try {
+    const { data } = await apiClient.post('/karyawan/import', {
+      mode: 'commit',
+      disable_missing: disableMissingOnImport.value,
+      rows: karyawanImportRows.value
+    })
+    showKaryawanImportModal.value = false
+    karyawanImportPreview.value = null
+    karyawanImportRows.value = []
+    feedbackType.value = 'success'
+    feedbackMsg.value = data.message || l('Employee Master imported successfully.', 'Import Master Karyawan berhasil diproses.')
+    await fetchKaryawanList()
+    await fetchRbacData()
+  } catch (err) {
+    feedbackType.value = 'error'
+    feedbackMsg.value = err.response?.data?.message || l('Failed to commit employee import.', 'Gagal menyimpan import data karyawan.')
+  } finally {
+    committingKaryawanImport.value = false
+  }
+}
+
 function getInitials(name) {
   if (!name) return 'BW'
   const parts = name.split(' ')
@@ -903,7 +1129,7 @@ onMounted(async () => {
                   class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200"
                 >
                   <span class="w-1.5 h-1.5 rounded-full bg-rose-500"></span>
-                  {{ l('Inactive', 'Nonaktif') }}
+                  {{ l('Disabled', 'Nonaktif') }}
                 </span>
               </td>
 
@@ -997,14 +1223,42 @@ onMounted(async () => {
           </div>
         </div>
 
-        <AppButton
-          variant="primary"
-          pill
-          icon="user-plus"
-          @click="openCreateKaryawanPage"
-        >
-          {{ l('Add New Employee', 'Tambah Karyawan Baru') }}
-        </AppButton>
+        <div class="flex flex-wrap items-center gap-2">
+          <input ref="karyawanFileInput" type="file" accept=".xlsx,.xls" class="hidden" @change="handleKaryawanImportFile" />
+          <button
+            type="button"
+            @click="exportKaryawanExcel(true)"
+            class="px-3.5 py-2 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <Download class="w-3.5 h-3.5" />
+            <span>{{ l('Template .xlsx', 'Template .xlsx') }}</span>
+          </button>
+          <button
+            type="button"
+            @click="triggerKaryawanImport"
+            :disabled="importKaryawanLoading"
+            class="px-3.5 py-2 rounded-full bg-[#EBF4FC] hover:bg-blue-100 text-[#0067AC] font-bold text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+          >
+            <Upload class="w-3.5 h-3.5" />
+            <span>{{ importKaryawanLoading ? l('Reading...', 'Membaca...') : l('Import Excel', 'Import Excel') }}</span>
+          </button>
+          <button
+            type="button"
+            @click="exportKaryawanExcel(false)"
+            class="px-3.5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <FileSpreadsheet class="w-3.5 h-3.5" />
+            <span>{{ l('Export .xlsx', 'Export .xlsx') }}</span>
+          </button>
+          <AppButton
+            variant="primary"
+            pill
+            icon="user-plus"
+            @click="openCreateKaryawanPage"
+          >
+            {{ l('Add New Employee', 'Tambah Karyawan Baru') }}
+          </AppButton>
+        </div>
       </div>
 
       <!-- Karyawan Data Table -->
@@ -1061,10 +1315,10 @@ onMounted(async () => {
               <td class="py-3 px-4">
                 <span
                   class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full border"
-                  :class="k.st_kerja === 'AKTIF' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-amber-50 text-amber-700 border-amber-200'"
+                  :class="k.st_kerja === 'AKTIF' && k.is_active !== false ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : (k.st_kerja === 'NONAKTIF' || k.st_kerja === 'RESIGN' || k.is_active === false) ? 'bg-rose-50 text-rose-700 border-rose-200' : 'bg-amber-50 text-amber-700 border-amber-200'"
                 >
-                  <span class="w-1.5 h-1.5 rounded-full" :class="k.st_kerja === 'AKTIF' ? 'bg-emerald-500' : 'bg-amber-500'"></span>
-                  {{ k.st_kerja === 'AKTIF' ? l('ACTIVE', 'AKTIF') : k.st_kerja === 'KONTRAK' ? l('CONTRACT', 'KONTRAK') : k.st_kerja === 'PROBATION' ? l('PROBATION', 'MASA PERCOBAAN') : l('RESIGNED', 'BERHENTI') }}
+                  <span class="w-1.5 h-1.5 rounded-full" :class="k.st_kerja === 'AKTIF' && k.is_active !== false ? 'bg-emerald-500' : (k.st_kerja === 'NONAKTIF' || k.st_kerja === 'RESIGN' || k.is_active === false) ? 'bg-rose-500' : 'bg-amber-500'"></span>
+                  {{ k.st_kerja === 'AKTIF' && k.is_active !== false ? l('ACTIVE', 'AKTIF') : k.st_kerja === 'KONTRAK' ? l('CONTRACT', 'KONTRAK') : k.st_kerja === 'PROBATION' ? l('PROBATION', 'MASA PERCOBAAN') : k.st_kerja === 'RESIGN' ? l('RESIGNED', 'BERHENTI') : l('DISABLED', 'NONAKTIF') }}
                 </span>
               </td>
 
@@ -1079,6 +1333,9 @@ onMounted(async () => {
               <!-- Linked User Account & Portal Flags -->
               <td class="py-3 px-4">
                 <div v-if="k.user" class="space-y-1">
+                  <div v-if="k.user.is_active === false" class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-rose-100 text-rose-700 border border-rose-200">
+                    <span>USER DISABLED</span>
+                  </div>
                   <div class="flex flex-wrap items-center gap-1">
                     <span
                       class="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full border"
@@ -1760,6 +2017,168 @@ onMounted(async () => {
             </button>
           </div>
         </form>
+      </div>
+    </div>
+
+    <!-- ============================================================= -->
+    <!-- MODAL 6: IMPORT EXCEL PREVIEW (EMPLOYEE MASTER & USER SYNC)   -->
+    <!-- ============================================================= -->
+    <div
+      v-if="showKaryawanImportModal && karyawanImportPreview"
+      class="fixed inset-0 z-50 bg-black/50 backdrop-blur-xs flex items-center justify-center p-4"
+    >
+      <div class="bg-white rounded-3xl w-full max-w-5xl shadow-2xl border border-gray-100 overflow-hidden max-h-[90vh] flex flex-col animate-scaleIn">
+        <div class="px-6 py-4 bg-[#f8faf9] border-b border-gray-100 flex items-center justify-between shrink-0">
+          <div class="flex items-center gap-2.5">
+            <FileSpreadsheet class="w-5 h-5 text-[#0067AC]" />
+            <div>
+              <h3 class="font-extrabold text-sm text-gray-900">
+                {{ l('Preview Employee Master Excel Import & User Sync', 'Preview Import Excel Master Karyawan & Sinkronisasi User') }}
+              </h3>
+              <p class="text-[11px] text-gray-500">
+                {{ l('Review additions, updates, and missing employees/users that will be marked Disabled.', 'Periksa data baru, pembaruan, serta karyawan/user yang tidak terdaftar agar otomatis di-Disable.') }}
+              </p>
+            </div>
+          </div>
+          <button type="button" @click="showKaryawanImportModal = false" class="text-gray-400 hover:text-gray-600 font-bold text-lg cursor-pointer">&times;</button>
+        </div>
+
+        <div class="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
+          <!-- Summary Strip -->
+          <div class="grid grid-cols-2 sm:grid-cols-5 gap-3">
+            <div class="p-3 rounded-2xl bg-[#EBF4FC] border border-blue-200">
+              <span class="text-[10px] font-bold uppercase text-[#0067AC]">{{ l('New Employees', 'Karyawan Baru') }}</span>
+              <p class="text-xl font-extrabold text-[#002855]">{{ karyawanImportPreview.summary?.create_count || 0 }}</p>
+            </div>
+            <div class="p-3 rounded-2xl bg-emerald-50 border border-emerald-200">
+              <span class="text-[10px] font-bold uppercase text-emerald-700">{{ l('Updated / Restored', 'Diperbarui / Pulih') }}</span>
+              <p class="text-xl font-extrabold text-emerald-800">{{ (karyawanImportPreview.summary?.update_count || 0) + (karyawanImportPreview.summary?.restore_count || 0) }}</p>
+            </div>
+            <div class="p-3 rounded-2xl bg-rose-50 border border-rose-200">
+              <span class="text-[10px] font-bold uppercase text-rose-700">{{ l('Missing -> Disable', 'Tidak Ada -> Disable') }}</span>
+              <p class="text-xl font-extrabold text-rose-800">{{ karyawanImportPreview.summary?.to_disable_user_count || 0 }}</p>
+            </div>
+            <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200">
+              <span class="text-[10px] font-bold uppercase text-amber-700">{{ l('Invalid Rows', 'Baris Invalid') }}</span>
+              <p class="text-xl font-extrabold text-amber-800">{{ karyawanImportPreview.summary?.invalid_count || 0 }}</p>
+            </div>
+            <div class="p-3 rounded-2xl bg-gray-50 border border-gray-200">
+              <span class="text-[10px] font-bold uppercase text-gray-500">{{ l('Total Excel Rows', 'Total Baris Excel') }}</span>
+              <p class="text-xl font-extrabold text-gray-900">{{ karyawanImportPreview.summary?.total_rows || 0 }}</p>
+            </div>
+          </div>
+
+          <!-- Toggle Disable Missing -->
+          <label class="flex items-start gap-3 p-3.5 rounded-2xl border cursor-pointer transition"
+            :class="disableMissingOnImport ? 'bg-rose-50/70 border-rose-200' : 'bg-gray-50 border-gray-200'"
+          >
+            <input
+              v-model="disableMissingOnImport"
+              @change="runKaryawanImportPreview"
+              type="checkbox"
+              class="mt-0.5 w-4 h-4 rounded border-gray-300 text-rose-600 focus:ring-rose-500"
+            />
+            <div>
+              <span class="font-extrabold text-gray-900 block">
+                {{ l('Mark missing Employees & orphan Users as Disabled (Nonaktif)', 'Tandai Disabled (Nonaktif) karyawan & akun user yang sudah tidak ada di file Excel') }}
+              </span>
+              <span class="text-[11px] text-gray-600">
+                {{ l('Any active employee missing from this Excel (and any active user whose employee record no longer exists, excluding Super Admin) will be marked Disabled instead of active.', 'Karyawan yang sudah tidak ada di Excel ini serta akun User yang data karyawannya tidak exist lagi (kecuali Super Admin) akan otomatis ditandai Disabled.') }}
+              </span>
+            </div>
+          </label>
+
+          <!-- Missing / Orphan Users To Be Disabled Warning -->
+          <div
+            v-if="disableMissingOnImport && ((karyawanImportPreview.missing_employees?.length || 0) + (karyawanImportPreview.orphan_users?.length || 0) > 0)"
+            class="p-4 rounded-2xl bg-rose-50 border border-rose-200 space-y-2"
+          >
+            <div class="flex items-center gap-2 font-extrabold text-rose-800">
+              <AlertTriangle class="w-4 h-4 text-rose-600 shrink-0" />
+              <span>
+                {{
+                  l(
+                    `${karyawanImportPreview.missing_employees?.length || 0} missing employee(s) & ${karyawanImportPreview.orphan_users?.length || 0} orphan user account(s) will be marked DISABLED:`,
+                    `${karyawanImportPreview.missing_employees?.length || 0} karyawan tidak ada di Excel & ${karyawanImportPreview.orphan_users?.length || 0} akun user tanpa karyawan aktif akan ditandai DISABLED:`
+                  )
+                }}
+              </span>
+            </div>
+            <div class="flex flex-wrap gap-1.5 max-h-28 overflow-y-auto">
+              <span
+                v-for="me in karyawanImportPreview.missing_employees"
+                :key="'m-' + me.karyawan_id"
+                class="px-2.5 py-1 rounded-full bg-white border border-rose-200 text-rose-800 text-[11px] font-semibold"
+              >
+                {{ me.nik }} — {{ me.nama }}
+              </span>
+              <span
+                v-for="ou in karyawanImportPreview.orphan_users"
+                :key="'o-' + ou.id"
+                class="px-2.5 py-1 rounded-full bg-white border border-rose-300 text-rose-900 text-[11px] font-semibold"
+              >
+                User #{{ ou.id }} ({{ ou.name }} • {{ ou.email }})
+              </span>
+            </div>
+          </div>
+
+          <!-- Excel Rows Preview Table -->
+          <div class="overflow-x-auto rounded-2xl border border-gray-200 max-h-72">
+            <table class="w-full text-left text-[11px]">
+              <thead class="bg-[#f8faf9] text-gray-600 font-bold uppercase border-b border-gray-200 sticky top-0">
+                <tr>
+                  <th class="px-3 py-2">Row</th>
+                  <th class="px-3 py-2">Action</th>
+                  <th class="px-3 py-2">NIK</th>
+                  <th class="px-3 py-2">Name</th>
+                  <th class="px-3 py-2">Email</th>
+                  <th class="px-3 py-2">Dept / Job</th>
+                  <th class="px-3 py-2">Status</th>
+                  <th class="px-3 py-2">Notes</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                <tr v-for="r in karyawanImportPreview.rows_preview" :key="r.row_no" class="hover:bg-blue-50/30">
+                  <td class="px-3 py-2 font-mono text-gray-500">{{ r.row_no }}</td>
+                  <td class="px-3 py-2">
+                    <span
+                      class="px-2 py-0.5 rounded-full font-extrabold text-[10px]"
+                      :class="r.action === 'CREATE' ? 'bg-blue-100 text-[#0067AC]' : r.action === 'UPDATE' ? 'bg-emerald-100 text-emerald-700' : r.action === 'RESTORE' ? 'bg-indigo-100 text-indigo-700' : 'bg-rose-100 text-rose-700'"
+                    >
+                      {{ r.action }}
+                    </span>
+                  </td>
+                  <td class="px-3 py-2 font-mono font-bold text-gray-800">{{ r.nik || '-' }}</td>
+                  <td class="px-3 py-2 font-bold text-gray-900">{{ r.nama || '-' }}</td>
+                  <td class="px-3 py-2 font-mono text-gray-600">{{ r.email || '-' }}</td>
+                  <td class="px-3 py-2 text-gray-600">{{ r.departemen }} • {{ r.jabatan }}</td>
+                  <td class="px-3 py-2 font-bold">{{ r.st_kerja }}</td>
+                  <td class="px-3 py-2 text-gray-500">{{ r.note }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="px-6 py-4 bg-[#f8faf9] border-t border-gray-100 flex items-center justify-end gap-2 shrink-0">
+          <button
+            type="button"
+            @click="showKaryawanImportModal = false"
+            class="px-4 py-2 rounded-full text-xs font-semibold bg-gray-200 hover:bg-gray-300 text-gray-700 cursor-pointer"
+          >
+            {{ l('Cancel', 'Batal') }}
+          </button>
+          <button
+            type="button"
+            @click="commitKaryawanImport"
+            :disabled="committingKaryawanImport || ((karyawanImportPreview.summary?.create_count || 0) + (karyawanImportPreview.summary?.update_count || 0) + (karyawanImportPreview.summary?.restore_count || 0) === 0)"
+            class="bg-[#0067AC] hover:bg-[#00528c] text-white px-5 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-xs disabled:opacity-50 cursor-pointer"
+          >
+            <RefreshCw v-if="committingKaryawanImport" class="w-3.5 h-3.5 animate-spin" />
+            <CheckCircle2 v-else class="w-3.5 h-3.5" />
+            <span>{{ l('Confirm & Process Import', 'Konfirmasi & Proses Import') }}</span>
+          </button>
+        </div>
       </div>
     </div>
 

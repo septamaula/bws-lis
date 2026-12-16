@@ -43,11 +43,11 @@ class Karyawan extends Model
     ];
 
     /**
-     * Relasi ke User Akun Login (jika menggunakan NIK/Email yang sama)
+     * Relasi ke User Akun Login terhubung (karyawan_id)
      */
     public function user()
     {
-        return $this->belongsTo(User::class, 'email', 'email');
+        return $this->hasOne(User::class, 'karyawan_id', 'karyawan_id');
     }
 
     /**
