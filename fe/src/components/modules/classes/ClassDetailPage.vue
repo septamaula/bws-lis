@@ -40,8 +40,11 @@ import {
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
-const AuditTrailPanel = defineAsyncComponent(() => import('@/components/AuditTrailPanel.vue'))
 import { useConfirm } from '@/composables/useConfirm'
+import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
+import AppSearchableSelect from '@/components/AppSearchableSelect.vue'
+import ClassAttendanceTab from '@/components/modules/classes/ClassAttendanceTab.vue'
+import { downloadClassAttachment } from '@/utils/classAttachment'
 
 const { l, t, locale } = useI18n()
 const { confirmAction } = useConfirm()
@@ -60,23 +63,205 @@ const loading = ref(true)
 const trainingClass = ref(null)
 const classStats = ref({})
 const availableNominations = ref([])
+const otherBatchEnrollments = ref([])
 
 const isUnlimitedClass = computed(() =>
   Boolean(trainingClass.value?.is_unlimited || trainingClass.value?.program?.execution_type === 'OPEN_FOR_ALL')
 )
 
-// Active Sub-Tab: 'overview' | 'attendance' | 'evaluation' | 'roster'
+// Active Sub-Tab: 'attendance' | 'materials' | 'evaluation' | 'overview' | 'roster'
 const activeSubTab = ref('attendance')
+
+// Class Materials / Sessions Editor State (editable per class)
+const materialRows = ref([])
+const masterMaterials = ref([])
+const masterFacilitators = ref([])
+const isSavingMaterials = ref(false)
+const uploadingMaterialIdx = ref(null)
+
+const materialSelectOptions = computed(() =>
+  masterMaterials.value
+    .filter(m => m.is_active !== false)
+    .map(m => ({
+      value: m.id,
+      label: m.code ? `${m.code} — ${m.name}` : m.name,
+      subLabel: m.category?.name || m.target_competency || ''
+    }))
+)
+
+const facilitatorSelectOptions = computed(() =>
+  masterFacilitators.value
+    .filter(f => f.is_active !== false)
+    .map(f => ({
+      value: f.name,
+      label: f.name,
+      subLabel: f.institution || f.type || ''
+    }))
+)
+
+function isModuleAttachment(val) {
+  const s = String(val || '').trim()
+  return Boolean(s && (s.includes('attachments') || s.startsWith('http://') || s.startsWith('https://')))
+}
+
+function initMaterialRows() {
+  const c = trainingClass.value
+  if (!c) {
+    materialRows.value = []
+    return
+  }
+  const defDate = c.start_date ? String(c.start_date).substring(0, 10) : ''
+  const defHours = 2
+  materialRows.value = (c.sessions || []).map((s, idx) => {
+    const loc = s.location_or_url || ''
+    const hasFile = isModuleAttachment(loc)
+    return {
+      id: s.id || null,
+      training_material_id: s.training_material_id || null,
+      material_code: s.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`,
+      topic: s.topic || s.session_name || '',
+      day: Number(s.day || 1),
+      session_date: s.session_date ? String(s.session_date).substring(0, 10) : defDate,
+      duration_hours: Number(s.duration_hours ?? defHours),
+      trainer_name: s.trainer_name || c.trainer_name || '',
+      location_or_url: hasFile ? loc : '',
+      material_file_name: s.material_file_name || (hasFile ? String(loc).split('/').pop() : '')
+    }
+  })
+}
+
+async function fetchMaterialAndFacilitatorMasters() {
+  try {
+    const [resMat, resFac] = await Promise.all([
+      apiClient.get('/training-materials').catch(() => ({ data: { materials: [] } })),
+      apiClient.get('/facilitators').catch(() => ({ data: { facilitators: [] } }))
+    ])
+    masterMaterials.value = resMat.data?.materials || resMat.data || []
+    masterFacilitators.value = resFac.data?.facilitators || resFac.data || []
+  } catch (err) {
+    console.error('Failed loading material/facilitator masters:', err)
+  }
+}
+
+function addClassMaterialRow() {
+  const c = trainingClass.value
+  const nextNum = materialRows.value.length + 1
+  materialRows.value.push({
+    id: null,
+    training_material_id: null,
+    material_code: `MAT-${String(nextNum).padStart(3, '0')}`,
+    topic: '',
+    day: 1,
+    session_date: c?.start_date ? String(c.start_date).substring(0, 10) : '',
+    duration_hours: 2,
+    trainer_name: c?.trainer_name || '',
+    location_or_url: '',
+    material_file_name: ''
+  })
+}
+
+function removeClassMaterialRow(idx) {
+  materialRows.value.splice(idx, 1)
+}
+
+function onClassMaterialPicked(row, val) {
+  const matched = masterMaterials.value.find(m => Number(m.id) === Number(val))
+  if (matched) {
+    row.training_material_id = matched.id
+    row.material_code = matched.code || row.material_code
+    row.topic = matched.name
+    if (!row.trainer_name && Array.isArray(matched.facilitators) && matched.facilitators.length > 0) {
+      row.trainer_name = matched.facilitators[0].name
+    }
+  } else {
+    row.training_material_id = null
+    row.topic = String(val || '').trim()
+  }
+}
+
+async function uploadClassMaterialModule(idx, event) {
+  const file = event.target?.files?.[0]
+  if (!file) return
+  uploadingMaterialIdx.value = idx
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('type', 'material')
+    const { data } = await apiClient.post('/classes/upload-attachment', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+    materialRows.value[idx].location_or_url = data.file_path
+    materialRows.value[idx].material_file_name = data.file_name || file.name
+    actionFeedback.value = {
+      type: 'success',
+      message: l('Module file uploaded. Click Save Materials to apply.', 'File modul berhasil diunggah. Klik Simpan Materi untuk menyimpan perubahan.')
+    }
+  } catch (err) {
+    actionFeedback.value = {
+      type: 'error',
+      message: err.response?.data?.message || l('Failed to upload module file.', 'Gagal mengunggah file modul.')
+    }
+  } finally {
+    uploadingMaterialIdx.value = null
+    if (event.target) event.target.value = ''
+  }
+}
+
+function clearClassMaterialModule(row) {
+  row.location_or_url = ''
+  row.material_file_name = ''
+}
+
+async function saveClassMaterials() {
+  if (!trainingClass.value) return
+  const validRows = materialRows.value.filter(r => String(r.topic || '').trim() !== '')
+  if (validRows.length === 0 && materialRows.value.length > 0) {
+    actionFeedback.value = {
+      type: 'error',
+      message: l('Material topic/title cannot be blank.', 'Judul materi tidak boleh kosong.')
+    }
+    return
+  }
+
+  isSavingMaterials.value = true
+  actionFeedback.value = { type: '', message: '' }
+  try {
+    const sessionsPayload = validRows.map((r, idx) => ({
+      id: r.id || undefined,
+      training_material_id: r.training_material_id || null,
+      material_code: r.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`,
+      session_name: r.topic,
+      topic: r.topic,
+      day: Math.max(1, Number(r.day || 1)),
+      session_date: r.session_date || trainingClass.value.start_date?.substring(0, 10),
+      duration_hours: Number(r.duration_hours || 2),
+      trainer_name: r.trainer_name || trainingClass.value.trainer_name,
+      location_or_url: r.location_or_url || null,
+      material_file_name: r.material_file_name || null
+    }))
+    await apiClient.put(`/classes/${props.classId}`, { sessions: sessionsPayload })
+    actionFeedback.value = {
+      type: 'success',
+      message: isUnlimitedClass.value
+        ? l('Class materials saved independently for this Open for All class.', 'Materi kelas berhasil disimpan mandiri untuk kelas Open for All ini.')
+        : l('Class materials saved and synced.', 'Materi kelas berhasil disimpan & disinkronkan.')
+    }
+    await fetchClassDetail()
+    emit('refresh-list')
+  } catch (err) {
+    actionFeedback.value = {
+      type: 'error',
+      message: err.response?.data?.message || l('Failed to save class materials.', 'Gagal menyimpan materi kelas.')
+    }
+  } finally {
+    isSavingMaterials.value = false
+  }
+}
 
 // Feedback & Loading States
 const actionFeedback = ref({ type: '', message: '' })
-const isSavingAttendance = ref(false)
 const isSavingScores = ref(false)
 const isGeneratingCertificates = ref(false)
-
-// Attendance Sub-Tab State
-const selectedSessionId = ref(null)
-const attendanceRecords = ref({}) // key: enrollment_id -> { status, check_in_time, notes }
 
 // Evaluation Sub-Tab State
 const scoreRecords = ref({}) // key: enrollment_id -> { pre_test_score, post_test_score, task_score, eval_instructor_rating, eval_notes }
@@ -140,11 +325,20 @@ const filteredMasterPegawai = computed(() => {
   return list
 })
 
-function isPegawaiEnrolledInDetail(k) {
-  return trainingClass.value?.enrollments?.some(e =>
+function getOtherBatchForPegawai(k) {
+  const hit = otherBatchEnrollments.value.find(e =>
     (e.nik && k.nik && e.nik.toLowerCase() === k.nik.toLowerCase()) ||
     (e.participant_name && k.nama && e.participant_name.toLowerCase() === k.nama.toLowerCase())
   )
+  return hit ? (hit.batch_name || hit.class_code || l('Other Batch', 'Kelas Lain')) : null
+}
+
+function isPegawaiEnrolledInDetail(k) {
+  const inCurrent = trainingClass.value?.enrollments?.some(e =>
+    (e.nik && k.nik && e.nik.toLowerCase() === k.nik.toLowerCase()) ||
+    (e.participant_name && k.nama && e.participant_name.toLowerCase() === k.nama.toLowerCase())
+  )
+  return Boolean(inCurrent || getOtherBatchForPegawai(k))
 }
 
 function toggleSelectPegawai(k) {
@@ -212,6 +406,7 @@ async function fetchClassDetail() {
     trainingClass.value = data.class
     classStats.value = data.stats || {}
     availableNominations.value = data.available_program_participants || []
+    otherBatchEnrollments.value = data.other_batch_enrollments || []
     classL1Form.value = {
       instructor_rating: data.class_l1_evaluation?.instructor_rating ?? '',
       material_rating: data.class_l1_evaluation?.material_rating ?? '',
@@ -220,13 +415,8 @@ async function fetchClassDetail() {
     }
     initClassL1QuestionRatings(data.class_l1_evaluation)
 
-    // Select first session by default
-    if (data.class?.sessions?.length && !selectedSessionId.value) {
-      selectedSessionId.value = data.class.sessions[0].id
-    }
-
-    initAttendanceState()
     initScoreState()
+    initMaterialRows()
   } catch (err) {
     console.error('Failed to load class detail:', err)
     actionFeedback.value = {
@@ -236,24 +426,6 @@ async function fetchClassDetail() {
   } finally {
     loading.value = false
   }
-}
-
-function initAttendanceState() {
-  if (!trainingClass.value) return
-  const currentSessId = selectedSessionId.value
-  const records = {}
-
-  trainingClass.value.enrollments?.forEach(e => {
-    const existingAtt = currentSessId
-      ? e.attendances?.find(a => a.class_session_id === currentSessId)
-      : (e.attendances?.find(a => a.class_session_id === null) || e.attendances?.[0])
-    records[e.id] = {
-      status: existingAtt?.status || 'HADIR',
-      check_in_time: existingAtt?.check_in_time || '08:15 WIB',
-      notes: existingAtt?.notes || ''
-    }
-  })
-  attendanceRecords.value = records
 }
 
 function initScoreState() {
@@ -271,124 +443,6 @@ function initScoreState() {
     }
   })
   scoreRecords.value = records
-}
-
-function formatSessionDate(dateStr) {
-  if (!dateStr) return '-'
-  const isoDay = String(dateStr).substring(0, 10)
-  const parsed = new Date(`${isoDay}T00:00:00`)
-  if (Number.isNaN(parsed.getTime())) return isoDay
-  return new Intl.DateTimeFormat(locale.value === 'en' ? 'en-US' : 'id-ID', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric'
-  }).format(parsed)
-}
-
-function onSessionChange(sessId) {
-  selectedSessionId.value = sessId
-  initAttendanceState()
-}
-
-const currentSession = computed(() => {
-  return trainingClass.value?.sessions?.find(s => s.id === selectedSessionId.value)
-})
-
-const sessionSelectOptions = computed(() =>
-  (trainingClass.value?.sessions || []).map(s => {
-    const formattedDate = formatSessionDate(s.session_date)
-    const titlePart = s.topic || s.session_name || l('Training Session', 'Sesi Pelatihan')
-    return {
-      value: s.id,
-      label: `${l('Session', 'Sesi')} ${s.session_number} — ${titlePart} (${formattedDate})`,
-      subLabel: `${formattedDate} • ${s.start_time || '08:30'} - ${s.end_time || '16:30'} WIB`
-    }
-  })
-)
-
-// Current Session Attendance Summary
-const currentSessionStats = computed(() => {
-  const records = Object.values(attendanceRecords.value)
-  const total = records.length
-  if (!total) return { total: 0, hadir: 0, izin: 0, sakit: 0, alpa: 0, pct: 0 }
-  const hadir = records.filter(r => r.status === 'HADIR').length
-  const izin = records.filter(r => r.status === 'IZIN').length
-  const sakit = records.filter(r => r.status === 'SAKIT').length
-  const alpa = records.filter(r => r.status === 'ALPA').length
-  return {
-    total,
-    hadir,
-    izin,
-    sakit,
-    alpa,
-    pct: Math.round((hadir / total) * 100)
-  }
-})
-
-function formatAttendanceShort(status) {
-  if (status === 'HADIR') return l('PRS', 'HAD')
-  if (status === 'IZIN') return l('EXC', 'IZN')
-  if (status === 'SAKIT') return l('SCK', 'SKT')
-  if (status === 'ALPA') return l('ABS', 'ALP')
-  return status?.substring(0, 3) || '-'
-}
-
-// Quick Mark All Present for Class
-async function handleQuickMarkAllPresent() {
-  isSavingAttendance.value = true
-  actionFeedback.value = { type: '', message: '' }
-  try {
-    await apiClient.post(`/classes/${props.classId}/attendance/quick-all`, {
-      session_id: selectedSessionId.value || null
-    })
-    actionFeedback.value = { type: 'success', message: l('All participants in this class have been marked as present.', 'Seluruh peserta kelas ini berhasil ditandai hadir.') }
-    // Update local state
-    Object.keys(attendanceRecords.value).forEach(k => {
-      attendanceRecords.value[k].status = 'HADIR'
-      attendanceRecords.value[k].check_in_time = '08:15 WIB'
-    })
-    await fetchClassDetail()
-  } catch (err) {
-    actionFeedback.value = {
-      type: 'error',
-      message: err.response?.data?.message || l('Failed to mark all participants present.', 'Gagal menandai seluruh hadir.')
-    }
-  } finally {
-    isSavingAttendance.value = false
-  }
-}
-
-// Save Class Attendance
-async function handleSaveAttendance() {
-  const ok = await confirmAction({
-    title: l('Save Attendance?', 'Simpan Presensi?'),
-    message: l('Are you sure you want to save participant attendance records?', 'Apakah Anda yakin ingin menyimpan data kehadiran peserta?'),
-    confirmText: l('Yes, Save', 'Ya, Simpan')
-  })
-  if (!ok) return
-  isSavingAttendance.value = true
-  actionFeedback.value = { type: '', message: '' }
-  try {
-    const payload = {
-      session_id: selectedSessionId.value || null,
-      attendances: Object.entries(attendanceRecords.value).map(([enrollmentId, att]) => ({
-        enrollment_id: parseInt(enrollmentId),
-        status: att.status,
-        check_in_time: att.check_in_time,
-        notes: att.notes
-      }))
-    }
-    await apiClient.post(`/classes/${props.classId}/attendance`, payload)
-    actionFeedback.value = { type: 'success', message: l('Session attendance records have been saved.', 'Presensi sesi berhasil disimpan.') }
-    await fetchClassDetail()
-  } catch (err) {
-    actionFeedback.value = {
-      type: 'error',
-      message: err.response?.data?.message || l('Failed to save attendance records.', 'Gagal menyimpan presensi.')
-    }
-  } finally {
-    isSavingAttendance.value = false
-  }
 }
 
 // Class-Level Kirkpatrick L1 Evaluation (DB Evaluasi: per Class ID + Per-Question 1-4 Scale)
@@ -533,186 +587,6 @@ async function handleSaveScores() {
   } finally {
     isSavingScores.value = false
   }
-}
-
-// Attendance CSV / Excel Import Modal (Download Template -> Upload & Parse -> Preview -> Apply & Save)
-const showAttendanceImportModal = ref(false)
-const attendanceImportFileName = ref('')
-const attendanceImportError = ref('')
-const attendanceImportPreview = ref([])
-const attendanceImportUnmatched = ref([])
-
-function openAttendanceImportModal() {
-  attendanceImportFileName.value = ''
-  attendanceImportError.value = ''
-  attendanceImportPreview.value = []
-  attendanceImportUnmatched.value = []
-  showAttendanceImportModal.value = true
-}
-
-function normalizeAttendanceStatus(raw) {
-  const s = String(raw || '').trim().toUpperCase()
-  if (['HADIR', 'PRESENT', 'PRS', 'H', 'ATTEND', 'ATTENDED'].includes(s)) return 'HADIR'
-  if (['IZIN', 'EXCUSED', 'EXC', 'I', 'DISPENSASI', 'PERMIT'].includes(s)) return 'IZIN'
-  if (['SAKIT', 'SICK', 'SCK', 'S'].includes(s)) return 'SAKIT'
-  if (['ALPA', 'ALPHA', 'ABSENT', 'ABS', 'A', 'TIDAK HADIR'].includes(s)) return 'ALPA'
-  return ''
-}
-
-async function downloadAttendanceTemplate(format = 'xlsx') {
-  const XLSX = await import('xlsx')
-  const c = trainingClass.value
-  const classCode = c?.class_code || 'CLS-2026-001'
-  const sessionNum = currentSession.value?.session_number || 1
-  const defaultTime = currentSession.value?.start_time ? `${currentSession.value.start_time} WIB` : '08:30 WIB'
-  const enrollments = c?.enrollments || []
-
-  const header = ['NIK', 'Participant Name', 'Status', 'Check-In Time', 'Notes']
-  const rows = enrollments.length > 0
-    ? enrollments.map(e => [
-        e.nik || e.user?.nik || '',
-        e.participant_name || e.user?.name || '',
-        attendanceRecords.value[e.id]?.status || 'HADIR',
-        attendanceRecords.value[e.id]?.check_in_time || defaultTime,
-        attendanceRecords.value[e.id]?.notes || ''
-      ])
-    : [
-        ['BWS-001', 'Contoh Peserta 1', 'HADIR', defaultTime, ''],
-        ['BWS-002', 'Contoh Peserta 2', 'IZIN', '', 'Surat Tugas Cabang']
-      ]
-
-  const wb = XLSX.utils.book_new()
-  const ws = XLSX.utils.aoa_to_sheet([header, ...rows])
-  ws['!cols'] = [{ wch: 16 }, { wch: 30 }, { wch: 14 }, { wch: 16 }, { wch: 30 }]
-  XLSX.utils.book_append_sheet(wb, ws, 'Attendance')
-
-  const fileName = `Template_Presensi_${classCode}_Sesi${sessionNum}`
-  if (format === 'csv') {
-    const csv = XLSX.utils.sheet_to_csv(ws)
-    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${fileName}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-    return
-  }
-
-  const wsRef = XLSX.utils.aoa_to_sheet([
-    ['Status', 'Keterangan'],
-    ['HADIR', 'Peserta hadir mengikuti sesi'],
-    ['IZIN', 'Peserta izin / dispensasi tugas'],
-    ['SAKIT', 'Peserta sakit'],
-    ['ALPA', 'Peserta tidak hadir tanpa keterangan']
-  ])
-  wsRef['!cols'] = [{ wch: 14 }, { wch: 40 }]
-  XLSX.utils.book_append_sheet(wb, wsRef, 'Allowed Status')
-  XLSX.writeFile(wb, `${fileName}.xlsx`)
-}
-
-function handleAttendanceFileChange(event) {
-  const file = event.target.files?.[0]
-  if (!file) return
-  attendanceImportFileName.value = file.name
-  attendanceImportError.value = ''
-  attendanceImportPreview.value = []
-  attendanceImportUnmatched.value = []
-
-  const reader = new FileReader()
-  reader.onload = async (e) => {
-    try {
-      const XLSX = await import('xlsx')
-      const data = new Uint8Array(e.target.result)
-      const wb = XLSX.read(data, { type: 'array' })
-      const sheetName = wb.SheetNames.find(n => n.toLowerCase().includes('attendance')) || wb.SheetNames[0]
-      const ws = wb.Sheets[sheetName]
-      const raw = XLSX.utils.sheet_to_json(ws, { defval: '' })
-
-      if (!raw || raw.length === 0) {
-        attendanceImportError.value = l('File is empty or has no attendance rows.', 'File kosong atau tidak memiliki baris presensi.')
-        return
-      }
-
-      const enrollments = trainingClass.value?.enrollments || []
-      const byNik = new Map()
-      const byName = new Map()
-      enrollments.forEach(enr => {
-        const nik = String(enr.nik || enr.user?.nik || '').trim().toUpperCase()
-        const name = String(enr.participant_name || enr.user?.name || '').trim().toUpperCase()
-        if (nik) byNik.set(nik, enr)
-        if (name) byName.set(name, enr)
-      })
-
-      const matched = []
-      const unmatched = []
-
-      raw.forEach((row, idx) => {
-        const norm = {}
-        Object.entries(row).forEach(([k, v]) => {
-          norm[String(k).trim().toLowerCase().replace(/[^a-z0-9]/g, '')] = v
-        })
-
-        const nikVal = String(norm.nik || '').trim()
-        const nameVal = String(norm.participantname || norm.nama || norm.name || '').trim()
-        const rawStatus = norm.status || norm.statuspresensi || norm.kehadiran || ''
-        const status = normalizeAttendanceStatus(rawStatus)
-        const checkIn = String(norm.checkintime || norm.jammasuk || norm.checkin || '').trim()
-        const notes = String(norm.notes || norm.catatan || norm.dispensasi || '').trim()
-
-        if (!nikVal && !nameVal) return
-
-        const enrollment = byNik.get(nikVal.toUpperCase()) || byName.get(nameVal.toUpperCase())
-        if (!enrollment) {
-          unmatched.push({ row: idx + 2, nik: nikVal || '-', name: nameVal || '-' })
-          return
-        }
-
-        if (!status) {
-          unmatched.push({
-            row: idx + 2,
-            nik: nikVal || enrollment.nik || '-',
-            name: `${enrollment.participant_name || enrollment.user?.name} (${l('Invalid status', 'Status tidak valid')}: "${rawStatus}")`
-          })
-          return
-        }
-
-        matched.push({
-          enrollment_id: enrollment.id,
-          nik: enrollment.nik || enrollment.user?.nik || '-',
-          name: enrollment.participant_name || enrollment.user?.name || '-',
-          status,
-          check_in_time: checkIn || (status === 'HADIR' ? (attendanceRecords.value[enrollment.id]?.check_in_time || '08:30 WIB') : ''),
-          notes
-        })
-      })
-
-      if (matched.length === 0 && unmatched.length === 0) {
-        attendanceImportError.value = l('No valid attendance columns found (expected NIK, Status).', 'Kolom presensi tidak ditemukan (pastikan ada kolom NIK dan Status).')
-        return
-      }
-
-      attendanceImportPreview.value = matched
-      attendanceImportUnmatched.value = unmatched
-    } catch (err) {
-      attendanceImportError.value = err.message || l('Failed to parse attendance file.', 'Gagal membaca file presensi.')
-    }
-  }
-  reader.readAsArrayBuffer(file)
-}
-
-async function applyAttendanceImport() {
-  if (attendanceImportPreview.value.length === 0) return
-  attendanceImportPreview.value.forEach(item => {
-    if (!attendanceRecords.value[item.enrollment_id]) {
-      attendanceRecords.value[item.enrollment_id] = { status: 'HADIR', check_in_time: '08:30 WIB', notes: '' }
-    }
-    attendanceRecords.value[item.enrollment_id].status = item.status
-    attendanceRecords.value[item.enrollment_id].check_in_time = item.check_in_time
-    attendanceRecords.value[item.enrollment_id].notes = item.notes
-  })
-  showAttendanceImportModal.value = false
-  await handleSaveAttendance()
 }
 
 // Excel LD Part Import (Download Template -> Parse -> Dry-Run Preview -> Submit)
@@ -1043,6 +917,7 @@ async function handleRemoveParticipant(enrollmentId) {
 
 onMounted(() => {
   fetchClassDetail()
+  fetchMaterialAndFacilitatorMasters()
 })
 </script>
 
@@ -1147,6 +1022,18 @@ onMounted(() => {
           </button>
 
           <button
+            @click="activeSubTab = 'materials'"
+            class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer"
+            :class="activeSubTab === 'materials' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'"
+          >
+            <BookOpen class="w-3.5 h-3.5" />
+            <span>{{ $l('Class Materials', 'Materi Kelas') }}</span>
+            <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="activeSubTab === 'materials' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'">
+              {{ trainingClass.sessions?.length || 0 }}
+            </span>
+          </button>
+
+          <button
             @click="activeSubTab = 'evaluation'"
             class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer"
             :class="activeSubTab === 'evaluation' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'"
@@ -1196,256 +1083,14 @@ onMounted(() => {
       <!-- ============================================================== -->
       <!-- TAB 1: MODUL KEHADIRAN (ATTENDANCE TRACKING) -->
       <!-- ============================================================== -->
-      <div v-if="activeSubTab === 'attendance'" class="flex flex-col gap-5">
-        
-        <!-- Class Attendance Action Bar & Stats -->
-        <div class="bg-white p-4 rounded-3xl border border-gray-100 shadow-2xs flex flex-col md:flex-row items-stretch md:items-center justify-between gap-4">
-          <div class="flex items-center gap-2 flex-wrap">
-            <span class="px-3 py-1 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-extrabold">
-              {{ currentSessionStats.hadir }} {{ $l('Present', 'Hadir') }}
-            </span>
-            <span class="px-3 py-1 rounded-xl bg-amber-50 text-amber-700 text-xs font-extrabold">
-              {{ currentSessionStats.izin }} {{ $l('Excused', 'Izin') }}
-            </span>
-            <span class="px-3 py-1 rounded-xl bg-blue-50 text-blue-700 text-xs font-extrabold">
-              {{ currentSessionStats.sakit }} {{ $l('Sick', 'Sakit') }}
-            </span>
-            <span class="px-3 py-1 rounded-xl bg-rose-50 text-rose-700 text-xs font-extrabold">
-              {{ currentSessionStats.alpa }} {{ $l('Absent', 'Alpa') }}
-            </span>
-            <span class="px-3 py-1 rounded-xl bg-purple-50 text-purple-700 text-xs font-black font-mono">
-              {{ currentSessionStats.pct }}%
-            </span>
-          </div>
-
-          <!-- Quick Actions -->
-          <div class="flex items-center gap-2 shrink-0 w-full md:w-auto justify-end flex-wrap">
-            <button
-              type="button"
-              :disabled="isSavingAttendance"
-              @click="openAttendanceImportModal"
-              class="px-3.5 py-2 rounded-full bg-white hover:bg-blue-50 border border-[#0067AC]/30 text-[#0067AC] text-xs font-bold transition flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
-            >
-              <FileSpreadsheet class="w-3.5 h-3.5" />
-              <span>{{ $l('Import CSV / Excel', 'Impor CSV / Excel') }}</span>
-            </button>
-
-            <button
-              type="button"
-              :disabled="isSavingAttendance"
-              @click="handleQuickMarkAllPresent"
-              class="px-3.5 py-2 rounded-full bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-            >
-              <CheckCircle2 class="w-3.5 h-3.5" />
-              <span>{{ $l('Mark All Present', 'Tandai Semua Hadir') }}</span>
-            </button>
-
-            <button
-              type="button"
-              :disabled="isSavingAttendance"
-              @click="handleSaveAttendance"
-              class="px-5 py-2 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer disabled:opacity-50"
-            >
-              <Save class="w-3.5 h-3.5" />
-              <span>{{ isSavingAttendance ? $l('Saving...', 'Menyimpan...') : $l('Save Session Attendance', 'Simpan Presensi Sesi Ini') }}</span>
-            </button>
-          </div>
-        </div>
-
-        <!-- Selected Session Header Info & Stats -->
-        <div v-if="currentSession" class="bg-white rounded-3xl p-5 border border-gray-100 shadow-2xs flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div>
-            <div class="flex items-center gap-2 text-xs">
-              <span class="font-bold text-[#0067AC]">{{ $l('Session', 'Sesi') }} {{ currentSession.session_number }}</span>
-              <span class="text-gray-300">•</span>
-              <span class="text-gray-500">{{ formatSessionDate(currentSession.session_date) }}</span>
-              <span class="text-gray-300">•</span>
-              <span class="font-mono text-gray-600">{{ currentSession.start_time }} - {{ currentSession.end_time }} WIB</span>
-            </div>
-            <h3 class="text-base font-extrabold text-[#002855] mt-1">{{ currentSession.session_name }}</h3>
-            <p class="text-xs text-gray-500 mt-0.5">{{ currentSession.topic || $l('BWS Training Material', 'Materi Pelatihan BWS') }}</p>
-          </div>
-
-          <!-- Session Breakdown Badges -->
-          <div class="flex items-center gap-2 shrink-0">
-            <span class="px-3 py-1 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-extrabold">
-              {{ currentSessionStats.hadir }} {{ $l('Present', 'Hadir') }}
-            </span>
-            <span class="px-3 py-1 rounded-xl bg-amber-50 text-amber-700 text-xs font-extrabold">
-              {{ currentSessionStats.izin }} {{ $l('Excused', 'Izin') }}
-            </span>
-            <span class="px-3 py-1 rounded-xl bg-blue-50 text-blue-700 text-xs font-extrabold">
-              {{ currentSessionStats.sakit }} {{ $l('Sick', 'Sakit') }}
-            </span>
-            <span class="px-3 py-1 rounded-xl bg-rose-50 text-rose-700 text-xs font-extrabold">
-              {{ currentSessionStats.alpa }} {{ $l('Absent', 'Alpa') }}
-            </span>
-            <span class="px-3 py-1 rounded-xl bg-purple-50 text-purple-700 text-xs font-black font-mono">
-              {{ currentSessionStats.pct }}%
-            </span>
-          </div>
-        </div>
-
-        <!-- Attendance Participant Input Table -->
-        <div class="bg-white rounded-3xl p-5 border border-gray-100 shadow-2xs space-y-4">
-          <div class="flex items-center justify-between pb-2 border-b border-gray-100">
-            <div>
-              <h4 class="text-sm font-extrabold text-[#002855]">{{ $l('Participant Attendance Sheet', 'Daftar Presensi Peserta Diklat') }}</h4>
-              <p class="text-[11px] text-gray-500">{{ $l('Select attendance status for participants in the active session.', 'Pilih status kehadiran peserta untuk sesi yang sedang aktif.') }}</p>
-            </div>
-            <span class="text-xs text-gray-400 font-medium">
-              {{ $l('Total:', 'Total:') }} {{ trainingClass.enrollments?.length || 0 }} {{ $l('Participants', 'Peserta') }}
-            </span>
-          </div>
-
-          <div class="overflow-x-auto border border-gray-100 rounded-2xl">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-gray-50/80 text-gray-600 font-bold border-b border-gray-100">
-                <tr>
-                  <th class="py-2.5 px-3 w-10 text-center">No</th>
-                  <th class="py-2.5 px-3">{{ $l('Employee Name & NIK', 'Nama Pegawai & NIK') }}</th>
-                  <th class="py-2.5 px-3">{{ $l('Division / Work Unit', 'Divisi / Unit Kerja') }}</th>
-                  <th class="py-2.5 px-3 w-64 text-center">{{ $l('Attendance Status', 'Status Presensi') }}</th>
-                  <th class="py-2.5 px-3 w-32">{{ $l('Check-In Time', 'Jam Masuk') }}</th>
-                  <th class="py-2.5 px-3">{{ $l('Notes / Dispensation', 'Catatan / Dispensasi') }}</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-gray-100 text-gray-700">
-                <tr
-                  v-for="(e, idx) in trainingClass.enrollments"
-                  :key="e.id"
-                  class="hover:bg-gray-50/50"
-                  :class="attendanceRecords[e.id]?.status === 'HADIR' ? 'bg-emerald-50/15' : attendanceRecords[e.id]?.status === 'ALPA' ? 'bg-rose-50/20' : ''"
-                >
-                  <td class="py-2.5 px-3 text-center text-gray-400">{{ idx + 1 }}</td>
-                  <td class="py-2.5 px-3">
-                    <p class="font-bold text-gray-900">{{ e.participant_name || e.user?.name || $l('BWS Participant', 'Peserta BWS') }}</p>
-                    <p class="font-mono text-[10px] text-gray-400">{{ e.nik || e.user?.nik || '-' }}</p>
-                  </td>
-                  <td class="py-2.5 px-3 text-gray-600">
-                    <p>{{ e.department || e.user?.department || 'Operations' }}</p>
-                    <p class="text-[10px] text-gray-400">{{ e.position || e.user?.role_name || '-' }}</p>
-                  </td>
-
-                  <!-- Status Selector Buttons -->
-                  <td class="py-2.5 px-3">
-                    <div class="flex items-center justify-center gap-1">
-                      <button
-                        type="button"
-                        @click="attendanceRecords[e.id].status = 'HADIR'"
-                        class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer"
-                        :class="attendanceRecords[e.id]?.status === 'HADIR' ? 'bg-emerald-600 text-white shadow-2xs' : 'bg-gray-100 text-gray-600 hover:bg-emerald-50'"
-                      >
-                        {{ $l('Present', 'Hadir') }}
-                      </button>
-                      <button
-                        type="button"
-                        @click="attendanceRecords[e.id].status = 'IZIN'"
-                        class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer"
-                        :class="attendanceRecords[e.id]?.status === 'IZIN' ? 'bg-amber-500 text-white shadow-2xs' : 'bg-gray-100 text-gray-600 hover:bg-amber-50'"
-                      >
-                        {{ $l('Excused', 'Izin') }}
-                      </button>
-                      <button
-                        type="button"
-                        @click="attendanceRecords[e.id].status = 'SAKIT'"
-                        class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer"
-                        :class="attendanceRecords[e.id]?.status === 'SAKIT' ? 'bg-blue-600 text-white shadow-2xs' : 'bg-gray-100 text-gray-600 hover:bg-blue-50'"
-                      >
-                        {{ $l('Sick', 'Sakit') }}
-                      </button>
-                      <button
-                        type="button"
-                        @click="attendanceRecords[e.id].status = 'ALPA'"
-                        class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition cursor-pointer"
-                        :class="attendanceRecords[e.id]?.status === 'ALPA' ? 'bg-rose-600 text-white shadow-2xs' : 'bg-gray-100 text-gray-600 hover:bg-rose-50'"
-                      >
-                        {{ $l('Absent', 'Alpa') }}
-                      </button>
-                    </div>
-                  </td>
-
-                  <td class="py-2.5 px-3">
-                    <input
-                      type="text"
-                      v-model="attendanceRecords[e.id].check_in_time"
-                      placeholder="08:15 WIB"
-                      class="w-full bg-white border border-gray-200 rounded-xl px-2 py-1 text-xs text-center font-mono text-gray-800 focus:outline-none focus:border-[#0067AC]"
-                    />
-                  </td>
-
-                  <td class="py-2.5 px-3">
-                    <input
-                      type="text"
-                      v-model="attendanceRecords[e.id].notes"
-                      :placeholder="$l('Notes / assignment letter...', 'Catatan / surat tugas...')"
-                      class="w-full bg-white border border-gray-200 rounded-xl px-2.5 py-1 text-xs text-gray-800 focus:outline-none focus:border-[#0067AC]"
-                    />
-                  </td>
-                </tr>
-                <tr v-if="!trainingClass.enrollments?.length">
-                  <td colspan="6" class="py-8 text-center text-gray-400">
-                    {{ $l('No participants enrolled in this batch yet. Open the "Participant Roster" tab to enroll participants.', 'Belum ada peserta terdaftar dalam angkatan ini. Buka tab "Daftar Peserta" untuk mendaftarkan peserta.') }}
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        <!-- Attendance Summary Table -->
-        <div class="bg-white rounded-3xl p-5 border border-gray-100 shadow-2xs space-y-3">
-          <div class="flex items-center justify-between pb-2 border-b border-gray-100">
-            <div>
-              <h4 class="text-sm font-extrabold text-[#002855]">{{ $l('Class Attendance Summary', 'Rekapitulasi Kehadiran Peserta') }}</h4>
-              <p class="text-[11px] text-gray-500">{{ $l('Minimum attendance requirement for certification is ≥ 80%.', 'Syarat minimal kelulusan sertifikasi adalah kehadiran ≥ 80%.') }}</p>
-            </div>
-            <span class="text-xs font-bold text-[#0067AC]">
-              {{ classStats.eligible_for_cert_count || 0 }} / {{ trainingClass.enrollments?.length || 0 }} {{ $l('Eligible ≥ 80%', 'Memenuhi Syarat ≥ 80%') }}
-            </span>
-          </div>
-
-          <div class="overflow-x-auto border border-gray-100 rounded-2xl">
-            <table class="w-full text-left text-xs">
-              <thead class="bg-gray-50/80 text-gray-600 font-bold border-b border-gray-100">
-                <tr>
-                  <th class="py-2.5 px-3 w-10 text-center whitespace-nowrap">No</th>
-                  <th class="py-2.5 px-3 min-w-[220px] whitespace-nowrap">{{ $l('Employee Name', 'Nama Pegawai') }}</th>
-                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Status', 'Status') }}</th>
-                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Attendance', 'Kehadiran') }}</th>
-                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Eligibility Status', 'Status Kelayakan') }}</th>
-                </tr>
-              </thead>
-              <tbody class="divide-y divide-gray-100 text-gray-700">
-                <tr v-for="(e, idx) in trainingClass.enrollments" :key="e.id" class="hover:bg-gray-50/50">
-                  <td class="py-2.5 px-3 text-center text-gray-400">{{ idx + 1 }}</td>
-                  <td class="py-2.5 px-3 font-bold text-gray-900 whitespace-nowrap">{{ e.participant_name || e.user?.name }}</td>
-                  <td class="py-2.5 px-3 text-center whitespace-nowrap">
-                    <span
-                      class="inline-block px-2 py-0.5 rounded text-[10px] font-bold"
-                      :class="e.attendances?.[0]?.status === 'HADIR' ? 'bg-emerald-100 text-emerald-800' : e.attendances?.[0]?.status === 'IZIN' ? 'bg-amber-100 text-amber-800' : e.attendances?.[0]?.status === 'SAKIT' ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-500'"
-                    >
-                      {{ formatAttendanceShort(e.attendances?.[0]?.status) }}
-                    </span>
-                  </td>
-                  <td class="py-2.5 px-3 text-center font-mono font-black text-[#0067AC] whitespace-nowrap">
-                    {{ e.attendance_percentage || 0 }}%
-                  </td>
-                  <td class="py-2.5 px-3 text-center whitespace-nowrap">
-                    <span
-                      class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap"
-                      :class="e.attendance_percentage >= 80 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'"
-                    >
-                      {{ e.attendance_percentage >= 80 ? $l('Eligible', 'Memenuhi Syarat') : $l('Not Eligible', 'Belum Memenuhi') }}
-                    </span>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-      </div>
+      <ClassAttendanceTab
+        v-if="activeSubTab === 'attendance'"
+        :class-id="props.classId"
+        :training-class="trainingClass"
+        :other-batch-enrollments="otherBatchEnrollments"
+        :class-stats="classStats"
+        @refresh-class="fetchClassDetail"
+      />
 
       <!-- ============================================================== -->
       <!-- TAB 2: EVALUASI HASIL KELAS & UJIAN (EVALUATION MODULE) -->
@@ -1745,6 +1390,178 @@ onMounted(() => {
       </div>
 
       <!-- ============================================================== -->
+      <!-- TAB: CLASS MATERIALS & MODULES (EDITABLE PER CLASS)            -->
+      <!-- ============================================================== -->
+      <div v-if="activeSubTab === 'materials'" class="bg-white rounded-3xl p-6 border border-gray-100 shadow-2xs space-y-5">
+        <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-4 border-b border-gray-100">
+          <div class="flex items-start gap-3">
+            <div class="w-10 h-10 rounded-2xl bg-sky-50 text-[#0067AC] flex items-center justify-center shrink-0">
+              <BookOpen class="w-5 h-5" />
+            </div>
+            <div>
+              <div class="flex flex-wrap items-center gap-2">
+                <h3 class="text-sm font-extrabold text-[#002855]">
+                  {{ $l('Class Materials & Sessions', 'Materi & Modul Kelas') }}
+                </h3>
+                <span
+                  v-if="isUnlimitedClass"
+                  class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200"
+                >
+                  Open for All
+                </span>
+              </div>
+              <p class="text-[11px] text-gray-500 mt-0.5">
+                {{ isUnlimitedClass
+                  ? $l('Open for All: Customize materials, schedule, facilitator, and module files independently for this class (does not overwrite other classes).', 'Program Open for All: Materi, jadwal, fasilitator & file modul dapat dikustomisasi mandiri khusus kelas ini (tidak menimpa kelas lain).')
+                  : $l('Batch Program: Material, Day, Facilitator, and Module changes sync automatically with parent Program & all sibling batches.', 'Program Batch: Perubahan Materi, Hari, Fasilitator & Modul otomatis tersinkron ke Program induk & seluruh batch lain.')
+                }}
+              </p>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              @click="addClassMaterialRow"
+              class="px-3.5 py-2 rounded-xl bg-[#EBF4FC] hover:bg-[#d5e9f8] text-[#0067AC] font-bold text-xs flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Plus class="w-3.5 h-3.5" />
+              <span>{{ $l('Add Material', 'Tambah Materi') }}</span>
+            </button>
+
+            <button
+              type="button"
+              @click="saveClassMaterials"
+              :disabled="isSavingMaterials"
+              class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs shadow-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            >
+              <Save class="w-3.5 h-3.5" />
+              <span>{{ isSavingMaterials ? $l('Saving...', 'Menyimpan...') : $l('Save Materials', 'Simpan Materi Kelas') }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto lg:overflow-visible rounded-2xl border border-gray-100">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-gray-50 text-[11px] font-extrabold text-gray-600 uppercase tracking-wider border-b border-gray-200">
+                <th class="py-3 px-2 w-10 text-center">No</th>
+                <th class="py-3 px-2 w-28">{{ $l('Code', 'Kode') }}</th>
+                <th class="py-3 px-2.5 min-w-[220px]">{{ $l('Material (Topic)', 'Materi (Topik)') }}</th>
+                <th class="py-3 px-2 w-20 text-center">{{ $l('Day', 'Hari') }}</th>
+                <th class="py-3 px-2.5 w-36">{{ $l('Date', 'Tanggal') }}</th>
+                <th class="py-3 px-2 w-20 text-center">{{ $l('Hours', 'Jam') }}</th>
+                <th class="py-3 px-2.5 min-w-[180px]">{{ $l('Facilitator', 'Fasilitator') }}</th>
+                <th class="py-3 px-2.5 w-52">{{ $l('Module File', 'File Modul') }}</th>
+                <th class="py-3 px-2 w-12 text-center">{{ $l('Act', 'Aksi') }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <tr v-if="materialRows.length === 0">
+                <td colspan="9" class="py-8 text-center text-gray-400 font-semibold">
+                  {{ $l('No materials added to this class yet. Click "+ Add Material" above.', 'Belum ada materi pada kelas ini. Klik tombol "Tambah Materi" di atas.') }}
+                </td>
+              </tr>
+
+              <tr v-for="(row, idx) in materialRows" :key="idx" class="hover:bg-blue-50/20 transition">
+                <td class="py-2.5 px-2 text-center font-mono font-bold text-gray-500">{{ idx + 1 }}</td>
+                <td class="py-2.5 px-2">
+                  <input
+                    v-model="row.material_code"
+                    type="text"
+                    class="w-full bg-white rounded-xl px-2.5 py-1.5 border border-gray-300 font-mono font-bold text-[#0067AC] text-[11px] focus:border-[#0067AC] focus:outline-none"
+                  />
+                </td>
+                <td class="py-2.5 px-2.5">
+                  <AppSearchableSelect
+                    :model-value="row.training_material_id ? row.training_material_id : (row.topic || '')"
+                    :options="materialSelectOptions"
+                    allow-custom
+                    :custom-action-label="$l('Use material title', 'Gunakan nama materi')"
+                    :placeholder="$l('-- Select or Type Material --', '-- Pilih atau Ketik Materi --')"
+                    :search-placeholder="$l('Search or type material title...', 'Cari atau ketik judul materi...')"
+                    input-class="bg-white border-gray-300 text-xs font-semibold text-gray-900 py-1.5"
+                    @update:model-value="onClassMaterialPicked(row, $event)"
+                  />
+                </td>
+                <td class="py-2.5 px-2 text-center">
+                  <input
+                    v-model.number="row.day"
+                    type="number"
+                    min="1"
+                    class="w-16 text-center bg-white rounded-xl px-2 py-1.5 border border-gray-300 font-mono font-bold text-gray-800 focus:border-[#0067AC] focus:outline-none"
+                  />
+                </td>
+                <td class="py-2.5 px-2.5">
+                  <input
+                    v-model="row.session_date"
+                    type="date"
+                    class="w-full bg-white rounded-xl px-2.5 py-1.5 border border-gray-300 font-mono font-semibold text-gray-800 text-[11px] focus:border-[#0067AC] focus:outline-none"
+                  />
+                </td>
+                <td class="py-2.5 px-2 text-center">
+                  <input
+                    v-model.number="row.duration_hours"
+                    type="number"
+                    step="0.5"
+                    min="0.5"
+                    class="w-16 text-center bg-white rounded-xl px-2 py-1.5 border border-gray-300 font-mono font-bold text-gray-800 focus:border-[#0067AC] focus:outline-none"
+                  />
+                </td>
+                <td class="py-2.5 px-2.5">
+                  <AppSearchableSelect
+                    v-model="row.trainer_name"
+                    :options="facilitatorSelectOptions"
+                    allow-custom
+                    :custom-action-label="$l('Use facilitator name', 'Gunakan nama fasilitator')"
+                    :placeholder="$l('-- Facilitator --', '-- Fasilitator --')"
+                    :search-placeholder="$l('Search or type facilitator...', 'Cari atau ketik fasilitator...')"
+                    input-class="bg-white border-gray-300 text-xs font-semibold text-gray-900 py-1.5"
+                  />
+                </td>
+                <td class="py-2.5 px-2.5">
+                  <div class="flex items-center gap-1.5">
+                    <label class="px-2.5 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#0067AC] font-bold text-[10px] cursor-pointer inline-flex items-center gap-1 shrink-0">
+                      <Upload class="w-3 h-3" />
+                      <span>{{ uploadingMaterialIdx === idx ? '...' : $l('Upload', 'Unggah') }}</span>
+                      <input type="file" class="hidden" accept=".pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx" @change="uploadClassMaterialModule(idx, $event)" />
+                    </label>
+                    <button
+                      v-if="row.location_or_url"
+                      type="button"
+                      @click="downloadClassAttachment(row.location_or_url, row.material_file_name)"
+                      class="text-[10px] font-semibold text-emerald-700 hover:underline truncate max-w-[90px] cursor-pointer"
+                      :title="row.material_file_name"
+                    >
+                      {{ row.material_file_name || $l('Module', 'Modul') }}
+                    </button>
+                    <button
+                      v-if="row.location_or_url"
+                      type="button"
+                      @click="clearClassMaterialModule(row)"
+                      class="p-0.5 text-gray-400 hover:text-rose-600 cursor-pointer"
+                    >
+                      <X class="w-3 h-3" />
+                    </button>
+                  </div>
+                </td>
+                <td class="py-2.5 px-2 text-center">
+                  <button
+                    type="button"
+                    @click="removeClassMaterialRow(idx)"
+                    class="p-1.5 rounded-xl text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                    :title="$l('Remove material', 'Hapus materi')"
+                  >
+                    <Trash2 class="w-4 h-4" />
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- ============================================================== -->
       <!-- TAB 3: IKHTISAR & JADWAL SESI (OVERVIEW) -->
       <!-- ============================================================== -->
       <div v-if="activeSubTab === 'overview'" class="grid grid-cols-1 md:grid-cols-3 gap-5">
@@ -1808,10 +1625,19 @@ onMounted(() => {
                   v-if="isUnlimitedClass"
                   class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold"
                 >
-                  {{ $l('Synced from Program (Open for All)', 'Sinkron dari Program (Open for All)') }}
+                  {{ $l('Per-Class Curriculum (Open for All)', 'Materi Per Kelas (Open for All)') }}
                 </span>
               </span>
-              <span class="text-xs font-bold text-[#0067AC]">{{ trainingClass.sessions?.length || 0 }} {{ $l('Materials', 'Materi') }}</span>
+              <div class="flex items-center gap-2">
+                <span class="text-xs font-bold text-[#0067AC]">{{ trainingClass.sessions?.length || 0 }} {{ $l('Materials', 'Materi') }}</span>
+                <button
+                  type="button"
+                  @click="activeSubTab = 'materials'"
+                  class="px-2.5 py-1 rounded-xl bg-[#EBF4FC] hover:bg-[#d5e9f8] text-[#0067AC] text-[11px] font-bold transition cursor-pointer"
+                >
+                  {{ $l('Manage Materials', 'Kelola Materi') }}
+                </button>
+              </div>
             </h3>
 
             <div v-if="!trainingClass.sessions?.length" class="py-6 text-center text-xs text-gray-400 font-medium">
@@ -1836,15 +1662,15 @@ onMounted(() => {
                     </p>
                   </div>
                 </div>
-                <a
+                <button
                   v-if="m.location_or_url && m.location_or_url.includes('attachments')"
-                  :href="m.location_or_url"
-                  target="_blank"
-                  rel="noopener"
-                  class="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#0067AC] text-[11px] font-bold transition shrink-0"
+                  type="button"
+                  @click="downloadClassAttachment(m.location_or_url)"
+                  class="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#0067AC] text-[11px] font-bold transition shrink-0 cursor-pointer inline-flex items-center gap-1"
                 >
-                  {{ $l('View Module', 'Lihat Modul') }}
-                </a>
+                  <Download class="w-3 h-3" />
+                  <span>{{ $l('Download Module', 'Unduh Modul') }}</span>
+                </button>
               </div>
             </div>
           </div>
@@ -2025,147 +1851,6 @@ onMounted(() => {
               </tr>
             </tbody>
           </table>
-        </div>
-      </div>
-
-      <!-- Modal: Import Presensi Kehadiran (CSV / Excel) -->
-      <div v-if="showAttendanceImportModal" class="fixed inset-0 z-50 overflow-y-auto flex items-center justify-center p-4">
-        <div class="fixed inset-0 bg-slate-950/70 backdrop-blur-xs transition-opacity" @click="showAttendanceImportModal = false"></div>
-        <div class="relative bg-white rounded-3xl max-w-3xl w-full p-6 shadow-2xl border border-gray-100 flex flex-col gap-4 z-10 max-h-[90vh]">
-          <div class="flex items-center justify-between pb-3 border-b border-gray-100 shrink-0">
-            <div class="flex items-center gap-3">
-              <div class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-700 flex items-center justify-center">
-                <FileSpreadsheet class="w-4 h-4" />
-              </div>
-              <div>
-                <h3 class="font-extrabold text-sm text-[#002855]">
-                  {{ $l('Import Session Attendance (CSV / Excel)', 'Impor Presensi Kehadiran Sesi (CSV / Excel)') }}
-                </h3>
-                <p class="text-[11px] text-gray-500">
-                  {{ currentSession ? `${$l('Active Session:', 'Sesi Aktif:')} ${$l('Session', 'Sesi')} ${currentSession.session_number} — ${currentSession.session_name}` : '' }}
-                </p>
-              </div>
-            </div>
-            <button @click="showAttendanceImportModal = false" class="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center cursor-pointer">
-              <X class="w-4 h-4" />
-            </button>
-          </div>
-
-          <!-- Step 1: Download Template -->
-          <div class="bg-[#f8fafc] rounded-2xl p-4 border border-gray-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-            <div>
-              <p class="text-xs font-extrabold text-[#002855]">
-                {{ $l('Step 1: Download Attendance Template', 'Langkah 1: Unduh Templat Presensi') }}
-              </p>
-              <p class="text-[11px] text-gray-500">
-                {{ $l('Template is pre-filled with enrolled participants. Allowed Status: HADIR, IZIN, SAKIT, ALPA.', 'Templat sudah berisi daftar peserta terdaftar. Status valid: HADIR, IZIN, SAKIT, ALPA.') }}
-              </p>
-            </div>
-            <div class="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                @click="downloadAttendanceTemplate('xlsx')"
-                class="px-3.5 py-2 rounded-xl bg-white border border-gray-300 hover:border-[#0067AC] text-[#0067AC] text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
-              >
-                <Download class="w-3.5 h-3.5" />
-                <span>{{ $l('Template .xlsx', 'Templat .xlsx') }}</span>
-              </button>
-              <button
-                type="button"
-                @click="downloadAttendanceTemplate('csv')"
-                class="px-3.5 py-2 rounded-xl bg-white border border-gray-300 hover:border-[#0067AC] text-gray-700 hover:text-[#0067AC] text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
-              >
-                <Download class="w-3.5 h-3.5" />
-                <span>{{ $l('Template .csv', 'Templat .csv') }}</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Step 2: Upload File -->
-          <label class="border-2 border-dashed border-gray-300 hover:border-[#0067AC] rounded-2xl p-5 flex flex-col items-center justify-center gap-2 cursor-pointer transition bg-gray-50/50">
-            <Upload class="w-6 h-6 text-[#0067AC]" />
-            <span class="text-xs font-bold text-gray-800">
-              {{ attendanceImportFileName || $l('Step 2: Select .xlsx, .xls, or .csv attendance file', 'Langkah 2: Pilih file presensi .xlsx, .xls, atau .csv') }}
-            </span>
-            <span class="text-[10px] text-gray-400">
-              {{ $l('Columns: NIK, Participant Name, Status (HADIR/IZIN/SAKIT/ALPA), Check-In Time, Notes', 'Kolom: NIK, Participant Name, Status (HADIR/IZIN/SAKIT/ALPA), Check-In Time, Notes') }}
-            </span>
-            <input type="file" accept=".xlsx,.xls,.csv" class="hidden" @change="handleAttendanceFileChange" />
-          </label>
-
-          <div v-if="attendanceImportError" class="p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs flex items-center gap-2">
-            <AlertCircle class="w-4 h-4 shrink-0" />
-            <span>{{ attendanceImportError }}</span>
-          </div>
-
-          <div v-if="attendanceImportPreview.length > 0 || attendanceImportUnmatched.length > 0" class="flex-1 overflow-auto space-y-3">
-            <div class="flex flex-wrap items-center gap-2 text-xs">
-              <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 font-bold border border-emerald-200">
-                {{ attendanceImportPreview.length }} {{ $l('Matched Participants', 'Peserta Cocok') }}
-              </span>
-              <span v-if="attendanceImportUnmatched.length > 0" class="px-2.5 py-1 rounded-full bg-amber-50 text-amber-800 font-bold border border-amber-200">
-                {{ attendanceImportUnmatched.length }} {{ $l('Skipped / Unmatched', 'Dilewati / Tidak Cocok') }}
-              </span>
-            </div>
-
-            <div v-if="attendanceImportPreview.length > 0" class="border border-gray-200 rounded-2xl overflow-auto max-h-56">
-              <table class="w-full text-left text-xs">
-                <thead class="bg-gray-50 text-gray-600 font-bold border-b border-gray-200 sticky top-0">
-                  <tr>
-                    <th class="py-2 px-3 whitespace-nowrap">NIK</th>
-                    <th class="py-2 px-3 whitespace-nowrap">{{ $l('Participant Name', 'Nama Peserta') }}</th>
-                    <th class="py-2 px-3 text-center whitespace-nowrap">Status</th>
-                    <th class="py-2 px-3 whitespace-nowrap">{{ $l('Check-In', 'Jam Masuk') }}</th>
-                    <th class="py-2 px-3 whitespace-nowrap">{{ $l('Notes', 'Catatan') }}</th>
-                  </tr>
-                </thead>
-                <tbody class="divide-y divide-gray-100">
-                  <tr v-for="item in attendanceImportPreview" :key="item.enrollment_id">
-                    <td class="py-2 px-3 font-mono text-[#0067AC] whitespace-nowrap">{{ item.nik }}</td>
-                    <td class="py-2 px-3 font-bold text-gray-900 whitespace-nowrap">{{ item.name }}</td>
-                    <td class="py-2 px-3 text-center whitespace-nowrap">
-                      <span
-                        class="px-2 py-0.5 rounded-full text-[10px] font-bold"
-                        :class="item.status === 'HADIR' ? 'bg-emerald-100 text-emerald-800' : item.status === 'IZIN' ? 'bg-amber-100 text-amber-800' : item.status === 'SAKIT' ? 'bg-blue-100 text-blue-800' : 'bg-rose-100 text-rose-800'"
-                      >
-                        {{ item.status }}
-                      </span>
-                    </td>
-                    <td class="py-2 px-3 font-mono text-gray-600 whitespace-nowrap">{{ item.check_in_time || '-' }}</td>
-                    <td class="py-2 px-3 text-gray-600">{{ item.notes || '-' }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <div v-if="attendanceImportUnmatched.length > 0" class="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-[11px] text-amber-900 space-y-1">
-              <p class="font-bold">{{ $l('Unmatched / Invalid Rows (will be skipped):', 'Baris Tidak Cocok / Tidak Valid (akan dilewati):') }}</p>
-              <ul class="list-disc pl-4 space-y-0.5">
-                <li v-for="(u, i) in attendanceImportUnmatched.slice(0, 5)" :key="i">
-                  {{ $l('Row', 'Baris') }} {{ u.row }}: {{ u.nik }} — {{ u.name }}
-                </li>
-              </ul>
-            </div>
-          </div>
-
-          <div class="flex items-center justify-end gap-2 pt-3 border-t border-gray-100 shrink-0">
-            <button
-              type="button"
-              @click="showAttendanceImportModal = false"
-              class="px-4 py-2 rounded-full border border-gray-200 text-xs font-bold text-gray-600 hover:bg-gray-50 cursor-pointer"
-            >
-              {{ $t('common.cancel') }}
-            </button>
-            <button
-              type="button"
-              :disabled="attendanceImportPreview.length === 0 || isSavingAttendance"
-              @click="applyAttendanceImport"
-              class="px-5 py-2 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-bold transition cursor-pointer disabled:opacity-40 flex items-center gap-1.5"
-            >
-              <Save class="w-3.5 h-3.5" />
-              <span>{{ isSavingAttendance ? $l('Saving...', 'Menyimpan...') : $l('Apply & Save Attendance', 'Terapkan & Simpan Presensi') }}</span>
-            </button>
-          </div>
         </div>
       </div>
 
@@ -2579,7 +2264,7 @@ onMounted(() => {
                       v-if="isPegawaiEnrolledInDetail(k)"
                       class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-600 border border-gray-200"
                     >
-                      {{ $l('Already Enrolled', 'Sudah Terdaftar') }}
+                      {{ getOtherBatchForPegawai(k) ? `${$l('In:', 'Di:')} ${getOtherBatchForPegawai(k)}` : $l('Already Enrolled', 'Sudah Terdaftar') }}
                     </span>
                     <span
                       v-else

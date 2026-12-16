@@ -140,7 +140,10 @@ const karyawanForm = ref({
   golongan: 'Officer',
   st_kerja: 'AKTIF',
   tgl_masuk: new Date().toISOString().split('T')[0],
-  target_jam_pelatihan: 20
+  target_jam_pelatihan: 20,
+  bank_name: '',
+  account_number: '',
+  account_name: ''
 })
 
 // RBAC Matrix State
@@ -487,7 +490,10 @@ function openCreateKaryawanModal() {
     golongan: 'Officer',
     st_kerja: 'AKTIF',
     tgl_masuk: new Date().toISOString().split('T')[0],
-    target_jam_pelatihan: 20
+    target_jam_pelatihan: 20,
+    bank_name: '',
+    account_number: '',
+    account_name: ''
   }
   showKaryawanModal.value = true
 }
@@ -507,7 +513,10 @@ function openEditKaryawanModal(k) {
     golongan: k.golongan || 'Officer',
     st_kerja: k.st_kerja || 'AKTIF',
     tgl_masuk: k.tgl_masuk ? k.tgl_masuk.split('T')[0] : '',
-    target_jam_pelatihan: k.target_jam_pelatihan || 20
+    target_jam_pelatihan: k.target_jam_pelatihan || 20,
+    bank_name: k.bank_name || '',
+    account_number: k.account_number || '',
+    account_name: k.account_name || ''
   }
   showKaryawanModal.value = true
 }
@@ -1586,6 +1595,42 @@ onMounted(async () => {
                 placeholder="20"
                 class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
               />
+            </div>
+          </div>
+
+          <!-- Rekening Bank Karyawan (Auto-fill Reimbursement) -->
+          <div class="p-3 bg-sky-50/70 border border-sky-200 rounded-xl space-y-2">
+            <div class="text-[11px] font-bold text-[#0067AC] uppercase tracking-wider">
+              {{ l('Bank Account (Auto-fill Reimbursement)', 'Rekening Bank Karyawan (Auto-fill Klaim / Pembayaran)') }}
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label class="font-bold text-gray-700 block mb-1">{{ l('Bank Name', 'Nama Bank') }}</label>
+                <input
+                  v-model="karyawanForm.bank_name"
+                  type="text"
+                  placeholder="Bank BWS / Mandiri"
+                  class="w-full bg-white rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label class="font-bold text-gray-700 block mb-1">{{ l('Account Number', 'No. Rekening') }}</label>
+                <input
+                  v-model="karyawanForm.account_number"
+                  type="text"
+                  placeholder="1001-2002-3003"
+                  class="w-full bg-white rounded-xl px-3 py-2 border border-gray-200 font-mono focus:border-[#0067AC] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label class="font-bold text-gray-700 block mb-1">{{ l('Account Name', 'Nama Rekening') }}</label>
+                <input
+                  v-model="karyawanForm.account_name"
+                  type="text"
+                  placeholder="Nama Pemilik Rekening"
+                  class="w-full bg-white rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:outline-none"
+                />
+              </div>
             </div>
           </div>
 

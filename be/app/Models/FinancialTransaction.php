@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class FinancialTransaction extends Model
 {
@@ -21,6 +22,9 @@ class FinancialTransaction extends Model
         'maker_id',
         'checker_id',
         'status',
+        'current_step_order',
+        'approval_status_badge',
+        'submitted_at',
         'checker_notes',
         'receipt_attachment_url',
         'receipt_file_path',
@@ -33,8 +37,10 @@ class FinancialTransaction extends Model
 
     protected $casts = [
         'amount' => 'decimal:2',
+        'current_step_order' => 'integer',
         'items' => 'array',
         'claim_lines' => 'array',
+        'submitted_at' => 'datetime',
         'approved_at' => 'datetime',
         'disbursed_at' => 'datetime',
     ];
@@ -67,5 +73,12 @@ class FinancialTransaction extends Model
     public function tnaProposal(): BelongsTo
     {
         return $this->belongsTo(TnaProposal::class);
+    }
+
+    public function approvalHistories(): HasMany
+    {
+        return $this->hasMany(ApprovalHistory::class, 'record_id')
+            ->where('module_code', 'transaction')
+            ->orderBy('id');
     }
 }

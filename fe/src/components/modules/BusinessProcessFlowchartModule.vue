@@ -22,6 +22,7 @@ import {
 } from 'lucide-vue-next'
 
 const { l } = useI18n()
+const baseUrl = import.meta.env.BASE_URL || '/'
 
 function handlePrint() {
   // Cetak langsung HANYA bagan flowchart (tanpa menu aplikasi / navbar / sidebar)
@@ -39,7 +40,7 @@ function handlePrint() {
   iframe.style.height = '0'
   iframe.style.border = '0'
   iframe.style.opacity = '0'
-  iframe.src = '/bagan_flowchart_landscape.html'
+  iframe.src = `${baseUrl}bagan_flowchart_landscape.html`
   document.body.appendChild(iframe)
 
   iframe.onload = () => {
@@ -49,7 +50,7 @@ function handlePrint() {
         iframe.contentWindow.print()
       } catch (e) {
         // Fallback jika iframe print terblokir oleh browser
-        window.open('/bagan_flowchart_landscape.html', '_blank')
+        window.open(`${baseUrl}bagan_flowchart_landscape.html`, '_blank')
       }
       setTimeout(() => {
         try {
@@ -63,7 +64,7 @@ function handlePrint() {
 }
 
 function openStandalone() {
-  window.open('/bagan_flowchart_landscape.html', '_blank')
+  window.open(`${baseUrl}bagan_flowchart_landscape.html`, '_blank')
 }
 </script>
 

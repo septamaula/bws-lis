@@ -23,37 +23,55 @@ const props = defineProps({
 
 const emit = defineEmits(['view-certificate'])
 
-// Generate certification database from passed participants
+// Generate certification database strictly from passed / certified participants in DB
 const certificationData = computed(() => {
-  return props.enrollments.filter(e => e.completion_status === 'PASSED').map((e, index) => {
-    const certTypes = [
-      l('Risk Management Certification (SMR) Level 2', 'Sertifikasi Manajemen Risiko (SMR) Tingkat 2'),
-      l('General Banking Certification (GBS) Level 1', 'Sertifikasi Perbankan Umum (GBS) Tingkat 1'),
-      l('Anti-Money Laundering & Counter-Terrorism Financing (AML/CFT)', 'Anti Pencucian Uang & Pencegahan Pendanaan Terorisme (APU-PPT)'),
-      l('Banking Compliance Certification', 'Sertifikasi Kepatuhan Perbankan'),
-      l('Commercial Credit Analyst Certification (LSPP)', 'Sertifikasi Analis Kredit Komersial (LSPP)')
-    ]
-    const certName = certTypes[index % certTypes.length]
-    const certNumber = e.certificate_id || `BWS-CERT-2026-${String(index + 1).padStart(4, '0')}`
-    const issuedDate = '2026-04-15'
-    const expiryDate = '2029-04-15'
+  return props.enrollments
+    .filter(e => e.completion_status === 'PASSED' || Boolean(e.certificate_number))
+    .map(e => {
+      const issuedRaw = e.certificate_issued_at || e.updated_at || e.created_at || ''
+      const issuedDate = issuedRaw ? String(issuedRaw).substring(0, 10) : '-'
+      let expiryDate = '-'
+      if (issuedDate !== '-') {
+        const d = new Date(`${issuedDate}T00:00:00`)
+        if (!Number.isNaN(d.getTime())) {
+          d.setFullYear(d.getFullYear() + 3)
+          expiryDate = d.toISOString().substring(0, 10)
+        }
+      }
 
-    return {
-      id: e.id,
-      certNumber: certNumber,
-      employeeName: e.user?.name || l(`Employee ${index + 1}`, `Pegawai ${index + 1}`),
-      nik: e.user?.nik || `NIK-${1000 + index}`,
-      department: e.user?.department || l('Main Branch Office', 'Kantor Cabang Utama'),
-      certificationName: certName,
-      issuedDate: issuedDate,
-      expiryDate: expiryDate,
-      status: 'ACTIVE',
-      qrHash: `SHA256-${e.id}BWS99`
-    }
-  })
+      return {
+        id: e.id,
+        certNumber: e.certificate_number || e.participant_code || `CERT-${e.id}`,
+        employeeName: e.participant_name || e.user?.name || '-',
+        nik: e.nik || e.user?.nik || '-',
+        department: e.department || e.user?.department || '-',
+        certificationName: e.training_class?.program?.title || e.training_class?.batch_name || '-',
+        issuedDate,
+        expiryDate,
+        status: 'ACTIVE',
+        qrHash: `BWS-VER-${e.id}`
+      }
+    })
 })
 
 const activeCount = computed(() => certificationData.value.length)
+
+const complianceRate = computed(() => {
+  const mandatory = props.enrollments.filter(e => Boolean(e.training_class?.program?.is_mandatory))
+  if (!mandatory.length) return props.enrollments.length ? Math.round((activeCount.value / props.enrollments.length) * 1000) / 10 : 0
+  const passed = mandatory.filter(e => e.completion_status === 'PASSED').length
+  return Math.round((passed / mandatory.length) * 1000) / 10
+})
+
+const expiringSoonCount = computed(() => {
+  const now = Date.now()
+  const ninetyDaysMs = 90 * 86400000
+  return certificationData.value.filter(c => {
+    if (!c.expiryDate || c.expiryDate === '-') return false
+    const exp = new Date(`${c.expiryDate}T00:00:00`).getTime()
+    return !Number.isNaN(exp) && exp >= now && exp - now <= ninetyDaysMs
+  }).length
+})
 
 const certColumns = computed(() => [
   { key: 'certNumber', label: l('Certificate / License No.', 'Nomor Sertifikat / Lisensi'), sortable: true },
@@ -87,7 +105,7 @@ const certColumns = computed(() => [
         </div>
         <div>
           <p class="text-[11px] text-gray-400 font-medium">{{ $l('SMR License Compliance', 'Kepatuhan Lisensi SMR') }}</p>
-          <p class="text-xl font-extrabold text-[#0067AC]">98.2% {{ $l('Compliant', 'Sesuai') }}</p>
+          <p class="text-xl font-extrabold text-[#0067AC]">{{ complianceRate }}% {{ $l('Compliant', 'Sesuai') }}</p>
         </div>
       </div>
 
@@ -97,7 +115,7 @@ const certColumns = computed(() => [
         </div>
         <div>
           <p class="text-[11px] text-gray-400 font-medium">{{ $l('Expiring < 90 Days', 'Kedaluwarsa < 90 Hari') }}</p>
-          <p class="text-xl font-extrabold text-amber-600">3 {{ $l('Licenses', 'Lisensi') }}</p>
+          <p class="text-xl font-extrabold text-amber-600">{{ expiringSoonCount }} {{ $l('Licenses', 'Lisensi') }}</p>
         </div>
       </div>
 

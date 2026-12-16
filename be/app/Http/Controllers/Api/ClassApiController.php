@@ -17,11 +17,16 @@ use App\Models\User;
 use App\Services\CompetencyAggregationService;
 use App\Services\ParticipantScoringService;
 use App\Services\ProgramBudgetSyncService;
+use App\Services\ProgramMaterialSyncService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class ClassApiController extends Controller
 {
@@ -29,6 +34,7 @@ class ClassApiController extends Controller
         private readonly ParticipantScoringService $scoring,
         private readonly CompetencyAggregationService $competencySync,
         private readonly ProgramBudgetSyncService $budgetSync,
+        private readonly ProgramMaterialSyncService $materialSync,
     ) {}
 
     /**
@@ -123,12 +129,27 @@ class ClassApiController extends Controller
             'enrollments.evaluation',
         ])->findOrFail($id);
 
-        // Fetch program nominated participants that are not yet enrolled in this class
+        // Fetch program nominated participants that are not yet enrolled in this class or another batch of the same program
         $enrolledNiks = $class->enrollments->pluck('nik')->filter()->toArray();
+
+        // For BATCH programs, prevent cross-batch duplicates; for OPEN_FOR_ALL, participants are unlocked across classes.
+        $isOpenForAllProgram = (bool) ($class->program && $class->program->isOpenForAll());
+        $otherBatchEnrollments = ($class->program_id && ! $isOpenForAllProgram)
+            ? ClassEnrollment::with([
+                'trainingClass:id,program_id,batch_name,class_code',
+                'attendances.session:id,session_number,day,training_material_id,session_name,topic,session_date',
+                'evaluation:id,class_enrollment_id',
+            ])
+                ->whereHas('trainingClass', fn ($q) => $q->where('program_id', $class->program_id)->where('id', '!=', $class->id))
+                ->get(['id', 'training_class_id', 'nik', 'participant_name', 'user_id', 'department', 'position', 'pre_test_score', 'post_test_score', 'final_score', 'certificate_number'])
+            : collect();
+
+        $otherEnrolledNiks = $otherBatchEnrollments->pluck('nik')->filter()->toArray();
+        $excludedNominationNiks = array_values(array_unique(array_merge($enrolledNiks, $otherEnrolledNiks)));
 
         $availableProgramParticipants = $class->program_id
             ? ProgramParticipant::where('training_program_id', $class->program_id)
-                ->whereNotIn('nik', $enrolledNiks)
+                ->whereNotIn('nik', $excludedNominationNiks)
                 ->get()
             : collect();
 
@@ -195,6 +216,29 @@ class ClassApiController extends Controller
                 'avg_overall_rating' => $avgOverallRating !== null ? round((float) $avgOverallRating, 2) : null,
             ],
             'available_program_participants' => $availableProgramParticipants,
+            'other_batch_enrollments' => $otherBatchEnrollments->map(fn ($e) => [
+                'id' => $e->id,
+                'training_class_id' => $e->training_class_id,
+                'nik' => $e->nik,
+                'participant_name' => $e->participant_name,
+                'user_id' => $e->user_id,
+                'department' => $e->department,
+                'position' => $e->position,
+                'batch_name' => $e->trainingClass?->batch_name,
+                'class_code' => $e->trainingClass?->class_code,
+                'has_scores_or_cert' => $e->pre_test_score !== null
+                    || $e->post_test_score !== null
+                    || $e->final_score !== null
+                    || ! empty($e->certificate_number)
+                    || $e->evaluation !== null,
+                'recorded_sessions' => $e->attendances->map(fn ($a) => [
+                    'session_number' => (int) ($a->session?->session_number ?? 1),
+                    'day' => (int) ($a->session?->day ?? 1),
+                    'training_material_id' => $a->session?->training_material_id,
+                    'topic' => $a->session?->topic ?: ($a->session?->session_name ?? 'Sesi '.($a->session?->session_number ?? 1)),
+                    'status' => $a->status,
+                ])->values(),
+            ])->values(),
         ]);
     }
 
@@ -238,12 +282,6 @@ class ClassApiController extends Controller
 
         $program = TrainingProgram::findOrFail($validated['program_id']);
 
-        if ($program->isOpenForAll() && TrainingClass::where('program_id', $program->id)->exists()) {
-            return response()->json([
-                'message' => 'Program bertipe Open for All hanya diperbolehkan memiliki 1 kelas tunggal.',
-            ], 422);
-        }
-
         $isUnlimited = $program->isOpenForAll() || $request->boolean('is_unlimited', false);
         if (! $isUnlimited && empty($validated['max_quota'])) {
             return response()->json([
@@ -252,6 +290,11 @@ class ClassApiController extends Controller
         }
         $maxQuota = $isUnlimited ? null : (int) $validated['max_quota'];
 
+        $this->validateClassDatesWithinProgram($program, $validated['start_date'], $validated['end_date']);
+
+        if (! $program->isOpenForAll() && ! empty($validated['enrolled_participants']) && is_array($validated['enrolled_participants'])) {
+            $this->assertNoDuplicateProgramEnrollments($program->id, $validated['enrolled_participants']);
+        }
         // Class Code: use provided or auto generate
         if (! empty($validated['class_code'])) {
             $classCode = $validated['class_code'];
@@ -259,10 +302,14 @@ class ClassApiController extends Controller
             $existingClassesCount = TrainingClass::where('program_id', $program->id)->count();
             $batchNumber = $existingClassesCount + 1;
             $progCodeClean = preg_replace('/[^A-Za-z0-9]/', '', $program->program_code);
-            $suffix = $program->isOpenForAll() ? 'ALL' : 'B'.$batchNumber;
+            $suffix = $program->isOpenForAll()
+                ? ($batchNumber === 1 ? 'ALL' : 'C'.$batchNumber)
+                : 'B'.$batchNumber;
             $classCode = 'CLS-'.date('Y').'-'.substr($progCodeClean, -6).'-'.$suffix;
             while (TrainingClass::where('class_code', $classCode)->exists()) {
-                $classCode = 'CLS-'.date('Y').'-'.substr($progCodeClean, -6).'-B'.(++$batchNumber);
+                $batchNumber++;
+                $nextSuffix = $program->isOpenForAll() ? 'C'.$batchNumber : 'B'.$batchNumber;
+                $classCode = 'CLS-'.date('Y').'-'.substr($progCodeClean, -6).'-'.$nextSuffix;
             }
         }
 
@@ -324,24 +371,31 @@ class ClassApiController extends Controller
             'is_attendance_open' => true,
         ]);
 
-        // Create Sessions only if explicitly provided
+        // Create Sessions from submitted payload, or inherit from parent Program materials
         if (! empty($validated['sessions']) && is_array($validated['sessions'])) {
             foreach ($validated['sessions'] as $idx => $s) {
+                $moduleLoc = ! empty($s['location_or_url']) ? trim((string) $s['location_or_url']) : null;
                 ClassSession::create([
                     'training_class_id' => $class->id,
                     'training_material_id' => $s['training_material_id'] ?? null,
+                    'material_code' => $s['material_code'] ?? ('MAT-'.str_pad((string) ($idx + 1), 3, '0', STR_PAD_LEFT)),
                     'session_number' => $idx + 1,
                     'session_name' => $s['session_name'] ?? ($s['topic'] ?? 'Sesi '.($idx + 1)),
                     'session_date' => $s['session_date'] ?? $class->start_date,
                     'start_time' => $s['start_time'] ?? '08:30',
                     'end_time' => $s['end_time'] ?? '16:30',
+                    'duration_hours' => isset($s['duration_hours']) ? (float) $s['duration_hours'] : 2,
                     'topic' => $s['topic'] ?? null,
                     'day' => ! empty($s['day']) ? (int) $s['day'] : null,
                     'trainer_name' => $s['trainer_name'] ?? $class->trainer_name,
-                    'location_or_url' => $s['location_or_url'] ?? $class->location_or_url,
+                    'location_or_url' => $moduleLoc ?? $class->location_or_url,
+                    'material_file_name' => $s['material_file_name'] ?? ($this->materialSync->isModuleLocation($moduleLoc) ? basename($moduleLoc) : null),
                 ]);
             }
-            $this->syncFacilitatorsToProgram($class, $validated['sessions']);
+            $this->materialSync->syncFromClass($class, $validated['sessions']);
+        } elseif (! empty($program->materials) && is_array($program->materials)) {
+            $normalized = $this->materialSync->normalizeProgramMaterials($program->materials);
+            $this->materialSync->syncClassSessionsToMaterials($class, $normalized);
         }
 
         // Enroll Initial Participants
@@ -349,6 +403,7 @@ class ClassApiController extends Controller
         if (! empty($validated['enrolled_participants']) && is_array($validated['enrolled_participants'])) {
             foreach ($validated['enrolled_participants'] as $p) {
                 ClassEnrollment::create([
+                    'participant_code' => $p['participant_code'] ?? $this->scoring->generateParticipantCode(),
                     'training_class_id' => $class->id,
                     'user_id' => $p['user_id'] ?? null,
                     'nik' => $p['nik'] ?? null,
@@ -431,58 +486,126 @@ class ClassApiController extends Controller
             }
         }
 
-        $parentProgram = $class->program;
-        if (($parentProgram && $parentProgram->isOpenForAll()) || $request->boolean('is_unlimited', false)) {
+        $targetProgram = isset($validated['program_id'])
+            ? TrainingProgram::findOrFail($validated['program_id'])
+            : $class->program;
+        $effectiveStart = $validated['start_date'] ?? $class->start_date?->toDateString();
+        $effectiveEnd = $validated['end_date'] ?? $class->end_date?->toDateString();
+        if ($targetProgram && $effectiveStart && $effectiveEnd) {
+            $this->validateClassDatesWithinProgram($targetProgram, $effectiveStart, $effectiveEnd);
+        }
+
+        if ($targetProgram && isset($validated['enrolled_participants']) && is_array($validated['enrolled_participants'])) {
+            $this->assertNoDuplicateProgramEnrollments($targetProgram->id, $validated['enrolled_participants'], $class->id);
+        }
+
+        if (($targetProgram && $targetProgram->isOpenForAll()) || $request->boolean('is_unlimited', false)) {
             $validated['is_unlimited'] = true;
             $validated['max_quota'] = null;
         }
 
         $class->update($validated);
 
-        // Update sessions if explicitly provided
+        // Sync sessions in-place when possible so attendance foreign keys (class_session_id) are preserved
         if (isset($validated['sessions']) && is_array($validated['sessions'])) {
-            $class->sessions()->delete();
+            $existingSessions = $class->sessions()->orderBy('session_number')->get()->values();
+            $keptSessionIds = [];
             foreach ($validated['sessions'] as $idx => $s) {
-                ClassSession::create([
-                    'training_class_id' => $class->id,
+                $moduleLoc = ! empty($s['location_or_url']) ? trim((string) $s['location_or_url']) : null;
+                $payloadSession = [
                     'training_material_id' => $s['training_material_id'] ?? null,
+                    'material_code' => $s['material_code'] ?? ('MAT-'.str_pad((string) ($idx + 1), 3, '0', STR_PAD_LEFT)),
                     'session_number' => $idx + 1,
                     'session_name' => $s['session_name'] ?? ($s['topic'] ?? 'Sesi '.($idx + 1)),
                     'session_date' => $s['session_date'] ?? $class->start_date,
                     'start_time' => $s['start_time'] ?? '08:30',
                     'end_time' => $s['end_time'] ?? '16:30',
+                    'duration_hours' => isset($s['duration_hours']) ? (float) $s['duration_hours'] : 2,
                     'topic' => $s['topic'] ?? null,
                     'day' => ! empty($s['day']) ? (int) $s['day'] : null,
                     'trainer_name' => $s['trainer_name'] ?? $class->trainer_name,
-                    'location_or_url' => $s['location_or_url'] ?? $class->location_or_url,
-                ]);
+                    'location_or_url' => $moduleLoc ?? $class->location_or_url,
+                    'material_file_name' => $s['material_file_name'] ?? ($this->materialSync->isModuleLocation($moduleLoc) ? basename($moduleLoc) : null),
+                ];
+                $existingSess = ! empty($s['id'])
+                    ? $existingSessions->firstWhere('id', (int) $s['id'])
+                    : $existingSessions->get($idx);
+                if ($existingSess) {
+                    $existingSess->update($payloadSession);
+                    $keptSessionIds[] = $existingSess->id;
+                } else {
+                    $createdSess = ClassSession::create(array_merge(['training_class_id' => $class->id], $payloadSession));
+                    $keptSessionIds[] = $createdSess->id;
+                }
             }
-            $this->syncFacilitatorsToProgram($class, $validated['sessions']);
+            if (empty($keptSessionIds)) {
+                $class->sessions()->delete();
+            } else {
+                $class->sessions()->whereNotIn('id', $keptSessionIds)->delete();
+            }
+            $this->materialSync->syncFromClass($class, $validated['sessions']);
         }
 
-        // Update enrolled participants if provided
+        // Sync enrolled participants in-place so existing attendances, scores, and employee budgets are preserved
         if (isset($validated['enrolled_participants']) && is_array($validated['enrolled_participants'])) {
-            $class->enrollments()->delete();
-            $enrolledCount = 0;
+            $existingEnrollments = $class->enrollments()->get();
+            $keptEnrollmentIds = [];
             foreach ($validated['enrolled_participants'] as $p) {
-                ClassEnrollment::create([
-                    'participant_code' => $p['participant_code'] ?? $this->scoring->generateParticipantCode(),
-                    'training_class_id' => $class->id,
-                    'user_id' => $p['user_id'] ?? null,
-                    'nik' => $p['nik'] ?? null,
-                    'participant_name' => $p['name'] ?? $p['participant_name'] ?? 'Peserta BWS',
-                    'department' => $p['department'] ?? 'Operations',
-                    'branch' => $p['branch'] ?? 'Kantor Pusat',
-                    'position' => $p['position'] ?? 'Staff',
-                    'attendance_status' => 'REGISTERED',
-                    'completion_status' => 'NOT_STARTED',
-                    'attendance_percentage' => 0,
-                    'invitation_point' => 1,
-                    'point_add' => 0,
-                ]);
-                $enrolledCount++;
+                $pNik = ! empty($p['nik']) ? strtolower(trim((string) $p['nik'])) : null;
+                $pName = strtolower(trim((string) ($p['name'] ?? $p['participant_name'] ?? '')));
+
+                $existingEnr = $existingEnrollments->first(function ($e) use ($p, $pNik, $pName, $keptEnrollmentIds) {
+                    if (in_array($e->id, $keptEnrollmentIds, true)) {
+                        return false;
+                    }
+                    if (! empty($p['id']) && (int) $e->id === (int) $p['id']) {
+                        return true;
+                    }
+                    if ($pNik && $e->nik && strtolower(trim((string) $e->nik)) === $pNik) {
+                        return true;
+                    }
+                    return $pName !== '' && $e->participant_name && strtolower(trim((string) $e->participant_name)) === $pName;
+                });
+
+                if ($existingEnr) {
+                    $existingEnr->update([
+                        'user_id' => $p['user_id'] ?? $existingEnr->user_id,
+                        'nik' => $p['nik'] ?? $existingEnr->nik,
+                        'participant_name' => $p['name'] ?? $p['participant_name'] ?? $existingEnr->participant_name,
+                        'department' => $p['department'] ?? $existingEnr->department,
+                        'branch' => $p['branch'] ?? $existingEnr->branch,
+                        'position' => $p['position'] ?? $existingEnr->position,
+                    ]);
+                    $keptEnrollmentIds[] = $existingEnr->id;
+                } else {
+                    $createdEnr = ClassEnrollment::create([
+                        'participant_code' => $p['participant_code'] ?? $this->scoring->generateParticipantCode(),
+                        'training_class_id' => $class->id,
+                        'user_id' => $p['user_id'] ?? null,
+                        'nik' => $p['nik'] ?? null,
+                        'participant_name' => $p['name'] ?? $p['participant_name'] ?? 'Peserta BWS',
+                        'department' => $p['department'] ?? 'Operations',
+                        'branch' => $p['branch'] ?? 'Kantor Pusat',
+                        'position' => $p['position'] ?? 'Staff',
+                        'attendance_status' => 'REGISTERED',
+                        'completion_status' => 'NOT_STARTED',
+                        'attendance_percentage' => 0,
+                        'invitation_point' => 1,
+                        'point_add' => 0,
+                    ]);
+                    $keptEnrollmentIds[] = $createdEnr->id;
+                }
             }
-            $class->update(['enrolled_count' => $enrolledCount]);
+
+            $removedEnrollments = $existingEnrollments->whereNotIn('id', $keptEnrollmentIds);
+            foreach ($removedEnrollments as $rem) {
+                $rem->attendances()->delete();
+                $rem->evaluation()->delete();
+                ProgramEmployeeBudget::where('class_enrollment_id', $rem->id)->delete();
+                $rem->delete();
+            }
+
+            $class->update(['enrolled_count' => $class->enrollments()->count()]);
         }
 
         AuditLog::record('UPDATE_TRAINING_CLASS', $class, $oldClass, $class->fresh()->toArray());
@@ -531,8 +654,11 @@ class ClassApiController extends Controller
 
         $file = $request->file('file');
         $fileName = $file->getClientOriginalName();
+        $ext = strtolower($file->getClientOriginalExtension());
+        $safeBase = Str::slug(pathinfo($fileName, PATHINFO_FILENAME)) ?: 'attachment';
+        $storedName = date('YmdHis').'_'.Str::lower(Str::random(6)).'_'.$safeBase.($ext ? '.'.$ext : '');
         $subfolder = $request->input('type') === 'photo' ? 'attachments/classes/photos' : 'attachments/classes/docs';
-        $path = $file->store($subfolder, 'public');
+        $path = $file->storeAs($subfolder, $storedName, 'public');
 
         return response()->json([
             'message' => 'File berhasil diunggah.',
@@ -540,6 +666,36 @@ class ClassApiController extends Controller
             'file_path' => $path,
             'file_size' => $file->getSize(),
         ]);
+    }
+
+    /**
+     * Download a previously uploaded class attachment (material, supporting document, or photo).
+     */
+    public function downloadAttachment(Request $request): BinaryFileResponse|JsonResponse
+    {
+        $request->validate([
+            'path' => 'required|string|max:500',
+            'name' => 'nullable|string|max:255',
+        ]);
+
+        $rawPath = ltrim(str_replace('\\', '/', (string) $request->query('path')), '/');
+        if (str_starts_with($rawPath, 'storage/')) {
+            $rawPath = substr($rawPath, strlen('storage/'));
+        }
+
+        if (! str_starts_with($rawPath, 'attachments/classes/') || str_contains($rawPath, '..')) {
+            return response()->json(['message' => 'Path file lampiran tidak valid.'], 422);
+        }
+
+        if (! Storage::disk('public')->exists($rawPath)) {
+            return response()->json(['message' => 'File lampiran tidak ditemukan di server.'], 404);
+        }
+
+        $requestedName = trim((string) $request->query('name', ''));
+        $fallbackBase = basename($rawPath);
+        $downloadName = $requestedName !== '' ? basename($requestedName) : $fallbackBase;
+
+        return response()->download(Storage::disk('public')->path($rawPath), $downloadName);
     }
 
     /**
@@ -597,6 +753,10 @@ class ClassApiController extends Controller
             'participants.*.position' => 'nullable|string',
             'participants.*.user_id' => 'nullable|exists:users,id',
         ]);
+
+        if ($class->program_id) {
+            $this->assertNoDuplicateProgramEnrollments($class->program_id, $request->participants, $class->id);
+        }
 
         $added = DB::transaction(function () use ($request, $class) {
             $existingUserIds = ClassEnrollment::where('training_class_id', $class->id)
@@ -738,6 +898,8 @@ class ClassApiController extends Controller
 
     /**
      * Record / Update attendance per session.
+     * Supports auto-transferring an enrolled employee from another batch of the same program
+     * when they attend this batch instead.
      */
     public function saveAttendance(Request $request, int $id): JsonResponse
     {
@@ -746,7 +908,9 @@ class ClassApiController extends Controller
         $validated = $request->validate([
             'session_id' => 'nullable|exists:class_sessions,id',
             'attendances' => 'required|array|min:1',
-            'attendances.*.enrollment_id' => 'required|exists:class_enrollments,id',
+            'attendances.*.enrollment_id' => 'nullable|integer|exists:class_enrollments,id',
+            'attendances.*.nik' => 'nullable|string|max:60',
+            'attendances.*.name' => 'nullable|string|max:150',
             'attendances.*.status' => 'required|in:HADIR,IZIN,SAKIT,ALPA',
             'attendances.*.check_in_time' => 'nullable|string',
             'attendances.*.notes' => 'nullable|string',
@@ -759,50 +923,84 @@ class ClassApiController extends Controller
         $user = $request->user();
 
         $savedCount = 0;
-        foreach ($validated['attendances'] as $att) {
-            $enrollment = ClassEnrollment::findOrFail($att['enrollment_id']);
+        $transferredParticipants = [];
 
-            ClassAttendance::updateOrCreate(
-                [
-                    'training_class_id' => $class->id,
-                    'class_session_id' => $session?->id,
-                    'class_enrollment_id' => $enrollment->id,
-                ],
-                [
-                    'user_id' => $enrollment->user_id,
-                    'attendance_date' => $attendanceDate,
-                    'status' => $att['status'],
-                    'check_in_time' => $att['check_in_time'] ?? ($att['status'] === 'HADIR' ? date('H:i').' WIB' : null),
-                    'notes' => $att['notes'] ?? null,
-                    'recorded_by' => $user->id,
-                ]
-            );
-            $savedCount++;
-        }
+        DB::transaction(function () use ($class, $validated, $session, $attendanceDate, $user, &$savedCount, &$transferredParticipants) {
+            foreach ($validated['attendances'] as $att) {
+                $enrollment = $this->resolveEnrollmentForAttendance($class, $att);
+                if (! $enrollment) {
+                    $ident = trim((string) ($att['nik'] ?? $att['name'] ?? $att['enrollment_id'] ?? 'Peserta'));
+                    throw ValidationException::withMessages([
+                        'attendances' => ["Peserta '{$ident}' tidak ditemukan pada program pelatihan ini."],
+                    ]);
+                }
 
-        // Recalculate attendance_percentage for all enrollments in this class
-        $totalSessions = $class->sessions()->count();
-        foreach ($class->enrollments as $enrollment) {
-            if ($totalSessions > 0) {
-                $hadir = ClassAttendance::where('class_enrollment_id', $enrollment->id)
-                    ->where('status', 'HADIR')
-                    ->count();
-                $pct = round(($hadir / $totalSessions) * 100, 1);
-            } else {
-                $latestAtt = ClassAttendance::where('class_enrollment_id', $enrollment->id)
-                    ->latest('id')
-                    ->first();
-                $pct = ($latestAtt && $latestAtt->status === 'HADIR') ? 100.0 : 0.0;
-                $hadir = ($latestAtt && $latestAtt->status === 'HADIR') ? 1 : 0;
+                if ((int) $enrollment->training_class_id !== (int) $class->id) {
+                    $transferredParticipants[] = $this->transferEnrollmentToClass($enrollment, $class, $session, $user?->id);
+                    $enrollment->refresh();
+                }
+
+                ClassAttendance::updateOrCreate(
+                    [
+                        'training_class_id' => $class->id,
+                        'class_session_id' => $session?->id,
+                        'class_enrollment_id' => $enrollment->id,
+                    ],
+                    [
+                        'user_id' => $enrollment->user_id,
+                        'attendance_date' => $attendanceDate,
+                        'status' => $att['status'],
+                        'check_in_time' => $att['check_in_time'] ?? ($att['status'] === 'HADIR' ? date('H:i').' WIB' : null),
+                        'notes' => $att['notes'] ?? null,
+                        'recorded_by' => $user->id,
+                    ]
+                );
+                $savedCount++;
             }
-            $enrollment->update([
-                'attendance_percentage' => $pct,
-                'attendance_status' => $pct >= 80 ? 'PRESENT' : ($hadir > 0 ? 'PERMISSION' : 'ABSENT'),
-                'attendance_remark' => $pct >= 80 ? 'Present' : ($hadir > 0 ? 'Absent - Busy' : 'Absent'),
-                'invitation_point' => 1,
-                'point_add' => $pct >= 80 ? 1 : 0,
-            ]);
-        }
+
+            // Recalculate attendance_percentage for all enrollments in this class (including newly transferred)
+            $totalSessions = $class->sessions()->count();
+            $freshEnrollments = $class->enrollments()->get();
+            foreach ($freshEnrollments as $enrollment) {
+                $attRecords = ClassAttendance::where('class_enrollment_id', $enrollment->id)
+                    ->where('training_class_id', $class->id)
+                    ->get(['status']);
+                $hadir = $attRecords->where('status', 'HADIR')->count();
+                $izin = $attRecords->where('status', 'IZIN')->count();
+                $sakit = $attRecords->where('status', 'SAKIT')->count();
+
+                if ($totalSessions > 0) {
+                    $pct = round(($hadir / $totalSessions) * 100, 1);
+                } else {
+                    $pct = $hadir > 0 ? 100.0 : 0.0;
+                }
+
+                if ($pct >= 80) {
+                    $attStatus = 'PRESENT';
+                    $attRemark = 'Present';
+                } elseif ($hadir > 0) {
+                    $attStatus = 'PRESENT';
+                    $attRemark = $totalSessions > 0 ? "Present ({$hadir}/{$totalSessions})" : 'Present';
+                } elseif ($sakit > 0) {
+                    $attStatus = 'ABSENT';
+                    $attRemark = 'Absent - Sick';
+                } elseif ($izin > 0) {
+                    $attStatus = 'PERMISSION';
+                    $attRemark = 'Absent - Busy';
+                } else {
+                    $attStatus = 'ABSENT';
+                    $attRemark = 'Absent';
+                }
+
+                $enrollment->update([
+                    'attendance_percentage' => $pct,
+                    'attendance_status' => $attStatus,
+                    'attendance_remark' => $attRemark,
+                    'invitation_point' => 1,
+                    'point_add' => $pct >= 80 ? 1 : 0,
+                ]);
+            }
+        });
 
         $label = $session ? "sesi {$session->session_name}" : "kelas {$class->class_code}";
 
@@ -810,10 +1008,20 @@ class ClassApiController extends Controller
             'class_code' => $class->class_code,
             'session_id' => $session?->id,
             'updated_count' => $savedCount,
+            'transferred_count' => count($transferredParticipants),
         ]);
 
+        $message = "Presensi {$label} berhasil disimpan ({$savedCount} peserta diperbarui).";
+        if (! empty($transferredParticipants)) {
+            $names = collect($transferredParticipants)
+                ->map(fn ($t) => "{$t['name']} (dari {$t['from_batch']})")
+                ->implode(', ');
+            $message .= ' '.count($transferredParticipants)." peserta dipindahkan otomatis ke {$class->batch_name}: {$names}.";
+        }
+
         return response()->json([
-            'message' => "Presensi {$label} berhasil disimpan ({$savedCount} peserta diperbarui).",
+            'message' => $message,
+            'transferred_participants' => $transferredParticipants,
         ]);
     }
 
@@ -1601,47 +1809,294 @@ class ClassApiController extends Controller
     }
 
     /**
-     * Sync edited facilitator names from class materials back to the parent program's materials.
-     *
-     * @param  array<int, array<string, mixed>>  $sessions
+     * Hard validation: Class start_date and end_date must fall within parent Program's Date Period.
      */
-    private function syncFacilitatorsToProgram(TrainingClass $class, array $sessions): void
+    private function validateClassDatesWithinProgram(TrainingProgram $program, string $startDate, string $endDate): void
     {
-        $program = $class->program;
-        if (! $program || ! is_array($program->materials) || empty($program->materials)) {
+        $start = Carbon::parse($startDate)->startOfDay();
+        $end = Carbon::parse($endDate)->startOfDay();
+
+        if ($end->lt($start)) {
+            throw ValidationException::withMessages([
+                'end_date' => ['Tanggal selesai kelas tidak boleh lebih awal dari tanggal mulai kelas.'],
+            ]);
+        }
+
+        $progStart = $program->start_date ? Carbon::parse($program->start_date)->startOfDay() : null;
+        $progEnd = $program->end_date ? Carbon::parse($program->end_date)->startOfDay() : null;
+
+        if (! $progStart && ! $progEnd) {
             return;
         }
 
-        $materials = $program->materials;
-        $changed = false;
+        $periodLabel = trim(
+            ($progStart ? $progStart->format('d/m/Y') : '...')
+            .' - '.
+            ($progEnd ? $progEnd->format('d/m/Y') : '...')
+        );
 
-        foreach ($materials as $idx => $pm) {
-            $matchedSession = null;
-            foreach ($sessions as $sIdx => $s) {
-                $sameId = ! empty($pm['training_material_id']) && ! empty($s['training_material_id'])
-                    && (int) $pm['training_material_id'] === (int) $s['training_material_id'];
-                $sameName = ! empty($pm['material_name']) && ! empty($s['topic'])
-                    && strcasecmp((string) $pm['material_name'], (string) $s['topic']) === 0;
-                if ($sameId || $sameName || $idx === $sIdx) {
-                    $matchedSession = $s;
-                    if ($sameId || $sameName) {
-                        break;
+        if ($progStart && $start->lt($progStart)) {
+            throw ValidationException::withMessages([
+                'start_date' => ["Tanggal mulai kelas harus masuk ke dalam Date Period program ({$periodLabel})."],
+            ]);
+        }
+
+        if ($progEnd && $end->gt($progEnd)) {
+            throw ValidationException::withMessages([
+                'end_date' => ["Tanggal selesai kelas harus masuk ke dalam Date Period program ({$periodLabel})."],
+            ]);
+        }
+    }
+
+    /**
+     * Prevent the same employee from being enrolled in multiple class batches of the same program.
+     *
+     * @param  array<int, array<string, mixed>>  $participants
+     */
+    private function assertNoDuplicateProgramEnrollments(int $programId, array $participants, ?int $excludeClassId = null): void
+    {
+        if (empty($participants)) {
+            return;
+        }
+
+        if (TrainingProgram::where('id', $programId)->value('execution_type') === 'OPEN_FOR_ALL') {
+            return;
+        }
+
+        $incomingNiks = collect($participants)
+            ->pluck('nik')
+            ->filter()
+            ->map(fn ($n) => strtolower(trim((string) $n)))
+            ->unique()
+            ->values()
+            ->all();
+
+        $incomingUserIds = collect($participants)
+            ->pluck('user_id')
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->unique()
+            ->values()
+            ->all();
+
+        if (empty($incomingNiks) && empty($incomingUserIds)) {
+            return;
+        }
+
+        $existingOther = ClassEnrollment::with('trainingClass:id,program_id,batch_name,class_code')
+            ->whereHas('trainingClass', function ($q) use ($programId, $excludeClassId) {
+                $q->where('program_id', $programId);
+                if ($excludeClassId !== null) {
+                    $q->where('id', '!=', $excludeClassId);
+                }
+            })
+            ->where(function ($q) use ($incomingNiks, $incomingUserIds) {
+                $applied = false;
+                if (! empty($incomingNiks)) {
+                    $q->whereIn(DB::raw('LOWER(nik)'), $incomingNiks);
+                    $applied = true;
+                }
+                if (! empty($incomingUserIds)) {
+                    if ($applied) {
+                        $q->orWhereIn('user_id', $incomingUserIds);
+                    } else {
+                        $q->whereIn('user_id', $incomingUserIds);
                     }
                 }
-            }
+            })
+            ->first();
 
-            if ($matchedSession && ! empty($matchedSession['trainer_name'])) {
-                $newTrainer = trim((string) $matchedSession['trainer_name']);
-                if (($pm['trainer_name'] ?? null) !== $newTrainer) {
-                    $materials[$idx]['trainer_name'] = $newTrainer;
-                    $changed = true;
+        if ($existingOther) {
+            $empName = $existingOther->participant_name ?: ($existingOther->nik ?: 'Karyawan');
+            $empNik = $existingOther->nik ? " ({$existingOther->nik})" : '';
+            $batchLabel = $existingOther->trainingClass?->batch_name ?: ($existingOther->trainingClass?->class_code ?: 'kelas lain');
+
+            throw ValidationException::withMessages([
+                'enrolled_participants' => [
+                    "Karyawan {$empName}{$empNik} sudah terdaftar di {$batchLabel} pada program yang sama.",
+                ],
+            ]);
+        }
+    }
+
+    /**
+     * Resolve an enrollment record for attendance within the target class or another batch of the same program.
+     *
+     * @param  array<string, mixed>  $att
+     */
+    private function resolveEnrollmentForAttendance(TrainingClass $targetClass, array $att): ?ClassEnrollment
+    {
+        if (! empty($att['enrollment_id'])) {
+            $byId = ClassEnrollment::with('trainingClass')->find((int) $att['enrollment_id']);
+            if ($byId) {
+                if ((int) $byId->training_class_id === (int) $targetClass->id) {
+                    return $byId;
                 }
+                if ($targetClass->program_id && (int) $byId->trainingClass?->program_id === (int) $targetClass->program_id) {
+                    return $byId;
+                }
+                throw ValidationException::withMessages([
+                    'attendances' => ['Peserta berasal dari program berbeda sehingga tidak dapat dipindahkan otomatis ke batch ini.'],
+                ]);
             }
         }
 
-        if ($changed) {
-            $program->materials = $materials;
-            $program->save();
+        $nik = ! empty($att['nik']) ? strtolower(trim((string) $att['nik'])) : '';
+        $name = ! empty($att['name']) ? strtolower(trim((string) $att['name'])) : '';
+        if ($nik === '' && $name === '') {
+            return null;
         }
+
+        // 1. Check current class first
+        $inCurrent = ClassEnrollment::with('trainingClass')
+            ->where('training_class_id', $targetClass->id)
+            ->where(function ($q) use ($nik, $name) {
+                if ($nik !== '') {
+                    $q->where(DB::raw('LOWER(nik)'), $nik);
+                }
+                if ($name !== '') {
+                    $nik !== '' ? $q->orWhere(DB::raw('LOWER(participant_name)'), $name) : $q->where(DB::raw('LOWER(participant_name)'), $name);
+                }
+            })
+            ->first();
+
+        if ($inCurrent) {
+            return $inCurrent;
+        }
+
+        // 2. Check other batches in the same program for auto-transfer
+        if (! $targetClass->program_id) {
+            return null;
+        }
+
+        return ClassEnrollment::with('trainingClass')
+            ->whereHas('trainingClass', fn ($q) => $q->where('program_id', $targetClass->program_id)->where('id', '!=', $targetClass->id))
+            ->where(function ($q) use ($nik, $name) {
+                if ($nik !== '') {
+                    $q->where(DB::raw('LOWER(nik)'), $nik);
+                }
+                if ($name !== '') {
+                    $nik !== '' ? $q->orWhere(DB::raw('LOWER(participant_name)'), $name) : $q->where(DB::raw('LOWER(participant_name)'), $name);
+                }
+            })
+            ->first();
+    }
+
+    /**
+     * Move an enrollment cleanly from its previous batch to the target batch within the same program.
+     * Rejects transfer if the employee already has scores/certificates or recorded attendance
+     * in the same or a subsequent material session on the source batch.
+     *
+     * @return array<string, mixed>
+     */
+    private function transferEnrollmentToClass(
+        ClassEnrollment $enrollment,
+        TrainingClass $targetClass,
+        ?ClassSession $targetSession = null,
+        ?int $actorUserId = null
+    ): array {
+        $sourceClass = $enrollment->trainingClass;
+        if (! $sourceClass || (int) $sourceClass->program_id !== (int) $targetClass->program_id) {
+            throw ValidationException::withMessages([
+                'attendances' => ['Tidak dapat memindahkan peserta antar program yang berbeda.'],
+            ]);
+        }
+
+        $empName = $enrollment->participant_name ?: ($enrollment->nik ?: 'Peserta');
+        $sourceBatchLabel = $sourceClass->batch_name ?: $sourceClass->class_code;
+
+        // 1. Block if employee already has exam scores, evaluation, or certificate in source batch
+        if (
+            $enrollment->pre_test_score !== null
+            || $enrollment->post_test_score !== null
+            || $enrollment->final_score !== null
+            || ! empty($enrollment->certificate_number)
+            || $enrollment->evaluation()->exists()
+        ) {
+            throw ValidationException::withMessages([
+                'attendances' => [
+                    "Peserta {$empName} sudah memiliki nilai ujian, evaluasi, atau sertifikat di {$sourceBatchLabel} sehingga tidak dapat dipindahkan otomatis ke batch ini.",
+                ],
+            ]);
+        }
+
+        // 2. Check existing attendance records in source batch against target material session
+        $sourceAttendances = ClassAttendance::with('session')
+            ->where('class_enrollment_id', $enrollment->id)
+            ->where('training_class_id', $sourceClass->id)
+            ->get();
+
+        $targetSessionNumber = (int) ($targetSession?->session_number ?? 1);
+        $targetDay = (int) ($targetSession?->day ?? 1);
+
+        foreach ($sourceAttendances as $srcAtt) {
+            $srcSessionNum = (int) ($srcAtt->session?->session_number ?? 1);
+            $srcDay = (int) ($srcAtt->session?->day ?? 1);
+            $isConflict = ! $targetSession || $srcSessionNum >= $targetSessionNumber || $srcDay > $targetDay;
+            if ($isConflict) {
+                $topic = $srcAtt->session?->topic ?: ($srcAtt->session?->session_name ?? "Sesi {$srcSessionNum}");
+                throw ValidationException::withMessages([
+                    'attendances' => [
+                        "Peserta {$empName} sudah tercatat presensinya di {$sourceBatchLabel} pada sesi materi yang sama atau setelahnya (Sesi {$srcSessionNum} — {$topic}: {$srcAtt->status}), sehingga tidak dapat dipindahkan otomatis ke batch ini.",
+                    ],
+                ]);
+            }
+        }
+
+        // 3. Remap earlier completed sessions (if any) to matching sessions in targetClass
+        $targetSessions = $targetClass->sessions()->get();
+        foreach ($sourceAttendances as $srcAtt) {
+            $srcMatId = $srcAtt->session?->training_material_id;
+            $srcSessionNum = (int) ($srcAtt->session?->session_number ?? 0);
+            $mappedTargetSession = $srcMatId
+                ? $targetSessions->firstWhere('training_material_id', $srcMatId)
+                : null;
+            if (! $mappedTargetSession && $srcSessionNum > 0) {
+                $mappedTargetSession = $targetSessions->firstWhere('session_number', $srcSessionNum);
+            }
+
+            if ($mappedTargetSession) {
+                $srcAtt->update([
+                    'training_class_id' => $targetClass->id,
+                    'class_session_id' => $mappedTargetSession->id,
+                ]);
+            } else {
+                $srcAtt->delete();
+            }
+        }
+
+        // 4. Move enrollment & linked per-employee budget records to target batch
+        $enrollment->update([
+            'training_class_id' => $targetClass->id,
+            'attendance_percentage' => 0,
+        ]);
+
+        ProgramEmployeeBudget::where('class_enrollment_id', $enrollment->id)
+            ->update(['training_class_id' => $targetClass->id]);
+
+        $sourceClass->update(['enrolled_count' => $sourceClass->enrollments()->count()]);
+        $targetClass->update(['enrolled_count' => $targetClass->enrollments()->count()]);
+
+        AuditLog::record('AUTO_TRANSFER_BATCH_ON_ATTENDANCE', $targetClass, [
+            'from_class_id' => $sourceClass->id,
+            'from_class_code' => $sourceClass->class_code,
+        ], [
+            'to_class_id' => $targetClass->id,
+            'to_class_code' => $targetClass->class_code,
+            'enrollment_id' => $enrollment->id,
+            'nik' => $enrollment->nik,
+            'participant_name' => $enrollment->participant_name,
+            'actor_user_id' => $actorUserId,
+        ]);
+
+        return [
+            'enrollment_id' => $enrollment->id,
+            'nik' => $enrollment->nik,
+            'name' => $empName,
+            'from_class_id' => $sourceClass->id,
+            'from_batch' => $sourceBatchLabel,
+            'to_class_id' => $targetClass->id,
+            'to_batch' => $targetClass->batch_name ?: $targetClass->class_code,
+        ];
     }
 }

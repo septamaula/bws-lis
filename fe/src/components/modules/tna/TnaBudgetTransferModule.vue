@@ -457,14 +457,54 @@ const transferColumns = computed(() => [
       </div>
 
       <!-- Empty State when no Approved & Open TNA exists -->
-      <div v-if="!loading && eligibleProposals.length === 0" class="p-8 rounded-2xl bg-amber-50/70 border border-amber-200 text-center space-y-2">
-        <AlertTriangle class="w-8 h-8 text-amber-600 mx-auto" />
-        <p class="text-sm font-bold text-amber-900">
-          {{ l('No Approved & Open TNA available for budget transfer.', 'Belum ada dokumen TNA berstatus Approved & Aktif (Open) untuk transfer anggaran.') }}
-        </p>
-        <p class="text-xs text-amber-700">
-          {{ l('Only TNA proposals with APPROVED workflow status and Active cycle status can perform budget reallocations.', 'Pemindahan anggaran hanya dapat dilakukan pada dokumen TNA yang telah disetujui (APPROVED) dan status siklusnya masih Aktif / Open.') }}
-        </p>
+      <div v-if="!loading && eligibleProposals.length === 0" class="p-7 rounded-2xl bg-amber-50/70 border border-amber-200 text-center space-y-4">
+        <div class="space-y-1.5">
+          <AlertTriangle class="w-8 h-8 text-amber-600 mx-auto" />
+          <p class="text-sm font-bold text-amber-900">
+            {{ l('No Approved & Open TNA available for budget transfer.', 'Belum ada dokumen TNA berstatus Approved & Aktif (Open) untuk transfer anggaran.') }}
+          </p>
+          <p class="text-xs text-amber-700">
+            {{ l('Only TNA proposals with APPROVED workflow status and Active cycle status can perform budget reallocations.', 'Pemindahan anggaran hanya dapat dilakukan pada dokumen TNA yang telah disetujui (APPROVED) dan status siklusnya masih Aktif / Open.') }}
+          </p>
+        </div>
+
+        <div v-if="proposals.length > 0" class="max-w-2xl mx-auto text-left bg-white rounded-xl border border-amber-200/80 p-3.5 space-y-2">
+          <p class="text-[11px] font-extrabold uppercase tracking-wider text-amber-900">
+            {{ l('Current TNA Statuses in System:', 'Status Dokumen TNA Saat Ini:') }}
+          </p>
+          <div
+            v-for="p in proposals"
+            :key="p.id"
+            class="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-lg bg-amber-50/40 border border-amber-100 text-xs"
+          >
+            <div>
+              <span class="font-mono font-bold text-[#0067AC]">{{ p.proposal_code }}</span>
+              <span class="text-gray-700 font-semibold ml-2">{{ l('Fiscal Year', 'Tahun') }} {{ p.year }}</span>
+              <span class="text-gray-400 ml-1">({{ p.department }})</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                Workflow: {{ p.status }}{{ p.approval_status_badge ? ` (${p.approval_status_badge})` : '' }}
+              </span>
+              <span
+                class="px-2 py-0.5 rounded-full text-[10px] font-bold"
+                :class="p.tna_status === 'Aktif' ? 'bg-emerald-50 text-emerald-700' : 'bg-gray-100 text-gray-600'"
+              >
+                Cycle: {{ p.tna_status || '-' }}
+              </span>
+            </div>
+          </div>
+          <div class="pt-1 flex justify-end">
+            <button
+              type="button"
+              @click="emit('back')"
+              class="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-bold transition cursor-pointer"
+            >
+              <ArrowLeft class="w-3.5 h-3.5" />
+              <span>{{ l('Go to TNA Directory to Complete Approval', 'Buka Daftar TNA untuk Selesaikan Approval') }}</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <div v-else class="space-y-6">

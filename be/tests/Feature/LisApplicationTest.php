@@ -7,11 +7,13 @@ use App\Models\TnaProposal;
 use App\Models\TrainingClass;
 use App\Models\TrainingProgram;
 use App\Models\User;
+use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
 class LisApplicationTest extends TestCase
 {
+    use DatabaseTransactions;
     public function test_api_health_endpoint_returns_security_headers(): void
     {
         $response = $this->getJson('/api/health');
@@ -215,11 +217,19 @@ class LisApplicationTest extends TestCase
         $admin = User::where('role_name', 'Super Admin')->first();
         Sanctum::actingAs($admin);
 
-        $program = TrainingProgram::first();
-        $this->assertNotNull($program);
-
         $tna = TnaProposal::where('tna_status', 'Aktif')->first();
         $this->assertNotNull($tna);
+
+        $program = TrainingProgram::create([
+            'program_code' => 'PRG-UPD-'.uniqid(),
+            'title' => 'Program Sebelum Update',
+            'category' => 'Teknologi Informasi & Keamanan Siber',
+            'year' => 2026,
+            'tna_proposal_id' => $tna->id,
+            'department' => $tna->department ?? 'Human Capital',
+            'status' => 'SUBMITTED',
+            'created_by' => $admin->id,
+        ]);
 
         $res = $this->putJson("/api/programs/{$program->id}", [
             'title' => 'Updated Program Title for Testing',
@@ -306,6 +316,8 @@ class LisApplicationTest extends TestCase
 
         $tna = TnaProposal::first();
         $program = TrainingProgram::first();
+        $classStart = $program->start_date ? $program->start_date->toDateString() : '2026-05-01';
+        $classEnd = $program->end_date ? $program->end_date->toDateString() : $classStart;
 
         $classCode = 'C26_TEST_' . rand(100, 999);
         $createRes = $this->postJson('/api/classes', [
@@ -315,8 +327,8 @@ class LisApplicationTest extends TestCase
             'batch_name' => 'Batch 99',
             'pic_name' => 'PIC Test BWS',
             'method' => 'In-Classroom',
-            'start_date' => '2026-05-01',
-            'end_date' => '2026-05-02',
+            'start_date' => $classStart,
+            'end_date' => $classEnd,
             'daily_schedule' => '08:30 - 16:30 WIB',
             'location_or_url' => 'Ruang 1 - BWS Learning Center',
             'max_quota' => 30,
@@ -419,5 +431,42 @@ class LisApplicationTest extends TestCase
         $delRes = $this->deleteJson("/api/memos/{$memoId}");
         $delRes->assertStatus(200);
         $this->assertSoftDeleted('memos', ['id' => $memoId]);
+    }
+
+    public function test_tasks_can_be_created_with_and_without_class_and_graded(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('public');
+
+        $admin = User::where('role_name', 'Super Admin')->first();
+        Sanctum::actingAs($admin);
+
+        // 1. Standalone task WITHOUT class
+        $resStandalone = $this->post('/api/tasks', [
+            'title' => 'Laporan Implementasi Mandiri Q4',
+            'participant_name' => 'Rina Kartika',
+            'participant_nik' => 'BWS-8801',
+            'deadline' => '2026-12-20',
+            'notes' => 'Draft action plan tanpa kelas pelatihan.',
+            'file' => \Illuminate\Http\UploadedFile::fake()->create('action_plan_mandiri.pdf', 100, 'application/pdf'),
+        ]);
+        $resStandalone->assertStatus(201)
+            ->assertJsonPath('task.training_class_id', null)
+            ->assertJsonPath('task.participant_name', 'Rina Kartika')
+            ->assertJsonPath('task.status', 'SUBMITTED');
+
+        $standaloneId = $resStandalone->json('task.id');
+        $this->get("/api/tasks/{$standaloneId}/file")->assertOk();
+
+        // Grade standalone task
+        $this->postJson("/api/tasks/{$standaloneId}/grade", [
+            'task_score' => 92,
+            'task_feedback' => 'Implementasi mandiri sangat baik.',
+        ])->assertOk()
+            ->assertJsonPath('task.status', 'GRADED');
+
+        // 2. Verify GET /api/tasks returns it
+        $this->getJson('/api/tasks')
+            ->assertOk()
+            ->assertJsonFragment(['id' => $standaloneId, 'title' => 'Laporan Implementasi Mandiri Q4']);
     }
 }

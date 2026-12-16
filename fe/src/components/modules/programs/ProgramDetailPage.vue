@@ -33,6 +33,7 @@ import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
 import { useConfirm } from '@/composables/useConfirm'
+import { downloadClassAttachment } from '@/utils/classAttachment'
 const AuditTrailPanel = defineAsyncComponent(() => import('@/components/AuditTrailPanel.vue'))
 const ProgramClassTab = defineAsyncComponent(() => import('./ProgramClassTab.vue'))
 const ProgramEmployeeBudgetTab = defineAsyncComponent(() => import('./ProgramEmployeeBudgetTab.vue'))
@@ -299,21 +300,64 @@ const statusBadgeClass = computed(() => {
   }
 })
 
-const standardBudgetSum = computed(() => {
-  if (!program.value) return 0
-  return (
-    Number(program.value.budget_fee_facilitator || 0) +
-    Number(program.value.budget_meals || 0) +
-    Number(program.value.budget_hotel || 0) +
-    Number(program.value.budget_meeting_package || 0) +
-    Number(program.value.budget_transportation || 0) +
-    Number(program.value.budget_business_trip || 0) +
-    Number(program.value.budget_reward || 0) +
-    Number(program.value.budget_material || 0) +
-    Number(program.value.budget_internet || 0) +
-    Number(program.value.budget_miscellaneous || 0)
-  )
-})
+const standardBudgetComponents = [
+  { key: 'budget_fee_facilitator', en: 'Facilitator Fee', id: 'Honorarium Fasilitator' },
+  { key: 'budget_meals', en: 'Meals & Refreshments', id: 'Konsumsi & Hidangan' },
+  { key: 'budget_hotel', en: 'Hotel / Accommodation', id: 'Penginapan / Hotel' },
+  { key: 'budget_meeting_package', en: 'Meeting Package', id: 'Paket Ruang Pertemuan' },
+  { key: 'budget_transportation', en: 'Transportation', id: 'Transportasi' },
+  { key: 'budget_business_trip', en: 'Business Trip Allowance', id: 'Uang Harian Perjalanan Dinas' },
+  { key: 'budget_reward', en: 'Participant Rewards', id: 'Apresiasi & Penghargaan' },
+  { key: 'budget_material', en: 'Training Materials', id: 'Modul & Perlengkapan Materi' },
+  { key: 'budget_internet', en: 'Internet & Connectivity', id: 'Koneksi Internet' },
+  { key: 'budget_miscellaneous', en: 'Miscellaneous', id: 'Biaya Lain-Lain' },
+]
+
+function componentBreakdown(key) {
+  const fromSummary = employeeBudgetSummary.value?.per_key?.[key]
+  if (fromSummary) {
+    const bulky = Number(fromSummary.bulky || 0)
+    const employee = Number(fromSummary.employee || 0)
+    return { bulky, employee, total: bulky + employee }
+  }
+  const bb = program.value?.bulky_budgets || {}
+  const total = Number(program.value?.[key] || 0)
+  const bulky = bb[key] !== undefined ? Number(bb[key] || 0) : total
+  const employee = Math.max(0, total - bulky)
+  return { bulky, employee, total }
+}
+
+const standardBudgetRows = computed(() =>
+  standardBudgetComponents.map(c => ({
+    ...c,
+    ...componentBreakdown(c.key)
+  }))
+)
+
+const standardBudgetBulkySum = computed(() =>
+  standardBudgetRows.value.reduce((s, r) => s + r.bulky, 0)
+)
+
+const standardBudgetEmployeeSum = computed(() =>
+  standardBudgetRows.value.reduce((s, r) => s + r.employee, 0)
+)
+
+const standardBudgetSum = computed(() =>
+  standardBudgetRows.value.reduce((s, r) => s + r.total, 0)
+)
+
+function additionalItemBreakdown(item) {
+  const key = `custom_${item.id}`
+  const fromSummary = employeeBudgetSummary.value?.per_key?.[key]
+  if (fromSummary) {
+    const bulky = Number(fromSummary.bulky || 0)
+    const employee = Number(fromSummary.employee || 0)
+    return { bulky, employee, total: bulky + employee }
+  }
+  const bulky = Number(item.bulky_amount ?? item.subtotal ?? item.unit_price ?? 0)
+  const total = Number(item.subtotal ?? item.unit_price ?? bulky)
+  return { bulky, employee: Math.max(0, total - bulky), total }
+}
 
 const budgetItemTypeBadge = computed(() => ({
   SPEAKER: { label: l('Speaker / Trainer', 'Pembicara / Pengajar'), class: 'bg-blue-100 text-[#0067AC]' },
@@ -409,7 +453,7 @@ onMounted(() => {
           :class="activeDetailTab === 'employee_budget' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'"
         >
           <Wallet class="w-3.5 h-3.5" />
-          <span>{{ $l('Employee Budget', 'Budget per Karyawan') }}</span>
+          <span>{{ $l('Budget & Excel Import', 'Budget & Import Excel') }}</span>
         </button>
       </div>
 
@@ -477,12 +521,16 @@ onMounted(() => {
       <!-- 4-Metric Statistics Cards Strip -->
       <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div class="bg-white rounded-2xl p-4 shadow-2xs border border-gray-100 flex items-center gap-3">
-          <div class="w-10 h-10 rounded-xl bg-blue-50 text-[#0067AC] flex items-center justify-center font-bold">
+          <div class="w-10 h-10 rounded-xl bg-blue-50 text-[#0067AC] flex items-center justify-center font-bold shrink-0">
             <Wallet class="w-5 h-5" />
           </div>
-          <div>
+          <div class="min-w-0">
             <p class="text-[11px] text-gray-400 font-medium">{{ $l('Total Budget (RAB)', 'Total Anggaran (RAB)') }}</p>
-            <p class="text-base sm:text-lg font-extrabold text-gray-900 font-mono">{{ formatRupiah(program.total_budget) }}</p>
+            <p class="text-base sm:text-lg font-extrabold text-gray-900 font-mono truncate">{{ formatRupiah(program.total_budget) }}</p>
+            <p v-if="Number(employeeBudgetSummary.employee_total || 0) > 0 || Number(employeeBudgetSummary.bulky_total || 0) > 0" class="text-[10px] font-mono text-gray-500 mt-0.5 truncate">
+              {{ $l('Bulky:', 'Bulky:') }} {{ formatRupiah(employeeBudgetSummary.bulky_total) }} &bull;
+              <span class="text-emerald-700 font-bold">{{ $l('Emp:', 'Kary:') }} {{ formatRupiah(employeeBudgetSummary.employee_total) }}</span>
+            </p>
           </div>
         </div>
 
@@ -685,105 +733,174 @@ onMounted(() => {
         </div>
       </div>
 
-      <!-- PROGRAM MATERIALS -->
+      <!-- PROGRAM MATERIALS (Split per Class on OPEN_FOR_ALL, flat list on BATCH) -->
       <div class="bg-white rounded-3xl p-6 sm:p-7 border border-gray-100 shadow-2xs space-y-4">
         <div class="flex items-center justify-between border-b border-gray-100 pb-3">
           <div class="flex items-center gap-2">
             <BookOpen class="w-4 h-4 text-[#0067AC]" />
-            <h2 class="text-sm font-bold text-gray-900">{{ $l('Program Materials', 'Materi Program') }}</h2>
+            <h2 class="text-sm font-bold text-gray-900">
+              {{ program.execution_type === 'OPEN_FOR_ALL'
+                ? $l('Class Materials (Open for All)', 'Materi Pelatihan per Kelas (Open for All)')
+                : $l('Program Materials', 'Materi Program')
+              }}
+            </h2>
           </div>
-          <span class="text-xs font-semibold text-gray-500 font-mono">{{ program.materials?.length || 0 }} {{ $l('Materials', 'Materi') }}</span>
+          <span class="text-xs font-semibold text-gray-500 font-mono">
+            {{ program.execution_type === 'OPEN_FOR_ALL'
+              ? `${program.classes?.length || 0} ${$l('Classes', 'Kelas')}`
+              : `${program.materials?.length || 0} ${$l('Materials', 'Materi')}`
+            }}
+          </span>
         </div>
 
-        <div v-if="!program.materials || program.materials.length === 0" class="py-5 text-center text-xs text-gray-400 font-medium">
-          {{ $l('No materials added to this program yet.', 'Belum ada materi yang ditambahkan pada program ini.') }}
-        </div>
+        <template v-if="program.execution_type === 'OPEN_FOR_ALL'">
+          <div v-if="!program.classes || program.classes.length === 0" class="py-5 text-center text-xs text-gray-400 font-medium">
+            {{ $l('No classes created for this Open for All program yet.', 'Belum ada kelas pada program Open for All ini.') }}
+          </div>
+          <div v-else class="flex flex-col gap-4">
+            <div
+              v-for="cls in [...program.classes].sort((a, b) => Number(a.id) - Number(b.id))"
+              :key="cls.id"
+              class="rounded-2xl border border-gray-200 overflow-hidden"
+            >
+              <div class="px-4 py-2.5 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 flex-wrap">
+                  <span class="px-2 py-0.5 rounded-md bg-[#EBF4FC] text-[#0067AC] font-mono text-[11px] font-bold">
+                    {{ cls.class_code }}
+                  </span>
+                  <span class="text-xs font-bold text-gray-900">{{ cls.batch_name }}</span>
+                </div>
+                <span class="text-[11px] font-mono font-semibold text-gray-500">
+                  {{ (cls.sessions || []).length }} {{ $l('Materials', 'Materi') }}
+                </span>
+              </div>
 
-        <div v-else class="overflow-x-auto rounded-2xl border border-gray-100">
-          <table class="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr class="bg-gray-50 text-[11px] font-bold text-gray-500 uppercase tracking-wider border-b border-gray-100">
-                <th class="py-2.5 px-3 w-12 text-center">No</th>
-                <th class="py-2.5 px-3">{{ $l('Material', 'Materi') }}</th>
-                <th class="py-2.5 px-3 w-24 text-center">{{ $l('Day', 'Hari') }}</th>
-                <th class="py-2.5 px-3 w-56">{{ $l('Facilitator', 'Fasilitator') }}</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-              <tr v-for="(m, idx) in program.materials" :key="idx" class="hover:bg-gray-50/60">
-                <td class="py-2.5 px-3 text-center font-mono font-bold text-gray-500">{{ idx + 1 }}</td>
-                <td class="py-2.5 px-3 font-bold text-gray-900">{{ m.material_name }}</td>
-                <td class="py-2.5 px-3 text-center font-mono font-bold text-gray-700">{{ $l(`Day ${m.day}`, `Hari ${m.day}`) }}</td>
-                <td class="py-2.5 px-3 text-gray-700 font-medium">{{ m.trainer_name || program.facilitator || '-' }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+              <div v-if="!cls.sessions || cls.sessions.length === 0" class="py-4 text-center text-xs text-gray-400">
+                {{ $l('No materials added to this class yet.', 'Belum ada materi pada kelas ini.') }}
+              </div>
+
+              <div v-else class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr class="bg-gray-50/80 text-[11px] font-bold text-gray-500 uppercase tracking-wider border-b border-gray-100">
+                      <th class="py-2 px-3 w-10 text-center">No</th>
+                      <th class="py-2 px-3">{{ $l('Material', 'Materi') }}</th>
+                      <th class="py-2 px-3 w-20 text-center">{{ $l('Day', 'Hari') }}</th>
+                      <th class="py-2 px-3 w-28">{{ $l('Date', 'Tanggal') }}</th>
+                      <th class="py-2 px-3 w-20 text-center">{{ $l('Hours', 'Jam') }}</th>
+                      <th class="py-2 px-3 w-44">{{ $l('Facilitator', 'Fasilitator') }}</th>
+                      <th class="py-2 px-3 w-40">{{ $l('Module', 'Modul') }}</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-100">
+                    <tr v-for="(s, idx) in cls.sessions" :key="s.id || idx" class="hover:bg-gray-50/60">
+                      <td class="py-2 px-3 text-center font-mono font-bold text-gray-500">{{ idx + 1 }}</td>
+                      <td class="py-2 px-3 font-bold text-gray-900">{{ s.topic || s.session_name }}</td>
+                      <td class="py-2 px-3 text-center font-mono font-bold text-gray-700">{{ $l(`Day ${s.day || 1}`, `Hari ${s.day || 1}`) }}</td>
+                      <td class="py-2 px-3 font-mono text-gray-600">{{ s.session_date ? String(s.session_date).substring(0, 10) : '-' }}</td>
+                      <td class="py-2 px-3 text-center font-mono text-gray-700">{{ s.duration_hours || 2 }}j</td>
+                      <td class="py-2 px-3 text-gray-700 font-medium">{{ s.trainer_name || cls.trainer_name || program.facilitator || '-' }}</td>
+                      <td class="py-2 px-3">
+                        <button
+                          v-if="s.location_or_url && (String(s.location_or_url).includes('class-attachments/') || String(s.location_or_url).startsWith('/storage/'))"
+                          type="button"
+                          @click="downloadClassAttachment(s.location_or_url, s.material_file_name)"
+                          class="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#0067AC] text-[11px] font-semibold inline-flex items-center gap-1 max-w-[150px] truncate cursor-pointer"
+                        >
+                          <Download class="w-3 h-3 shrink-0" />
+                          <span class="truncate">{{ s.material_file_name || $l('Download', 'Unduh') }}</span>
+                        </button>
+                        <span v-else class="text-gray-400">-</span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </template>
+
+        <template v-else>
+          <div v-if="!program.materials || program.materials.length === 0" class="py-5 text-center text-xs text-gray-400 font-medium">
+            {{ $l('No materials added to this program yet.', 'Belum ada materi yang ditambahkan pada program ini.') }}
+          </div>
+
+          <div v-else class="overflow-x-auto rounded-2xl border border-gray-100">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr class="bg-gray-50 text-[11px] font-bold text-gray-500 uppercase tracking-wider border-b border-gray-100">
+                  <th class="py-2.5 px-3 w-12 text-center">No</th>
+                  <th class="py-2.5 px-3">{{ $l('Material', 'Materi') }}</th>
+                  <th class="py-2.5 px-3 w-24 text-center">{{ $l('Day', 'Hari') }}</th>
+                  <th class="py-2.5 px-3 w-56">{{ $l('Facilitator', 'Fasilitator') }}</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                <tr v-for="(m, idx) in program.materials" :key="idx" class="hover:bg-gray-50/60">
+                  <td class="py-2.5 px-3 text-center font-mono font-bold text-gray-500">{{ idx + 1 }}</td>
+                  <td class="py-2.5 px-3 font-bold text-gray-900">{{ m.material_name }}</td>
+                  <td class="py-2.5 px-3 text-center font-mono font-bold text-gray-700">{{ $l(`Day ${m.day}`, `Hari ${m.day}`) }}</td>
+                  <td class="py-2.5 px-3 text-gray-700 font-medium">{{ m.trainer_name || program.facilitator || '-' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
       </div>
 
       <!-- BUDGET BREAKDOWN (RAB) -->
       <div v-if="standardBudgetSum > 0 || program.total_budget > 0" class="bg-white rounded-3xl p-6 sm:p-7 border border-gray-100 shadow-2xs space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between border-b border-gray-100 pb-3 gap-2">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between border-b border-gray-100 pb-3 gap-3">
           <div class="flex items-center gap-2">
             <Wallet class="w-4 h-4 text-[#0067AC]" />
             <h2 class="text-sm font-bold text-gray-900">{{ $l('Budget Plan Breakdown (RAB)', 'Rencana Anggaran Biaya (RAB)') }}</h2>
           </div>
-          <div class="flex flex-wrap items-center gap-2 text-xs font-mono">
-            <span v-if="Number(employeeBudgetSummary.employee_total || 0) > 0" class="px-2.5 py-0.5 rounded-full bg-blue-50 text-[#0067AC] border border-blue-200 font-bold">
-              {{ $l('Bulky:', 'Bulky:') }} {{ formatRupiah(employeeBudgetSummary.bulky_total) }} + {{ $l('Employees:', 'Per Karyawan:') }} {{ formatRupiah(employeeBudgetSummary.employee_total) }}
+          <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
+            <span class="px-2.5 py-1 rounded-xl bg-gray-50 text-gray-700 border border-gray-200 font-bold">
+              {{ $l('Company / Vendor (BULKY):', 'Perusahaan / Vendor (BULKY):') }} {{ formatRupiah(employeeBudgetSummary.bulky_total) }}
             </span>
-            <span class="font-bold text-[#0067AC]">
-              {{ (program.budget_items && program.budget_items.length > 0) ? $l('Standard Subtotal: ', 'Subtotal Standar: ') : $l('Total: ', 'Total: ') }}{{ formatRupiah(standardBudgetSum) }}
+            <span class="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+              {{ $l('Employee / Reimburse (EMPLOYEE):', 'Karyawan / Reimburse (EMPLOYEE):') }} {{ formatRupiah(employeeBudgetSummary.employee_total) }}
+            </span>
+            <span class="px-3 py-1 rounded-xl bg-[#EBF4FC] text-[#0067AC] border border-blue-200 font-extrabold">
+              {{ $l('Total Budget (RAB):', 'Total Budget (RAB):') }} {{ formatRupiah(program.total_budget) }}
             </span>
           </div>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-          <div class="space-y-2 bg-[#F8FAFC] p-4 rounded-2xl border border-gray-100">
-            <div class="flex justify-between py-1 border-b border-gray-200/60">
-              <span class="text-gray-600 font-medium">{{ $l('Facilitator Fee:', 'Honorarium Fasilitator:') }}</span>
-              <span class="font-mono font-bold text-gray-900">{{ formatRupiah(program.budget_fee_facilitator) }}</span>
-            </div>
-            <div class="flex justify-between py-1 border-b border-gray-200/60">
-              <span class="text-gray-600 font-medium">{{ $l('Meals & Refreshments:', 'Konsumsi & Hidangan:') }}</span>
-              <span class="font-mono font-bold text-gray-900">{{ formatRupiah(program.budget_meals) }}</span>
-            </div>
-            <div class="flex justify-between py-1 border-b border-gray-200/60">
-              <span class="text-gray-600 font-medium">{{ $l('Hotel / Accommodation:', 'Penginapan / Hotel:') }}</span>
-              <span class="font-mono font-bold text-gray-900">{{ formatRupiah(program.budget_hotel) }}</span>
-            </div>
-            <div class="flex justify-between py-1 border-b border-gray-200/60">
-              <span class="text-gray-600 font-medium">{{ $l('Meeting Package:', 'Paket Ruang Pertemuan:') }}</span>
-              <span class="font-mono font-bold text-gray-900">{{ formatRupiah(program.budget_meeting_package) }}</span>
-            </div>
-            <div class="flex justify-between py-1">
-              <span class="text-gray-600 font-medium">{{ $l('Transportation:', 'Transportasi:') }}</span>
-              <span class="font-mono font-bold text-gray-900">{{ formatRupiah(program.budget_transportation) }}</span>
-            </div>
-          </div>
-
-          <div class="space-y-2 bg-[#F8FAFC] p-4 rounded-2xl border border-gray-100">
-            <div class="flex justify-between py-1 border-b border-gray-200/60">
-              <span class="text-gray-600 font-medium">{{ $l('Business Trip Allowance:', 'Uang Harian Perjalanan Dinas:') }}</span>
-              <span class="font-mono font-bold text-gray-900">{{ formatRupiah(program.budget_business_trip) }}</span>
-            </div>
-            <div class="flex justify-between py-1 border-b border-gray-200/60">
-              <span class="text-gray-600 font-medium">{{ $l('Participant Rewards:', 'Apresiasi & Penghargaan:') }}</span>
-              <span class="font-mono font-bold text-gray-900">{{ formatRupiah(program.budget_reward) }}</span>
-            </div>
-            <div class="flex justify-between py-1 border-b border-gray-200/60">
-              <span class="text-gray-600 font-medium">{{ $l('Training Materials:', 'Modul & Perlengkapan Materi:') }}</span>
-              <span class="font-mono font-bold text-gray-900">{{ formatRupiah(program.budget_material) }}</span>
-            </div>
-            <div class="flex justify-between py-1 border-b border-gray-200/60">
-              <span class="text-gray-600 font-medium">{{ $l('Internet & Connectivity:', 'Koneksi Internet:') }}</span>
-              <span class="font-mono font-bold text-gray-900">{{ formatRupiah(program.budget_internet) }}</span>
-            </div>
-            <div class="flex justify-between py-1">
-              <span class="text-gray-600 font-medium">{{ $l('Miscellaneous:', 'Biaya Lain-Lain:') }}</span>
-              <span class="font-mono font-bold text-gray-900">{{ formatRupiah(program.budget_miscellaneous) }}</span>
-            </div>
-          </div>
+        <div class="overflow-x-auto rounded-2xl border border-gray-100">
+          <table class="w-full text-xs text-left border-collapse">
+            <thead class="bg-[#F8FAFC] text-gray-700 font-bold border-b border-gray-200">
+              <tr>
+                <th class="py-2.5 px-4 w-12 text-center">No</th>
+                <th class="py-2.5 px-4">{{ $l('Standard Budget Component', 'Komponen Anggaran Standar') }}</th>
+                <th class="py-2.5 px-4 text-right w-48">{{ $l('Company / Vendor (BULKY)', 'Perusahaan / Vendor (BULKY)') }}</th>
+                <th class="py-2.5 px-4 text-right w-48">{{ $l('Employee / Reimburse', 'Karyawan / Reimburse') }}</th>
+                <th class="py-2.5 px-4 text-right w-48">{{ $l('Total Component (RAB)', 'Total Komponen (RAB)') }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <tr v-for="(row, idx) in standardBudgetRows" :key="row.key" class="hover:bg-gray-50/60 transition">
+                <td class="py-2.5 px-4 text-center font-mono font-bold text-gray-400">{{ idx + 1 }}</td>
+                <td class="py-2.5 px-4 font-semibold text-gray-800">{{ $l(row.en, row.id) }}</td>
+                <td class="py-2.5 px-4 text-right font-mono font-semibold text-gray-800">{{ formatRupiah(row.bulky) }}</td>
+                <td class="py-2.5 px-4 text-right font-mono font-bold" :class="row.employee > 0 ? 'text-emerald-700' : 'text-gray-400'">
+                  {{ formatRupiah(row.employee) }}
+                </td>
+                <td class="py-2.5 px-4 text-right font-mono font-extrabold text-[#002855]">{{ formatRupiah(row.total) }}</td>
+              </tr>
+            </tbody>
+            <tfoot class="bg-[#F8FAFC] border-t-2 border-gray-200 font-bold text-xs">
+              <tr>
+                <td colspan="2" class="py-3 px-4 text-gray-800 font-extrabold text-right">
+                  {{ $l('Standard Components Subtotal', 'Subtotal 10 Komponen Standar') }}
+                </td>
+                <td class="py-3 px-4 text-right font-mono text-gray-900">{{ formatRupiah(standardBudgetBulkySum) }}</td>
+                <td class="py-3 px-4 text-right font-mono text-emerald-700">{{ formatRupiah(standardBudgetEmployeeSum) }}</td>
+                <td class="py-3 px-4 text-right font-mono text-sm text-[#0067AC] font-black">{{ formatRupiah(standardBudgetSum) }}</td>
+              </tr>
+            </tfoot>
+          </table>
         </div>
       </div>
 
@@ -813,7 +930,9 @@ onMounted(() => {
               <tr>
                 <th class="py-3 px-4 text-center w-14">No</th>
                 <th class="py-3 px-4">{{ $l('Additional Cost Description', 'Uraian Biaya Tambahan') }}</th>
-                <th class="py-3 px-4 text-right w-56">{{ $l('Amount (IDR)', 'Nominal (Rp)') }}</th>
+                <th class="py-3 px-4 text-right w-44">{{ $l('Company / Vendor (BULKY)', 'Perusahaan / Vendor (BULKY)') }}</th>
+                <th class="py-3 px-4 text-right w-44">{{ $l('Employee / Reimburse', 'Karyawan / Reimburse') }}</th>
+                <th class="py-3 px-4 text-right w-44">{{ $l('Total (IDR)', 'Total (Rp)') }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
@@ -823,8 +942,14 @@ onMounted(() => {
                   <span class="font-bold text-gray-900 block text-xs">{{ item.description }}</span>
                   <span v-if="item.notes" class="text-[11px] text-gray-400 italic block mt-0.5">{{ item.notes }}</span>
                 </td>
+                <td class="py-3.5 px-4 text-right font-mono font-semibold text-gray-800 text-xs">
+                  {{ formatRupiah(additionalItemBreakdown(item).bulky) }}
+                </td>
+                <td class="py-3.5 px-4 text-right font-mono font-bold text-xs" :class="additionalItemBreakdown(item).employee > 0 ? 'text-emerald-700' : 'text-gray-400'">
+                  {{ formatRupiah(additionalItemBreakdown(item).employee) }}
+                </td>
                 <td class="py-3.5 px-4 text-right font-mono font-extrabold text-[#002855] text-xs">
-                  {{ formatRupiah(item.subtotal || item.unit_price) }}
+                  {{ formatRupiah(additionalItemBreakdown(item).total) }}
                 </td>
               </tr>
             </tbody>
@@ -833,8 +958,14 @@ onMounted(() => {
                 <td colspan="2" class="py-3.5 px-4 text-gray-800 font-extrabold text-right">
                   {{ $l('Additional Cost Subtotal', 'Subtotal Biaya Tambahan') }}
                 </td>
+                <td class="py-3.5 px-4 text-right font-mono text-gray-900">
+                  {{ formatRupiah(program.budget_items.reduce((s, i) => s + additionalItemBreakdown(i).bulky, 0)) }}
+                </td>
+                <td class="py-3.5 px-4 text-right font-mono text-emerald-700">
+                  {{ formatRupiah(program.budget_items.reduce((s, i) => s + additionalItemBreakdown(i).employee, 0)) }}
+                </td>
                 <td class="py-3.5 px-4 text-right font-mono text-sm text-[#0067AC] font-black">
-                  {{ formatRupiah(program.budget_items.reduce((s, i) => s + Number(i.subtotal || i.unit_price || 0), 0)) }}
+                  {{ formatRupiah(program.budget_items.reduce((s, i) => s + additionalItemBreakdown(i).total, 0)) }}
                 </td>
               </tr>
             </tfoot>

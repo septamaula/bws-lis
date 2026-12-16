@@ -24,6 +24,12 @@ const router = createRouter({
       meta: { requiresAuth: true, tab: 'dashboard' },
     },
     {
+      path: '/tna-monitoring',
+      name: 'tna-monitoring',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'tna-monitoring' },
+    },
+    {
       path: '/tna',
       name: 'tna',
       component: DashboardView,
@@ -176,10 +182,22 @@ const router = createRouter({
       meta: { requiresAuth: true, tab: 'eval-master' },
     },
     {
+      path: '/task/monitoring',
+      name: 'task-monitoring',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'task', view: 'monitoring' },
+    },
+    {
       path: '/task',
       name: 'task',
       component: DashboardView,
-      meta: { requiresAuth: true, tab: 'task' },
+      meta: { requiresAuth: true, tab: 'task', view: 'list' },
+    },
+    {
+      path: '/task/create',
+      name: 'task-create',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'task', view: 'create' },
     },
     {
       path: '/memo',
@@ -188,10 +206,52 @@ const router = createRouter({
       meta: { requiresAuth: true, tab: 'memo' },
     },
     {
+      path: '/transaction/monitoring',
+      name: 'transaction-monitoring',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'transaction', view: 'monitoring' },
+    },
+    {
       path: '/transaction',
       name: 'transaction',
       component: DashboardView,
-      meta: { requiresAuth: true, tab: 'transaction' },
+      meta: { requiresAuth: true, tab: 'transaction', view: 'list' },
+    },
+    {
+      path: '/transaction/create',
+      name: 'transaction-create',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'transaction', view: 'create' },
+    },
+    {
+      path: '/transaction/payment-details',
+      name: 'transaction-payment-details',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'transaction', view: 'payment_details' },
+    },
+    {
+      path: '/transaction/payment-forms',
+      name: 'transaction-payment-forms',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'transaction', view: 'payment_forms' },
+    },
+    {
+      path: '/transaction/payment-forms/:id',
+      name: 'transaction-payment-form-detail',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'transaction', view: 'payment_form_detail' },
+    },
+    {
+      path: '/transaction/:id',
+      name: 'transaction-detail',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'transaction', view: 'detail' },
+    },
+    {
+      path: '/transaction/:id/edit',
+      name: 'transaction-edit',
+      component: DashboardView,
+      meta: { requiresAuth: true, tab: 'transaction', view: 'edit' },
     },
     {
       path: '/certification',

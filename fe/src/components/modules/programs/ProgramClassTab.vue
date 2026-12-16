@@ -17,7 +17,11 @@ import {
   Award,
   CheckSquare,
   UserCheck,
-  Edit2
+  Edit2,
+  Download,
+  Upload,
+  FileSpreadsheet,
+  AlertTriangle
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
@@ -84,8 +88,6 @@ const form = ref({
   start_date: '',
   end_date: '',
   daily_schedule: '08:30 - 16:30 WIB',
-  duration_hours: 8,
-  duration_days: 1,
   location_or_url: '',
   trainer_name: '',
   pic_user_ids: [],
@@ -94,20 +96,38 @@ const form = ref({
   notes: ''
 })
 
-function calcInclusiveDays(start, end) {
-  if (!start || !end) return 1
-  const s = new Date(`${String(start).substring(0, 10)}T00:00:00`)
-  const e = new Date(`${String(end).substring(0, 10)}T00:00:00`)
-  if (Number.isNaN(s.getTime()) || Number.isNaN(e.getTime()) || e < s) return 1
-  return Math.max(1, Math.round((e - s) / 86400000) + 1)
-}
+const programPeriodStart = computed(() =>
+  props.program?.start_date ? String(props.program.start_date).substring(0, 10) : ''
+)
+const programPeriodEnd = computed(() =>
+  props.program?.end_date ? String(props.program.end_date).substring(0, 10) : ''
+)
+
+const datePeriodViolation = computed(() => {
+  const s = form.value.start_date ? String(form.value.start_date).substring(0, 10) : ''
+  const e = form.value.end_date ? String(form.value.end_date).substring(0, 10) : ''
+  if (s && e && e < s) {
+    return {
+      en: 'End Date cannot be earlier than Start Date.',
+      id: 'Tanggal Selesai kelas tidak boleh lebih awal dari Tanggal Mulai.'
+    }
+  }
+  const ps = programPeriodStart.value
+  const pe = programPeriodEnd.value
+  if ((ps && s && s < ps) || (pe && e && e > pe) || (ps && e && e < ps) || (pe && s && s > pe)) {
+    const label = formatScheduleRange(ps || pe, pe || ps)
+    return {
+      en: `Hard Warning: Class schedule dates must fall within the Program Date Period (${label}).`,
+      id: `Peringatan Keras: Tanggal pelaksanaan kelas wajib masuk dalam Date Period Program (${label}).`
+    }
+  }
+  return null
+})
 
 function buildDefaultBatchForm() {
   const progTitle = props.program?.title || 'Program Pelatihan'
-  const startDate = props.program?.start_date ? String(props.program.start_date).substring(0, 10) : new Date().toISOString().substring(0, 10)
-  const endDate = props.program?.end_date ? String(props.program.end_date).substring(0, 10) : startDate
-  const defaultDays = Number(props.program?.duration_days || calcInclusiveDays(startDate, endDate))
-  const defaultHours = Number(props.program?.duration_hours || defaultDays * 8)
+  const startDate = programPeriodStart.value || new Date().toISOString().substring(0, 10)
+  const endDate = programPeriodEnd.value || startDate
 
   form.value = {
     batch_name: progTitle,
@@ -116,8 +136,6 @@ function buildDefaultBatchForm() {
     start_date: startDate,
     end_date: endDate,
     daily_schedule: '08:30 - 16:30 WIB',
-    duration_hours: defaultHours,
-    duration_days: defaultDays,
     location_or_url: props.program?.location || 'BWS Corporate Learning Center',
     trainer_name: props.program?.facilitator || 'Tim Fasilitator BWS',
     pic_user_ids: [],
@@ -178,9 +196,46 @@ const targetCompetencies = computed(() =>
   Array.isArray(props.program?.competencies) ? props.program.competencies : []
 )
 
+const enrolledInProgramMap = computed(() => {
+  const byNik = new Map()
+  const byName = new Map()
+  for (const cls of classes.value) {
+    const batchLabel = cls.batch_name || cls.class_code || l('Existing Batch', 'Kelas Lain')
+    const enrolls = Array.isArray(cls.enrollments) ? cls.enrollments : []
+    for (const enr of enrolls) {
+      if (enr?.nik) {
+        byNik.set(String(enr.nik).trim().toLowerCase(), batchLabel)
+      }
+      if (enr?.participant_name) {
+        byName.set(String(enr.participant_name).trim().toLowerCase(), batchLabel)
+      }
+    }
+  }
+  return { byNik, byName }
+})
+
+function getAlreadyEnrolledBatch(emp) {
+  if (!emp || isOpenForAll.value) return null
+  const nikKey = emp.nik ? String(emp.nik).trim().toLowerCase() : ''
+  if (nikKey && enrolledInProgramMap.value.byNik.has(nikKey)) {
+    return enrolledInProgramMap.value.byNik.get(nikKey)
+  }
+  const nameKey = emp.nama ? String(emp.nama).trim().toLowerCase() : ''
+  if (nameKey && enrolledInProgramMap.value.byName.has(nameKey)) {
+    return enrolledInProgramMap.value.byName.get(nameKey)
+  }
+  return null
+}
+
+const alreadyEnrolledCount = computed(() =>
+  karyawans.value.filter(k => Boolean(getAlreadyEnrolledBatch(k))).length
+)
+
 const matchingTargetKaryawans = computed(() => {
   if (targetPositions.value.length === 0) return []
-  return karyawans.value.filter(k => targetPositions.value.includes(k.jabatan))
+  return karyawans.value.filter(
+    k => targetPositions.value.includes(k.jabatan) && !getAlreadyEnrolledBatch(k)
+  )
 })
 
 const filteredKaryawans = computed(() => {
@@ -196,16 +251,23 @@ const filteredKaryawans = computed(() => {
     )
   }
 
-  // Sort employees whose jabatan matches program target_positions to the top
-  if (targetPositions.value.length > 0) {
-    list = [...list].sort((a, b) => {
+  // Sort: available matching target jabatan first -> available others -> already enrolled in another batch (disabled)
+  return [...list].sort((a, b) => {
+    const aDisabled = getAlreadyEnrolledBatch(a) ? 1 : 0
+    const bDisabled = getAlreadyEnrolledBatch(b) ? 1 : 0
+    if (aDisabled !== bDisabled) return aDisabled - bDisabled
+    if (targetPositions.value.length > 0) {
       const aMatch = targetPositions.value.includes(a.jabatan) ? 0 : 1
       const bMatch = targetPositions.value.includes(b.jabatan) ? 0 : 1
       return aMatch - bMatch
-    })
-  }
-  return list
+    }
+    return 0
+  })
 })
+
+const availableFilteredKaryawans = computed(() =>
+  filteredKaryawans.value.filter(k => !getAlreadyEnrolledBatch(k))
+)
 
 function competencyLevelBadgeClass(level) {
   switch (Number(level)) {
@@ -218,7 +280,7 @@ function competencyLevelBadgeClass(level) {
 }
 
 function selectAllKaryawan() {
-  const niks = filteredKaryawans.value.map(k => k.nik).filter(Boolean)
+  const niks = availableFilteredKaryawans.value.map(k => k.nik).filter(Boolean)
   const merged = Array.from(new Set([...selectedParticipantNiks.value, ...niks]))
   if (isOpenForAll.value || form.value.is_unlimited) {
     selectedParticipantNiks.value = merged
@@ -248,7 +310,9 @@ function clearSelectedParticipants() {
   selectedParticipantNiks.value = []
 }
 
-function toggleParticipant(nik) {
+function toggleParticipant(emp) {
+  if (!emp || getAlreadyEnrolledBatch(emp)) return
+  const nik = emp.nik
   const idx = selectedParticipantNiks.value.indexOf(nik)
   if (idx >= 0) {
     selectedParticipantNiks.value.splice(idx, 1)
@@ -375,6 +439,10 @@ async function submitNewClass() {
     feedback.value = { type: 'error', message: l('Start date and end date are required.', 'Tanggal mulai dan selesai wajib diisi.') }
     return
   }
+  if (datePeriodViolation.value) {
+    feedback.value = { type: 'error', message: l(datePeriodViolation.value.en, datePeriodViolation.value.id) }
+    return
+  }
   if (!form.value.location_or_url?.trim()) {
     feedback.value = { type: 'error', message: l('Location or virtual URL is required.', 'Lokasi atau tautan kelas wajib diisi.') }
     return
@@ -419,8 +487,6 @@ async function submitNewClass() {
       start_date: form.value.start_date,
       end_date: form.value.end_date,
       daily_schedule: form.value.daily_schedule?.trim() || '08:30 - 16:30 WIB',
-      duration_hours: Number(form.value.duration_hours || 8),
-      duration_days: parseInt(String(form.value.duration_days || 1), 10) || 1,
       location_or_url: form.value.location_or_url.trim(),
       trainer_name: form.value.trainer_name?.trim() || null,
       pic_user_ids: form.value.pic_user_ids,
@@ -474,6 +540,371 @@ function formatScheduleRange(start, end) {
   }
 }
 
+// =========================================================================
+// IMPORT #1: EXCEL IMPORT FOR CLASSES + PARTICIPANTS (WITH PREVIEW & YES/NO)
+// =========================================================================
+const classImportInputRef = ref(null)
+const showClassImportModal = ref(false)
+const classImportLoading = ref(false)
+const classImportCommitting = ref(false)
+const classImportFileName = ref('')
+const classImportError = ref('')
+const classImportRawRows = ref([])
+const classImportPreview = ref(null) // { summary, classes_preview, rows_preview }
+const classImportFilter = ref('ALL') // 'ALL' | 'VALID' | 'REJECTED'
+
+function normExcelCol(key) {
+  return String(key || '').toLowerCase().replace(/[^a-z0-9]/g, '')
+}
+
+function excelDateToIso(val) {
+  if (val === null || val === undefined || val === '') return ''
+  if (typeof val === 'number' && val > 25000 && val < 90000) {
+    const dt = new Date(Math.round((val - 25569) * 86400 * 1000))
+    return Number.isNaN(dt.getTime()) ? '' : dt.toISOString().substring(0, 10)
+  }
+  return String(val).trim().substring(0, 10)
+}
+
+async function downloadClassTemplateXlsx() {
+  const XLSX = await import('xlsx')
+  let masterList = karyawans.value
+  if (masterList.length === 0) {
+    try {
+      const resKar = await apiClient.get('/karyawan')
+      masterList = (resKar.data?.karyawans || []).filter(k => k.is_active !== false && k.st_kerja !== 'NONAKTIF')
+      karyawans.value = masterList
+    } catch {
+      masterList = []
+    }
+  }
+
+  const progTitle = props.program?.title || 'Program Pelatihan'
+  const nextBatchNo = (classes.value?.length || 0) + 1
+  const sDate = programPeriodStart.value || '2026-06-01'
+  const eDate = programPeriodEnd.value || sDate
+  const defMethod = props.program?.method || 'In-Classroom'
+  const defLoc = props.program?.location || 'Ruang 1 - BWS Learning Center'
+  const defFac = props.program?.facilitator || 'Tim Fasilitator BWS'
+
+  const wb = XLSX.utils.book_new()
+
+  // SHEET 1: Vertical General Class Info (1 Excel = 1 Class)
+  const sheet1Rows = [
+    ['Field', 'Value', 'Keterangan / Panduan'],
+    ['Class ID', '', 'Opsional — kosongkan untuk buat kelas baru, atau isi Class Code untuk update'],
+    ['Batch Name', `${progTitle} - Batch ${nextBatchNo}`, 'Wajib — Nama Angkatan / Kelas'],
+    ['Method', defMethod, 'Pilihan: In-Classroom / Virtual / Hybrid / E-Learning'],
+    ['Start Date', sDate, `Format YYYY-MM-DD (Periode Program: ${sDate} s/d ${eDate})`],
+    ['End Date', eDate, `Format YYYY-MM-DD (Periode Program: ${sDate} s/d ${eDate})`],
+    ['Daily Schedule', '08:30 - 16:30 WIB', 'Jam pelaksanaan harian'],
+    ['Location / Room', defLoc, 'Ruangan kelas / link meeting'],
+    ['Facilitator', defFac, 'Nama fasilitator / pengajar utama'],
+    ['Max Quota', isOpenForAll.value ? 'Unlimited' : String(props.program?.target_participants_count || 25), isOpenForAll.value ? 'Mode Open for All otomatis Unlimited' : 'Kapasitas maksimal peserta (angka)'],
+    ['Passing Grade', String(props.program?.passing_grade || 70), 'Nilai kelulusan (0 - 100)'],
+    ['Notes', '', 'Catatan tambahan kelas (opsional)']
+  ]
+  const wsInfo = XLSX.utils.aoa_to_sheet(sheet1Rows)
+  wsInfo['!cols'] = [{ wch: 20 }, { wch: 40 }, { wch: 58 }]
+  XLSX.utils.book_append_sheet(wb, wsInfo, 'Class Info')
+
+  // SHEET 2: Materials (Flexible per class for Open for All, synced for Batch)
+  const progMats = Array.isArray(props.program?.materials) ? props.program.materials : []
+  const matHeader = ['Material Code', 'Material Name', 'Day', 'Session Date', 'Hours', 'Facilitator']
+  const matRows = progMats.length > 0
+    ? progMats.map((m, idx) => [
+        m.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`,
+        m.material_name || '',
+        Number(m.day || 1),
+        sDate,
+        2,
+        m.trainer_name || defFac
+      ])
+    : [
+        ['MAT-001', `Pengantar ${progTitle}`, 1, sDate, 4, defFac],
+        ['MAT-002', `Studi Kasus ${progTitle}`, 2, eDate, 4, defFac]
+      ]
+  const wsMat = XLSX.utils.aoa_to_sheet([matHeader, ...matRows])
+  wsMat['!cols'] = [{ wch: 16 }, { wch: 36 }, { wch: 8 }, { wch: 14 }, { wch: 10 }, { wch: 28 }]
+  XLSX.utils.book_append_sheet(wb, wsMat, 'Materials')
+
+  // SHEET 3: Participants (Strictly checked against Master Karyawan)
+  const partHeader = ['NIK', 'Name', 'Position', 'Department', 'Placement']
+  const availableSample = masterList.filter(k => !getAlreadyEnrolledBatch(k)).slice(0, 3)
+  const partRows = availableSample.length > 0
+    ? availableSample.map(emp => [
+        emp.nik || '',
+        emp.nama || '',
+        emp.jabatan || '',
+        emp.departemen || '',
+        emp.kantor_cabang || ''
+      ])
+    : [['BWS-2024-001', 'Contoh Pegawai 1', 'Staff', 'Operasional', 'KC Jakarta']]
+  const wsPart = XLSX.utils.aoa_to_sheet([partHeader, ...partRows])
+  wsPart['!cols'] = [{ wch: 18 }, { wch: 28 }, { wch: 24 }, { wch: 22 }, { wch: 24 }]
+  XLSX.utils.book_append_sheet(wb, wsPart, 'Participants')
+
+  // SHEET 4: Master Karyawan Reference
+  if (masterList.length > 0) {
+    const refRows = [
+      ['NIK', 'Nama', 'Jabatan', 'Departemen', 'Placement / Kantor Cabang', 'Grade'],
+      ...masterList.map(k => [k.nik, k.nama, k.jabatan || '', k.departemen || '', k.kantor_cabang || '', k.golongan || ''])
+    ]
+    const wsRef = XLSX.utils.aoa_to_sheet(refRows)
+    wsRef['!cols'] = [{ wch: 16 }, { wch: 26 }, { wch: 22 }, { wch: 22 }, { wch: 24 }, { wch: 10 }]
+    XLSX.utils.book_append_sheet(wb, wsRef, 'Master Karyawan')
+  }
+
+  XLSX.writeFile(wb, `Template_Import_Class_${props.program?.program_code || 'Program'}.xlsx`)
+}
+
+const classImportStructuredPayload = ref(null) // { class_info, materials, participants } | null
+
+function findSheetByNames(wb, candidates) {
+  for (const cand of candidates) {
+    const found = wb.SheetNames.find(n => normExcelCol(n) === normExcelCol(cand))
+    if (found) return wb.Sheets[found]
+  }
+  return null
+}
+
+async function handleClassImportFileChange(e) {
+  const file = e.target?.files?.[0]
+  if (!file) return
+  classImportFileName.value = file.name
+  classImportError.value = ''
+  classImportPreview.value = null
+  classImportRawRows.value = []
+  classImportStructuredPayload.value = null
+  classImportFilter.value = 'ALL'
+  showClassImportModal.value = true
+  classImportLoading.value = true
+
+  try {
+    const XLSX = await import('xlsx')
+    const buf = await file.arrayBuffer()
+    const wb = XLSX.read(buf, { type: 'array' })
+
+    const infoSheet = findSheetByNames(wb, ['Class Info', 'Info Kelas', 'General Info', 'Class']) || wb.Sheets[wb.SheetNames[0]]
+    const infoAoa = XLSX.utils.sheet_to_json(infoSheet, { header: 1, defval: '' })
+    const firstHeaderNorm = normExcelCol(infoAoa[0]?.[0] || '')
+
+    const isVerticalInfoSheet =
+      firstHeaderNorm === 'field' ||
+      firstHeaderNorm === 'kolom' ||
+      firstHeaderNorm === 'classid' && String(infoAoa[1]?.[0] || '').trim() !== '' && normExcelCol(infoAoa[0]?.[1] || '') === 'value' ||
+      Boolean(findSheetByNames(wb, ['Materials', 'Materi']) && findSheetByNames(wb, ['Participants', 'Peserta']))
+
+    if (isVerticalInfoSheet) {
+      const infoMap = {}
+      infoAoa.forEach(r => {
+        const k = normExcelCol(r[0])
+        if (k && k !== 'field' && k !== 'kolom') {
+          infoMap[k] = r[1]
+        }
+      })
+
+      const maxQuotaRaw = infoMap.maxquota ?? infoMap.quota ?? infoMap.kuota ?? ''
+      const maxQuotaNum = String(maxQuotaRaw).toLowerCase().includes('unlimited') ? null : (parseInt(maxQuotaRaw, 10) || null)
+
+      const classInfo = {
+        class_code: String(infoMap.classid ?? infoMap.classcode ?? infoMap.kodekelas ?? '').trim(),
+        batch_name: String(infoMap.batchname ?? infoMap.namabatch ?? infoMap.namakelas ?? infoMap.classname ?? '').trim(),
+        method: String(infoMap.method ?? infoMap.metode ?? '').trim(),
+        start_date: excelDateToIso(infoMap.startdate ?? infoMap.tanggalmulai ?? infoMap.tglmulai),
+        end_date: excelDateToIso(infoMap.enddate ?? infoMap.tanggalselesai ?? infoMap.tglselesai),
+        daily_schedule: String(infoMap.dailyschedule ?? infoMap.jadwal ?? infoMap.jam ?? '').trim(),
+        location_or_url: String(infoMap.locationorurl ?? infoMap.locationroom ?? infoMap.location ?? infoMap.lokasi ?? '').trim(),
+        trainer_name: String(infoMap.facilitator ?? infoMap.fasilitator ?? infoMap.trainername ?? '').trim(),
+        max_quota: maxQuotaNum,
+        passing_grade: parseInt(infoMap.passinggrade ?? infoMap.kkm ?? '70', 10) || 70,
+        notes: String(infoMap.notes ?? infoMap.catatan ?? '').trim()
+      }
+
+      // Sheet 2: Materials
+      const matSheet = findSheetByNames(wb, ['Materials', 'Materi']) || (wb.SheetNames.length > 1 ? wb.Sheets[wb.SheetNames[1]] : null)
+      const materials = []
+      if (matSheet) {
+        const matObjs = XLSX.utils.sheet_to_json(matSheet, { defval: '' })
+        matObjs.forEach((raw, idx) => {
+          const n = {}
+          Object.entries(raw).forEach(([k, v]) => {
+            n[normExcelCol(k)] = v
+          })
+          const mName = String(n.materialname ?? n.materi ?? n.topic ?? n.sessionname ?? n.namamateri ?? '').trim()
+          const mCode = String(n.materialcode ?? n.kodemateri ?? '').trim()
+          if (!mName && !mCode) return
+          materials.push({
+            row_no: idx + 2,
+            material_code: mCode,
+            material_name: mName,
+            day: Math.max(1, parseInt(n.day ?? n.hari ?? '1', 10) || 1),
+            session_date: excelDateToIso(n.sessiondate ?? n.tanggal ?? n.tgl),
+            duration_hours: parseFloat(n.hours ?? n.durationhours ?? n.jam ?? '2') || 2,
+            trainer_name: String(n.facilitator ?? n.fasilitator ?? n.trainername ?? '').trim()
+          })
+        })
+      }
+
+      // Sheet 3: Participants
+      const partSheet = findSheetByNames(wb, ['Participants', 'Peserta']) || (wb.SheetNames.length > 2 ? wb.Sheets[wb.SheetNames[2]] : null)
+      const participants = []
+      if (partSheet) {
+        const partObjs = XLSX.utils.sheet_to_json(partSheet, { defval: '' })
+        partObjs.forEach((raw, idx) => {
+          const n = {}
+          Object.entries(raw).forEach(([k, v]) => {
+            n[normExcelCol(k)] = v
+          })
+          const nik = String(n.nik ?? n.nip ?? n.employeeid ?? '').trim()
+          const name = String(n.name ?? n.nama ?? n.namapeserta ?? n.namakaryawan ?? '').trim()
+          if (!nik && !name) return
+          participants.push({
+            row_no: idx + 2,
+            nik,
+            name,
+            position: String(n.position ?? n.jabatan ?? '').trim(),
+            department: String(n.department ?? n.departemen ?? n.unitkerja ?? '').trim(),
+            placement: String(n.placement ?? n.kantorcabang ?? n.branch ?? n.penempatan ?? '').trim()
+          })
+        })
+      }
+
+      classImportStructuredPayload.value = { class_info: classInfo, materials, participants }
+      const { data } = await apiClient.post(`/programs/${props.program.id}/import-classes`, {
+        mode: 'preview',
+        class_info: classInfo,
+        materials,
+        participants
+      })
+      classImportPreview.value = data
+      return
+    }
+
+    // Legacy single-sheet fallback
+    const rawObjects = XLSX.utils.sheet_to_json(infoSheet, { defval: '' })
+    const parsed = []
+    rawObjects.forEach((raw, idx) => {
+      const norm = {}
+      Object.entries(raw).forEach(([k, v]) => {
+        norm[normExcelCol(k)] = v
+      })
+      const classCode = String(norm.classid ?? norm.classcode ?? norm.kodekelas ?? '').trim()
+      const batchName = String(norm.batchname ?? norm.namabatch ?? norm.namakelas ?? norm.classname ?? norm.batch ?? '').trim()
+      const nik = String(norm.nik ?? norm.nip ?? norm.employeeid ?? '').trim()
+      const name = String(norm.name ?? norm.nama ?? norm.namapeserta ?? norm.namakaryawan ?? '').trim()
+
+      if (!classCode && !batchName && !nik && !name) return
+
+      parsed.push({
+        row_no: idx + 2,
+        class_code: classCode,
+        batch_name: batchName,
+        method: String(norm.method ?? norm.metode ?? '').trim(),
+        start_date: excelDateToIso(norm.startdate ?? norm.tanggalmulai ?? norm.tglmulai),
+        end_date: excelDateToIso(norm.enddate ?? norm.tanggalselesai ?? norm.tglselesai),
+        daily_schedule: String(norm.dailyschedule ?? norm.jadwal ?? norm.jam ?? '').trim(),
+        location_or_url: String(norm.locationorurl ?? norm.location ?? norm.room ?? norm.lokasi ?? norm.ruangan ?? '').trim(),
+        trainer_name: String(norm.facilitator ?? norm.trainername ?? norm.fasilitator ?? norm.pengajar ?? '').trim(),
+        max_quota: norm.maxquota ?? norm.quota ?? norm.kuota ?? null,
+        passing_grade: norm.passinggrade ?? norm.kkm ?? null,
+        nik,
+        name,
+        position: String(norm.position ?? norm.jabatan ?? '').trim(),
+        department: String(norm.department ?? norm.departemen ?? norm.unitkerja ?? '').trim(),
+        placement: String(norm.placement ?? norm.kantorcabang ?? norm.branch ?? norm.penempatan ?? '').trim()
+      })
+    })
+
+    if (parsed.length === 0) {
+      classImportError.value = l(
+        'No valid rows found in Excel file. Use the 3-sheet Class Import template.',
+        'Tidak ditemukan data yang valid di file Excel. Gunakan templat 3-sheet Import Class.'
+      )
+      return
+    }
+
+    classImportRawRows.value = parsed
+    const { data } = await apiClient.post(`/programs/${props.program.id}/import-classes`, {
+      mode: 'preview',
+      rows: parsed
+    })
+    classImportPreview.value = data
+  } catch (err) {
+    classImportError.value = err.response?.data?.message || err.message || l(
+      'Failed to parse Class & Participants Excel.',
+      'Gagal membaca file Excel Class & Peserta.'
+    )
+  } finally {
+    classImportLoading.value = false
+    if (e.target) e.target.value = ''
+  }
+}
+
+const filteredClassImportRows = computed(() => {
+  const rows = classImportPreview.value?.rows_preview || []
+  if (classImportFilter.value === 'VALID') {
+    return rows.filter(r => r.status === 'VALID' || r.status === 'CLASS_ONLY')
+  }
+  if (classImportFilter.value === 'REJECTED') {
+    return rows.filter(r => r.status === 'REJECTED')
+  }
+  return rows
+})
+
+async function commitClassImport() {
+  if (!classImportPreview.value) return
+  if (!classImportStructuredPayload.value && classImportRawRows.value.length === 0) return
+
+  const s = classImportPreview.value.summary || {}
+  if ((s.classes_count || 0) === 0 || ((s.valid_rows || 0) === 0 && (s.class_only_rows || 0) === 0 && (s.materials_count || 0) === 0)) {
+    classImportError.value = l(
+      'No valid class/participant data available to import. Please check the errors above.',
+      'Tidak ada data kelas/peserta yang valid untuk di-import. Perbaiki data yang ditolak terlebih dahulu.'
+    )
+    return
+  }
+
+  const hasRejected = Number(s.rejected_rows || 0) > 0
+  const ok = await confirmAction({
+    title: hasRejected
+      ? l('Proceed with Partial Import?', 'Lanjutkan Import? (Sebagian Ditolak)')
+      : l('Confirm Import Class, Materials & Participants?', 'Konfirmasi Import Class, Materi & Peserta?'),
+    message: hasRejected
+      ? l(
+          `Found ${s.rejected_rows} invalid employee row(s) (not in Master Karyawan / batch conflict) that will be REJECTED. Proceed importing ${s.valid_rows} valid participant(s) and ${s.materials_count || 0} material(s)?`,
+          `Ditemukan ${s.rejected_rows} baris peserta tidak sesuai ketentuan (tidak di Master Karyawan / bentrok batch) yang akan DITOLAK. Lanjutkan import ${s.valid_rows} peserta valid & ${s.materials_count || 0} materi?`
+        )
+      : l(
+          `Import class with ${s.materials_count || 0} material(s) and ${s.valid_rows} valid participant(s)?`,
+          `Import kelas beserta ${s.materials_count || 0} materi dan ${s.valid_rows} peserta valid?`
+        ),
+    confirmText: hasRejected ? l('Yes, Reject Invalid & Import Valid', 'Ya, Tolak yg Tidak Sesuai & Import Valid') : l('Yes, Import Now', 'Ya, Import Sekarang'),
+    cancelText: l('No, Cancel', 'Tidak, Batal')
+  })
+  if (!ok) return
+
+  classImportCommitting.value = true
+  classImportError.value = ''
+  try {
+    const body = classImportStructuredPayload.value
+      ? { mode: 'commit', ...classImportStructuredPayload.value }
+      : { mode: 'commit', rows: classImportRawRows.value }
+
+    const { data } = await apiClient.post(`/programs/${props.program.id}/import-classes`, body)
+    showClassImportModal.value = false
+    feedback.value = {
+      type: 'success',
+      message: data.message || l('Class, materials & participants imported successfully.', 'Class, materi & peserta berhasil di-import.')
+    }
+    emit('refresh-program')
+  } catch (err) {
+    classImportError.value = err.response?.data?.message || l('Failed to commit class import.', 'Gagal menyimpan hasil import kelas.')
+  } finally {
+    classImportCommitting.value = false
+  }
+}
+
 onMounted(() => {
   buildDefaultBatchForm()
 })
@@ -517,8 +948,8 @@ onMounted(() => {
             <p class="text-xs text-gray-500 mt-0.5">
               {{ isOpenForAll
                 ? $l(
-                  'Open for All programs automatically maintain 1 single class with unlimited participant capacity. Use Detail to enroll employees (Select All or individual).',
-                  'Program Open for All otomatis memiliki 1 kelas tunggal dengan kuota tanpa batas (Unlimited). Buka Detail untuk mendaftarkan peserta (Select All atau pilih individu).'
+                  'Open for All: You can add multiple classes manually, participants are unlocked (unlimited quota & cross-class allowed), and each class can have different materials.',
+                  'Open for All: Anda tetap bisa menambah banyak kelas secara manual, peserta tidak dikunci (kuota tanpa batas & bebas lintas kelas), dan materi bisa berbeda per kelas.'
                 )
                 : $l(
                   'Create multiple class batches directly from this program and configure student capacity (quota). The Class module is reserved for batch detailing.',
@@ -542,22 +973,42 @@ onMounted(() => {
           </div>
         </div>
 
-        <button
-          v-if="!isOpenForAll || classes.length === 0"
-          type="button"
-          @click="showCreateForm ? (showCreateForm = false) : openCreatePanel()"
-          class="px-4 py-2.5 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer shrink-0 self-start sm:self-center"
-        >
-          <Plus v-if="!showCreateForm" class="w-4 h-4" />
-          <X v-else class="w-4 h-4" />
-          <span>{{ showCreateForm ? $l('Close Form', 'Tutup Form') : (isOpenForAll ? $l('Create Single Class', 'Buat Kelas Tunggal') : $l('Create Class Batch', 'Buat Class Baru')) }}</span>
-        </button>
-        <span
-          v-else
-          class="px-3.5 py-2 rounded-full bg-indigo-50 text-indigo-800 border border-indigo-200 text-xs font-bold shrink-0 self-start sm:self-center"
-        >
-          {{ $l('Auto 1 Class (Open for All)', 'Otomatis 1 Kelas (Open for All)') }}
-        </span>
+        <div class="flex flex-wrap items-center gap-2 shrink-0 self-start sm:self-center">
+          <button
+            type="button"
+            @click="downloadClassTemplateXlsx"
+            class="px-3.5 py-2.5 rounded-full bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+          >
+            <Download class="w-3.5 h-3.5 text-[#0067AC]" />
+            <span>{{ $l('Template Excel', 'Templat Excel') }}</span>
+          </button>
+
+          <button
+            type="button"
+            @click="classImportInputRef?.click()"
+            class="px-3.5 py-2.5 rounded-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-200 text-emerald-800 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition cursor-pointer"
+          >
+            <Upload class="w-3.5 h-3.5" />
+            <span>{{ $l('Import Class & Students', 'Import Class & Peserta') }}</span>
+          </button>
+          <input
+            ref="classImportInputRef"
+            type="file"
+            accept=".xlsx,.xls,.csv"
+            class="hidden"
+            @change="handleClassImportFileChange"
+          />
+
+          <button
+            type="button"
+            @click="showCreateForm ? (showCreateForm = false) : openCreatePanel()"
+            class="px-4 py-2.5 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer"
+          >
+            <Plus v-if="!showCreateForm" class="w-4 h-4" />
+            <X v-else class="w-4 h-4" />
+            <span>{{ showCreateForm ? $l('Close Form', 'Tutup Form') : (isOpenForAll ? $l('Create New Class', 'Tambah Class Baru') : $l('Create Class Batch', 'Buat Class Baru')) }}</span>
+          </button>
+        </div>
       </div>
 
       <!-- Picked Target Jabatan & Competencies from Tab 1 -->
@@ -688,9 +1139,11 @@ onMounted(() => {
           <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Start Date', 'Tanggal Mulai') }} *</label>
           <input
             v-model="form.start_date"
-            @change="onBatchDatesChange"
+            :min="programPeriodStart || undefined"
+            :max="programPeriodEnd || undefined"
             type="date"
-            class="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 font-semibold text-gray-900 focus:border-[#0067AC] focus:outline-none"
+            class="w-full px-3.5 py-2.5 rounded-xl border font-semibold focus:border-[#0067AC] focus:outline-none transition"
+            :class="datePeriodViolation ? 'border-rose-500 bg-rose-50/40 text-rose-900' : 'border-gray-300 text-gray-900'"
           />
         </div>
 
@@ -698,9 +1151,11 @@ onMounted(() => {
           <label class="block font-bold text-gray-700 mb-1.5">{{ $l('End Date', 'Tanggal Selesai') }} *</label>
           <input
             v-model="form.end_date"
-            @change="onBatchDatesChange"
+            :min="form.start_date || programPeriodStart || undefined"
+            :max="programPeriodEnd || undefined"
             type="date"
-            class="w-full px-3.5 py-2.5 rounded-xl border border-gray-300 font-semibold text-gray-900 focus:border-[#0067AC] focus:outline-none"
+            class="w-full px-3.5 py-2.5 rounded-xl border font-semibold focus:border-[#0067AC] focus:outline-none transition"
+            :class="datePeriodViolation ? 'border-rose-500 bg-rose-50/40 text-rose-900' : 'border-gray-300 text-gray-900'"
           />
         </div>
 
@@ -715,34 +1170,19 @@ onMounted(() => {
           />
         </div>
 
-        <div>
-          <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Duration (Hours)', 'Durasi (Jam)') }} *</label>
-          <div class="relative">
-            <input
-              v-model.number="form.duration_hours"
-              type="number"
-              min="0.5"
-              max="1000"
-              step="0.5"
-              class="w-full pl-3.5 pr-16 py-2.5 rounded-xl border border-gray-300 font-mono font-bold text-[#0067AC] focus:border-[#0067AC] focus:outline-none"
-            />
-            <span class="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-gray-400 pointer-events-none">{{ $l('Hours', 'Jam') }}</span>
-          </div>
-        </div>
-
-        <div>
-          <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Total Days', 'Jumlah Hari (Day)') }} *</label>
-          <div class="relative">
-            <input
-              v-model.number="form.duration_days"
-              type="number"
-              min="1"
-              max="365"
-              step="1"
-              class="w-full pl-3.5 pr-14 py-2.5 rounded-xl border border-gray-300 font-mono font-bold text-gray-900 focus:border-[#0067AC] focus:outline-none"
-            />
-            <span class="absolute right-3 top-1/2 -translate-y-1/2 text-[11px] font-bold text-gray-400 pointer-events-none">{{ $l('Days', 'Hari') }}</span>
-          </div>
+        <div
+          v-if="programPeriodStart || programPeriodEnd || datePeriodViolation"
+          class="md:col-span-2 lg:col-span-3 rounded-2xl px-3.5 py-2.5 border text-[11px] flex items-center gap-2"
+          :class="datePeriodViolation ? 'bg-rose-50 border-rose-300 text-rose-800 font-bold' : 'bg-[#EBF4FC]/70 border-blue-200/80 text-[#002855] font-semibold'"
+        >
+          <AlertCircle class="w-4 h-4 shrink-0" :class="datePeriodViolation ? 'text-rose-600' : 'text-[#0067AC]'" />
+          <span v-if="datePeriodViolation">{{ $l(datePeriodViolation.en, datePeriodViolation.id) }}</span>
+          <span v-else>
+            {{ $l(
+              `Allowed Program Date Period: ${formatScheduleRange(programPeriodStart || programPeriodEnd, programPeriodEnd || programPeriodStart)} (${program.duration_hours || 8} Hrs / ${program.duration_days || 1} Days from Program Tab).`,
+              `Batas Date Period Program: ${formatScheduleRange(programPeriodStart || programPeriodEnd, programPeriodEnd || programPeriodStart)} (${program.duration_hours || 8} Jam / ${program.duration_days || 1} Hari mengikuti Tab Program).`
+            ) }}
+          </span>
         </div>
 
         <div class="md:col-span-2">
@@ -863,6 +1303,9 @@ onMounted(() => {
                   `Terpilih ${selectedParticipantNiks.length} dari kuota ${form.max_quota} murid. Peserta juga bisa dikelola nanti di detailing modul Class.`
                 )
               }}
+              <span v-if="alreadyEnrolledCount > 0" class="text-amber-700 font-semibold">
+                • {{ $l(`${alreadyEnrolledCount} already in other batches (disabled).`, `${alreadyEnrolledCount} sudah masuk batch lain (dinonaktifkan).`) }}
+              </span>
             </p>
           </div>
 
@@ -870,11 +1313,11 @@ onMounted(() => {
             <button
               type="button"
               @click="selectAllKaryawan"
-              :disabled="filteredKaryawans.length === 0"
+              :disabled="availableFilteredKaryawans.length === 0"
               class="px-2.5 py-1.5 rounded-xl bg-white border border-gray-300 hover:border-[#0067AC] hover:text-[#0067AC] text-[11px] font-bold text-gray-700 transition flex items-center gap-1 cursor-pointer disabled:opacity-40"
             >
               <CheckSquare class="w-3.5 h-3.5 text-[#0067AC]" />
-              <span>{{ $l(`Select All (${filteredKaryawans.length})`, `Select All Karyawan (${filteredKaryawans.length})`) }}</span>
+              <span>{{ $l(`Select All (${availableFilteredKaryawans.length})`, `Select All Karyawan (${availableFilteredKaryawans.length})`) }}</span>
             </button>
 
             <button
@@ -917,15 +1360,27 @@ onMounted(() => {
             v-for="emp in filteredKaryawans"
             :key="emp.nik"
             type="button"
-            @click="toggleParticipant(emp.nik)"
-            class="text-left px-3 py-2 rounded-xl border text-[11px] transition flex items-start justify-between gap-2 cursor-pointer"
-            :class="selectedParticipantNiks.includes(emp.nik) ? 'bg-[#EBF4FC] border-[#0067AC] text-[#002855]' : 'bg-white border-gray-200 text-gray-700 hover:border-blue-200'"
+            :disabled="Boolean(getAlreadyEnrolledBatch(emp))"
+            @click="toggleParticipant(emp)"
+            class="text-left px-3 py-2 rounded-xl border text-[11px] transition flex items-start justify-between gap-2"
+            :class="getAlreadyEnrolledBatch(emp)
+              ? 'bg-gray-100/80 border-gray-200 text-gray-400 opacity-65 cursor-not-allowed'
+              : selectedParticipantNiks.includes(emp.nik)
+                ? 'bg-[#EBF4FC] border-[#0067AC] text-[#002855] cursor-pointer'
+                : 'bg-white border-gray-200 text-gray-700 hover:border-blue-200 cursor-pointer'"
           >
             <div class="min-w-0">
-              <div class="flex items-center gap-1.5">
+              <div class="flex items-center gap-1.5 flex-wrap">
                 <p class="font-bold truncate">{{ emp.nama }}</p>
                 <span
-                  v-if="targetPositions.includes(emp.jabatan)"
+                  v-if="getAlreadyEnrolledBatch(emp)"
+                  class="px-1.5 py-0.2 rounded-full bg-gray-200 text-gray-600 border border-gray-300 text-[9px] font-bold shrink-0 max-w-[140px] truncate"
+                  :title="getAlreadyEnrolledBatch(emp)"
+                >
+                  {{ $l('Enrolled:', 'Terdaftar:') }} {{ getAlreadyEnrolledBatch(emp) }}
+                </span>
+                <span
+                  v-else-if="targetPositions.includes(emp.jabatan)"
                   class="px-1.5 py-0.2 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold shrink-0"
                 >
                   {{ $l('Match', 'Sesuai') }}
@@ -933,7 +1388,7 @@ onMounted(() => {
               </div>
               <p class="text-[10px] text-gray-500 truncate">{{ emp.nik }} • {{ emp.jabatan }}</p>
             </div>
-            <CheckCircle2 v-if="selectedParticipantNiks.includes(emp.nik)" class="w-4 h-4 text-[#0067AC] shrink-0 mt-0.5" />
+            <CheckCircle2 v-if="!getAlreadyEnrolledBatch(emp) && selectedParticipantNiks.includes(emp.nik)" class="w-4 h-4 text-[#0067AC] shrink-0 mt-0.5" />
           </button>
         </div>
       </div>
@@ -1146,6 +1601,261 @@ onMounted(() => {
             <Save class="w-3.5 h-3.5" />
             <span>{{ savingPic ? $l('Saving...', 'Menyimpan...') : $l('Save Person in Charge', 'Simpan Penanggung Jawab') }}</span>
           </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Modal Preview Import Class & Participants -->
+    <div
+      v-if="showClassImportModal"
+      class="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4"
+    >
+      <div class="bg-white rounded-3xl w-full max-w-5xl max-h-[90vh] flex flex-col shadow-2xl border border-gray-200 overflow-hidden">
+        <div class="px-6 py-4 bg-[#F8FAFC] border-b border-gray-200 flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-2xl bg-emerald-50 text-emerald-700 flex items-center justify-center shrink-0 border border-emerald-200">
+              <FileSpreadsheet class="w-5 h-5" />
+            </div>
+            <div class="min-w-0">
+              <h4 class="text-sm font-extrabold text-gray-900">
+                {{ $l('Preview Import Class & Participants', 'Pratinjau Import Class & Peserta') }}
+              </h4>
+              <p class="text-[11px] text-gray-500 font-mono truncate">
+                {{ classImportFileName }} • Program {{ program?.program_code }}
+              </p>
+            </div>
+          </div>
+          <button type="button" @click="showClassImportModal = false" class="p-1.5 text-gray-400 hover:text-gray-700 cursor-pointer">
+            <X class="w-5 h-5" />
+          </button>
+        </div>
+
+        <div class="p-6 overflow-y-auto space-y-5 flex-1">
+          <div v-if="classImportLoading" class="py-12 text-center space-y-3">
+            <div class="w-8 h-8 border-4 border-[#0067AC] border-t-transparent rounded-full animate-spin mx-auto"></div>
+            <p class="text-xs text-gray-500 font-semibold">
+              {{ $l('Validating Excel rows against Master Karyawan & batch rules...', 'Memvalidasi data Excel dengan Master Karyawan & aturan batch...') }}
+            </p>
+          </div>
+
+          <div v-else-if="classImportError" class="p-4 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center gap-2">
+            <AlertCircle class="w-4 h-4 shrink-0" />
+            <span>{{ classImportError }}</span>
+          </div>
+
+          <template v-else-if="classImportPreview">
+            <!-- Summary KPIs -->
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div class="p-3.5 rounded-2xl bg-slate-50 border border-gray-200">
+                <span class="text-[10px] font-bold uppercase text-gray-500 block">{{ $l('Participants in Sheet', 'Peserta di Excel') }}</span>
+                <span class="text-lg font-extrabold font-mono text-gray-900">{{ classImportPreview.summary?.total_rows || 0 }}</span>
+              </div>
+              <div class="p-3.5 rounded-2xl bg-[#EBF4FC] border border-blue-200">
+                <span class="text-[10px] font-bold uppercase text-[#0067AC] block">{{ $l('Materials (Sheet 2)', 'Materi (Sheet 2)') }}</span>
+                <span class="text-lg font-extrabold font-mono text-[#0067AC]">{{ classImportPreview.summary?.materials_count || 0 }}</span>
+              </div>
+              <div class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200">
+                <span class="text-[10px] font-bold uppercase text-emerald-700 block">{{ $l('Valid Employees', 'Peserta Valid') }}</span>
+                <span class="text-lg font-extrabold font-mono text-emerald-700">{{ classImportPreview.summary?.valid_rows || 0 }}</span>
+              </div>
+              <div class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200">
+                <span class="text-[10px] font-bold uppercase text-rose-700 block">{{ $l('Rejected Rows', 'Ditolak / Tidak Sesuai') }}</span>
+                <span class="text-lg font-extrabold font-mono text-rose-700">{{ classImportPreview.summary?.rejected_rows || 0 }}</span>
+              </div>
+            </div>
+
+            <!-- Sheet 2 Materials Preview (when structured 3-sheet workbook is used) -->
+            <div v-if="(classImportPreview.materials_preview || []).length > 0" class="space-y-2">
+              <p class="text-[11px] font-extrabold uppercase tracking-wider text-gray-600">
+                {{ $l('Sheet 2: Materials Included in This Class', 'Sheet 2: Materi Kelas') }} ({{ classImportPreview.materials_preview.length }})
+              </p>
+              <div class="overflow-x-auto rounded-2xl border border-gray-200">
+                <table class="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr class="bg-gray-50 text-[10px] font-extrabold uppercase tracking-wider text-gray-600 border-b border-gray-200">
+                      <th class="py-2 px-3 w-24">{{ $l('Code', 'Kode') }}</th>
+                      <th class="py-2 px-3">{{ $l('Material Name', 'Nama Materi') }}</th>
+                      <th class="py-2 px-3 w-16 text-center">{{ $l('Day', 'Hari') }}</th>
+                      <th class="py-2 px-3 w-28">{{ $l('Date', 'Tanggal') }}</th>
+                      <th class="py-2 px-3 w-16 text-center">{{ $l('Hours', 'Jam') }}</th>
+                      <th class="py-2 px-3">{{ $l('Facilitator', 'Fasilitator') }}</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-100">
+                    <tr v-for="(m, mIdx) in classImportPreview.materials_preview" :key="mIdx">
+                      <td class="py-1.5 px-3 font-mono text-[#0067AC]">{{ m.material_code }}</td>
+                      <td class="py-1.5 px-3 font-semibold text-gray-900">{{ m.topic }}</td>
+                      <td class="py-1.5 px-3 text-center font-mono">{{ m.day }}</td>
+                      <td class="py-1.5 px-3 font-mono text-gray-600">{{ m.session_date }}</td>
+                      <td class="py-1.5 px-3 text-center font-mono">{{ m.duration_hours }}j</td>
+                      <td class="py-1.5 px-3 text-gray-600">{{ m.trainer_name }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Warning Banner when Rejected rows exist -->
+            <div
+              v-if="(classImportPreview.summary?.rejected_rows || 0) > 0"
+              class="p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5"
+            >
+              <AlertTriangle class="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <div class="space-y-1">
+                <p class="font-bold">
+                  {{ $l(
+                    `${classImportPreview.summary.rejected_rows} row(s) do not meet Master Karyawan or Batch validation and will be REJECTED upon confirmation:`,
+                    `${classImportPreview.summary.rejected_rows} baris tidak sesuai ketentuan dan akan DITOLAK saat konfirmasi:`
+                  ) }}
+                </p>
+                <p class="text-[11px] font-mono">
+                  • {{ $l('Not found in Master Karyawan:', 'Tidak ada di Master Karyawan:') }} {{ classImportPreview.summary.not_found_in_master_count || 0 }}
+                  • {{ $l('Already in previous batch:', 'Sudah di batch sebelumnya:') }} {{ classImportPreview.summary.already_in_other_batch_count || 0 }}
+                  • {{ $l('Duplicates / Already in class:', 'Duplikat / Sudah terdaftar:') }} {{ classImportPreview.summary.duplicate_count || 0 }}
+                  • {{ $l('Invalid class dates:', 'Tanggal kelas di luar periode:') }} {{ classImportPreview.summary.invalid_date_count || 0 }}
+                </p>
+              </div>
+            </div>
+
+            <!-- Class Summary Pills -->
+            <div class="space-y-2">
+              <p class="text-[11px] font-extrabold uppercase tracking-wider text-gray-600">
+                {{ $l('Target Class Batches', 'Ringkasan Kelas Tujuan') }}
+              </p>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                <div
+                  v-for="cls in classImportPreview.classes_preview"
+                  :key="cls.target_key"
+                  class="p-3 rounded-2xl border text-xs flex items-center justify-between gap-2"
+                  :class="cls.date_error ? 'bg-rose-50 border-rose-200' : 'bg-white border-gray-200'"
+                >
+                  <div class="min-w-0">
+                    <div class="flex items-center gap-1.5 flex-wrap">
+                      <span class="px-2 py-0.5 rounded bg-[#EBF4FC] text-[#0067AC] font-mono text-[10px] font-bold">
+                        {{ cls.class_code || (cls.existing_class_id ? '#' + cls.existing_class_id : $l('NEW CLASS', 'KELAS BARU')) }}
+                      </span>
+                      <span class="font-bold text-gray-900 truncate">{{ cls.batch_name }}</span>
+                    </div>
+                    <p class="text-[10px] text-gray-500 font-mono mt-1">
+                      {{ cls.method }} • {{ cls.start_date }} ~ {{ cls.end_date }}
+                    </p>
+                    <p v-if="cls.date_error" class="text-[10px] text-rose-700 font-bold mt-0.5">{{ cls.date_error }}</p>
+                  </div>
+                  <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono text-[11px] font-bold shrink-0">
+                    +{{ cls.valid_count }} {{ $l('Valid', 'Valid') }}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Filter & Rows Preview Table -->
+            <div class="space-y-2">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <p class="text-[11px] font-extrabold uppercase tracking-wider text-gray-600">
+                  {{ $l('Employee Validation Details', 'Rincian Validasi Peserta') }}
+                </p>
+                <div class="flex items-center gap-1.5 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    @click="classImportFilter = 'ALL'"
+                    class="px-2.5 py-1 rounded-lg cursor-pointer"
+                    :class="classImportFilter === 'ALL' ? 'bg-[#0067AC] text-white' : 'bg-gray-100 text-gray-600'"
+                  >
+                    {{ $l('All', 'Semua') }} ({{ classImportPreview.summary?.total_rows || 0 }})
+                  </button>
+                  <button
+                    type="button"
+                    @click="classImportFilter = 'VALID'"
+                    class="px-2.5 py-1 rounded-lg cursor-pointer"
+                    :class="classImportFilter === 'VALID' ? 'bg-emerald-600 text-white' : 'bg-gray-100 text-gray-600'"
+                  >
+                    {{ $l('Valid', 'Valid') }} ({{ (classImportPreview.summary?.valid_rows || 0) + (classImportPreview.summary?.class_only_rows || 0) }})
+                  </button>
+                  <button
+                    type="button"
+                    @click="classImportFilter = 'REJECTED'"
+                    class="px-2.5 py-1 rounded-lg cursor-pointer"
+                    :class="classImportFilter === 'REJECTED' ? 'bg-rose-600 text-white' : 'bg-gray-100 text-gray-600'"
+                  >
+                    {{ $l('Rejected', 'Ditolak') }} ({{ classImportPreview.summary?.rejected_rows || 0 }})
+                  </button>
+                </div>
+              </div>
+
+              <div class="overflow-x-auto rounded-2xl border border-gray-200">
+                <table class="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr class="bg-gray-50 text-[10px] font-extrabold uppercase tracking-wider text-gray-600 border-b border-gray-200">
+                      <th class="py-2.5 px-3 w-12 text-center">{{ $l('Row', 'Br') }}</th>
+                      <th class="py-2.5 px-3">{{ $l('Target Class', 'Kelas Tujuan') }}</th>
+                      <th class="py-2.5 px-3">NIK &amp; {{ $l('Name', 'Nama') }}</th>
+                      <th class="py-2.5 px-3">{{ $l('Position / Placement', 'Jabatan / Penempatan') }}</th>
+                      <th class="py-2.5 px-3 w-28 text-center">{{ $l('Status', 'Status') }}</th>
+                      <th class="py-2.5 px-3">{{ $l('Validation Note', 'Keterangan Validasi') }}</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-100">
+                    <tr
+                      v-for="(row, rIdx) in filteredClassImportRows"
+                      :key="rIdx"
+                      :class="row.status === 'REJECTED' ? 'bg-rose-50/40' : 'hover:bg-gray-50/60'"
+                    >
+                      <td class="py-2 px-3 text-center font-mono text-gray-400">{{ row.row_no }}</td>
+                      <td class="py-2 px-3 font-semibold text-gray-800">{{ row.class_label }}</td>
+                      <td class="py-2 px-3">
+                        <p class="font-bold text-gray-900">{{ row.name }}</p>
+                        <p class="text-[10px] font-mono text-gray-500">{{ row.nik }}</p>
+                      </td>
+                      <td class="py-2 px-3 text-[11px] text-gray-600">
+                        <p>{{ row.position }}</p>
+                        <p class="text-[10px] text-gray-400">{{ row.department }} • {{ row.placement }}</p>
+                      </td>
+                      <td class="py-2 px-3 text-center">
+                        <span
+                          class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border"
+                          :class="row.status === 'REJECTED'
+                            ? 'bg-rose-100 text-rose-800 border-rose-200'
+                            : row.status === 'CLASS_ONLY'
+                              ? 'bg-blue-50 text-[#0067AC] border-blue-200'
+                              : 'bg-emerald-50 text-emerald-700 border-emerald-200'"
+                        >
+                          {{ row.status === 'REJECTED' ? $l('REJECTED', 'DITOLAK') : row.status === 'CLASS_ONLY' ? $l('CLASS', 'KELAS') : $l('VALID', 'VALID') }}
+                        </span>
+                      </td>
+                      <td class="py-2 px-3 text-[11px]" :class="row.status === 'REJECTED' ? 'text-rose-700 font-semibold' : 'text-gray-600'">
+                        {{ row.reason }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </template>
+        </div>
+
+        <div class="px-6 py-4 bg-gray-50 border-t border-gray-200 flex flex-wrap items-center justify-between gap-3">
+          <span class="text-[11px] text-gray-500">
+            {{ $l('Only VALID rows matching Master Karyawan & batch rules will be imported.', 'Hanya baris VALID yang sesuai Master Karyawan & aturan batch yang akan disimpan.') }}
+          </span>
+          <div class="flex items-center gap-2">
+            <button
+              type="button"
+              @click="showClassImportModal = false"
+              class="px-4 py-2 rounded-xl border border-gray-300 bg-white text-gray-700 text-xs font-bold hover:bg-gray-100 cursor-pointer"
+            >
+              {{ $l('Cancel', 'Batal') }}
+            </button>
+            <button
+              v-if="classImportPreview"
+              type="button"
+              :disabled="classImportCommitting || (classImportPreview.summary?.classes_count || 0) === 0 || ((classImportPreview.summary?.valid_rows || 0) === 0 && (classImportPreview.summary?.class_only_rows || 0) === 0 && (classImportPreview.summary?.materials_count || 0) === 0)"
+              @click="commitClassImport"
+              class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
+            >
+              <CheckCircle2 class="w-4 h-4" />
+              <span>{{ classImportCommitting ? $l('Importing...', 'Mengimport...') : $l('Confirm & Import Valid Rows', 'Konfirmasi & Import Data Valid') }}</span>
+            </button>
+          </div>
         </div>
       </div>
     </div>

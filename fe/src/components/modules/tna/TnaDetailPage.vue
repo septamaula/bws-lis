@@ -23,6 +23,7 @@ import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
 import { useConfirm } from '@/composables/useConfirm'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
+import TnaApprovalWorkflowPanel from './TnaApprovalWorkflowPanel.vue'
 
 const { l } = useI18n()
 const { confirmAction } = useConfirm()
@@ -91,6 +92,11 @@ async function loadDetail() {
   } finally {
     loading.value = false
   }
+}
+
+    async function onWorkflowUpdated() {
+  await loadDetail()
+  emit('refresh-list')
 }
 
 onMounted(() => {
@@ -306,6 +312,16 @@ async function downloadDocument() {
       </div>
 
     </div>
+
+    <!-- Horizontal Multi-Approval Flow & Authorization Actions -->
+    <TnaApprovalWorkflowPanel
+      v-if="proposal"
+      :proposal="proposal"
+      :flow-steps="flowSteps"
+      :current-step="currentStep"
+      :can-approve="canApprove"
+      @updated="onWorkflowUpdated"
+    />
 
     <!-- 2. Standard Detail Table: Breakdown Anggaran & Program -->
     <DetailTable

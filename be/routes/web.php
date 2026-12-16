@@ -1,19 +1,24 @@
 <?php
 
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
-    return response()->json([
-        'service' => 'BWS Learning Integrated System (LIS) — Backend REST API',
-        'framework' => 'Laravel '.app()->version(),
-        'php' => PHP_VERSION,
-        'status' => 'running',
-        'endpoints' => [
-            'api_health' => url('/api/health'),
-            'fe_ops_portal' => 'http://localhost:5174',
-            'pwa_learner_portal' => 'http://localhost:5175',
-        ],
-    ]);
+Route::get('/', function (Request $request) {
+    if ($request->expectsJson() || app()->runningUnitTests()) {
+        return response()->json([
+            'service' => 'BWS Learning Integrated System (LIS) — Backend REST API',
+            'framework' => 'Laravel '.app()->version(),
+            'php' => PHP_VERSION,
+            'status' => 'running',
+            'endpoints' => [
+                'api_health' => url('/api/health'),
+                'fe_ops_portal' => app()->isProduction() ? url('/admin') : 'http://localhost:5174',
+                'pwa_learner_portal' => app()->isProduction() ? url('/mobile') : 'http://localhost:5175',
+            ],
+        ]);
+    }
+
+    return view('portal_hub');
 });
 
 Route::get('/login', function () {

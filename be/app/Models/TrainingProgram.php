@@ -174,4 +174,14 @@ class TrainingProgram extends Model
     {
         return $this->hasMany(ProgramEmployeeBudget::class, 'training_program_id');
     }
+
+    public function financialTransactions(): HasMany
+    {
+        return $this->hasMany(FinancialTransaction::class, 'training_program_id');
+    }
+
+    public function competencyHistories(): HasMany
+    {
+        return $this->hasMany(EmployeeCompetencyHistory::class, 'training_program_id');
+    }
 }

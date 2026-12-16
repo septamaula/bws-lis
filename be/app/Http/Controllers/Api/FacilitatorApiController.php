@@ -63,6 +63,9 @@ class FacilitatorApiController extends Controller
             'email' => 'nullable|email|max:100',
             'specialization' => 'nullable|string|max:255',
             'address' => 'nullable|string',
+            'bank_name' => 'nullable|string|max:80',
+            'account_number' => 'nullable|string|max:60',
+            'account_name' => 'nullable|string|max:150',
             'is_active' => 'nullable|boolean',
         ]);
 
@@ -109,6 +112,9 @@ class FacilitatorApiController extends Controller
             'email' => 'nullable|email|max:100',
             'specialization' => 'nullable|string|max:255',
             'address' => 'nullable|string',
+            'bank_name' => 'nullable|string|max:80',
+            'account_number' => 'nullable|string|max:60',
+            'account_name' => 'nullable|string|max:150',
             'is_active' => 'nullable|boolean',
         ]);
 

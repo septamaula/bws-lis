@@ -213,6 +213,7 @@ const certifiedClasses = computed(() =>
   enrolledClasses.value.filter((c) => c.completion_status === 'PASSED' && c.certificate_number)
 );
 
+const baseUrl = import.meta.env.BASE_URL || '/';
 const opsPortalUrl = import.meta.env.VITE_OPS_URL || 'http://localhost:5174';
 
 function notifySuccess(msg: string) {
@@ -586,7 +587,7 @@ function printPage() {
 
       <div class="max-w-5xl mx-auto flex items-center justify-between relative z-10">
         <div class="flex items-center gap-3">
-          <img src="/images/bws-logo-primary.png" alt="Bank Woori Saudara" class="h-8 w-auto object-contain" />
+          <img :src="`${baseUrl}images/bws-logo-primary.png`" alt="Bank Woori Saudara" class="h-8 w-auto object-contain" />
           <div class="h-6 w-px bg-slate-200 hidden sm:block"></div>
           <div>
             <div class="flex items-center gap-1.5">

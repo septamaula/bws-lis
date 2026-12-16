@@ -27,6 +27,7 @@ import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
 import { useConfirm } from '@/composables/useConfirm'
+import TnaApprovalWorkflowPanel from './TnaApprovalWorkflowPanel.vue'
 
 const { l, t } = useI18n()
 const { confirmAction } = useConfirm()
@@ -38,11 +39,14 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['back', 'created'])
+const emit = defineEmits(['back', 'created', 'refresh-list'])
 const auth = useAuthStore()
 
 const isEditMode = computed(() => !!props.editProposalId)
 const editingProposal = ref(null)
+const flowSteps = ref([])
+const currentStep = ref(null)
+const canApprove = ref(false)
 const existingAttachment = ref(null)
 
 // Master Data State
@@ -528,6 +532,9 @@ async function loadMasterData() {
       const { data } = resProposal
       const p = data.proposal
       editingProposal.value = p
+      flowSteps.value = data.flowSteps || []
+      currentStep.value = data.currentStep || null
+      canApprove.value = Boolean(data.canApprove)
 
       form.value.year = p.year || 2026
       form.value.tna_status = p.tna_status || 'Aktif'
@@ -628,7 +635,30 @@ onMounted(() => {
   loadMasterData()
 })
 
-async function submitForm() {
+async function refreshEditWorkflow() {
+  if (!props.editProposalId) return
+  try {
+    const { data } = await apiClient.get(`/tna/${props.editProposalId}`)
+    if (data?.proposal) {
+      editingProposal.value = data.proposal
+      flowSteps.value = data.flowSteps || []
+      currentStep.value = data.currentStep || null
+      canApprove.value = Boolean(data.canApprove)
+      form.value.tna_status = data.proposal.tna_status || form.value.tna_status
+    }
+    emit('refresh-list')
+  } catch (err) {
+    console.error('Failed to refresh TNA workflow state:', err)
+  }
+}
+
+const showSubmitChoiceButtons = computed(() => {
+  if (!isEditMode.value) return true
+  const st = editingProposal.value?.status
+  return ['DRAFT', 'REVISED'].includes(st)
+})
+
+async function submitForm(forceSubmit = null) {
   if (!form.value.year) {
     feedback.value = { type: 'error', message: l('Fiscal Year is required.', 'Tahun Anggaran wajib diisi.') }
     return
@@ -673,6 +703,10 @@ async function submitForm() {
       }
     })
 
+    const shouldSubmit = showSubmitChoiceButtons.value
+      ? (forceSubmit !== null ? Boolean(forceSubmit) : true)
+      : false
+
     const formData = new FormData()
     formData.append('year', form.value.year)
     formData.append('tna_status', form.value.tna_status || 'Aktif')
@@ -680,7 +714,7 @@ async function submitForm() {
     formData.append('investment_projection', totalInvestment.value)
     formData.append('strategic_objective', form.value.strategic_objective)
     formData.append('department', form.value.department)
-    formData.append('is_submit', '1')
+    formData.append('is_submit', shouldSubmit ? '1' : '0')
 
     if (selectedFile.value) {
       formData.append('attachment', selectedFile.value)
@@ -757,8 +791,19 @@ async function submitForm() {
       <p class="text-xs text-gray-500 font-semibold">{{ $l('Loading TNA proposal and master data...', 'Memuat data usulan TNA dan master...') }}</p>
     </div>
 
-    <!-- MAIN FORM CONTAINER: Create/Edit TNA -->
-    <div v-else class="bg-white rounded-3xl border border-gray-200/90 shadow-sm overflow-hidden">
+    <template v-else>
+      <!-- HORIZONTAL MULTI-APPROVAL FLOW & APPROVAL ACTIONS (Visible in Edit Mode) -->
+      <TnaApprovalWorkflowPanel
+        v-if="isEditMode && editingProposal"
+        :proposal="editingProposal"
+        :flow-steps="flowSteps"
+        :current-step="currentStep"
+        :can-approve="canApprove"
+        @updated="refreshEditWorkflow"
+      />
+
+      <!-- MAIN FORM CONTAINER: Create/Edit TNA -->
+      <div class="bg-white rounded-3xl border border-gray-200/90 shadow-sm overflow-hidden">
 
       <!-- Form Body -->
       <div class="p-6 md:p-8 flex flex-col gap-6">
@@ -1000,8 +1045,8 @@ async function submitForm() {
           </DetailTable>
         </div>
 
-        <!-- Action Buttons: Save & Cancel (Matching Excel Mockup) -->
-        <div class="flex items-center justify-between pt-4 border-t border-gray-200">
+        <!-- Action Buttons: Save Draft / Submit Approval -->
+        <div class="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-gray-200">
           <button
             type="button"
             @click="emit('back')"
@@ -1010,20 +1055,40 @@ async function submitForm() {
             {{ $t('common.cancel') }}
           </button>
 
-          <button
-            type="button"
-            @click="submitForm"
-            :disabled="isSubmitting"
-            class="px-8 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md hover:shadow-lg transition flex items-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            <Save class="w-4 h-4" />
-            <span>{{ isSubmitting ? $l('Saving...', 'Menyimpan...') : $t('common.save') }}</span>
-          </button>
+          <div class="flex flex-wrap items-center gap-2.5">
+            <button
+              v-if="showSubmitChoiceButtons"
+              type="button"
+              @click="submitForm(false)"
+              :disabled="isSubmitting"
+              class="px-5 py-2.5 rounded-xl border border-gray-300 bg-white hover:bg-gray-50 text-gray-800 font-bold text-xs transition flex items-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <Save class="w-4 h-4 text-gray-500" />
+              <span>{{ isSubmitting ? $l('Saving...', 'Menyimpan...') : $l('Save as Draft', 'Simpan Draft') }}</span>
+            </button>
+
+            <button
+              type="button"
+              @click="submitForm(showSubmitChoiceButtons ? true : false)"
+              :disabled="isSubmitting"
+              class="px-8 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-md hover:shadow-lg transition flex items-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              <Save class="w-4 h-4" />
+              <span>
+                {{ isSubmitting
+                  ? $l('Saving...', 'Menyimpan...')
+                  : showSubmitChoiceButtons
+                    ? $l('Save & Submit for Approval', 'Simpan & Ajukan Approval')
+                    : $l('Save Changes', 'Simpan Perubahan') }}
+              </span>
+            </button>
+          </div>
         </div>
 
       </div>
 
-    </div>
+      </div>
+    </template>
 
     <!-- ============================================================= -->
     <!-- MODAL: IMPORT EXCEL & DOWNLOAD TEMPLATE                       -->

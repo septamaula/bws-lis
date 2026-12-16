@@ -22,6 +22,7 @@ const emit = defineEmits<{
 }>();
 
 const { l } = useI18n();
+const baseUrl = import.meta.env.BASE_URL || '/';
 const demoUsers = ref<LearnerUser[]>([]);
 const email = ref<string>('peserta@bws.co.id');
 const password = ref<string>('password123');
@@ -92,7 +93,7 @@ function getDemoLabel(roleName: string) {
     <!-- Top Header -->
     <header class="w-full max-w-7xl mx-auto px-6 py-5 flex items-center justify-between border-b border-gray-100/80">
       <div class="flex items-center gap-3.5">
-        <img src="/images/bws-logo-primary.png" alt="Bank Woori Saudara" class="h-8 w-auto object-contain" />
+        <img :src="`${baseUrl}images/bws-logo-primary.png`" alt="Bank Woori Saudara" class="h-8 w-auto object-contain" />
         <div class="h-6 w-px bg-slate-200"></div>
         <div>
           <div class="flex items-center gap-1.5">

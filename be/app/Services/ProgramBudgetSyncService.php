@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\FinancialTransaction;
+use App\Models\Karyawan;
 use App\Models\ProgramBudgetItem;
 use App\Models\ProgramEmployeeBudget;
 use App\Models\TrainingProgram;
@@ -84,8 +85,11 @@ class ProgramBudgetSyncService
             $program->bulky_budgets = $bulky10;
         }
 
-        // Aggregate per-employee amounts by budget_key
+        // Aggregate per-employee amounts by budget_key (only EMPLOYEE scope so BULKY ledger rows never double-count)
         $empSums = ProgramEmployeeBudget::where('training_program_id', $program->id)
+            ->where(function ($q) {
+                $q->where('allocation_scope', 'EMPLOYEE')->orWhereNull('allocation_scope');
+            })
             ->selectRaw('budget_key, SUM(amount) as total')
             ->groupBy('budget_key')
             ->pluck('total', 'budget_key');
@@ -125,7 +129,10 @@ class ProgramBudgetSyncService
             'tnaItem',
             'budgetItems',
             'participants',
-            'classes' => fn ($q) => $q->withCount(['sessions', 'enrollments'])->orderByDesc('id'),
+            'classes' => fn ($q) => $q->with([
+                'enrollments:id,training_class_id,nik,participant_name,user_id',
+                'sessions' => fn ($sq) => $sq->orderBy('session_number'),
+            ])->withCount(['sessions', 'enrollments'])->orderByDesc('id'),
         ]);
     }
 
@@ -145,11 +152,23 @@ class ProgramBudgetSyncService
             'classes.enrollments' => fn ($q) => $q->orderBy('id'),
         ]);
 
-        $allEmpRows = ProgramEmployeeBudget::where('training_program_id', $program->id)
+        $allBudgetRows = ProgramEmployeeBudget::where('training_program_id', $program->id)
             ->whereIn('budget_key', $validKeys)
-            ->get()
+            ->get();
+
+        $empRowsByEnrollment = $allBudgetRows
+            ->filter(fn ($r) => ($r->allocation_scope ?? 'EMPLOYEE') === 'EMPLOYEE' && $r->class_enrollment_id !== null)
             ->groupBy('class_enrollment_id');
 
+        $bulkyRowsByEnrollment = $allBudgetRows
+            ->filter(fn ($r) => ($r->allocation_scope ?? 'EMPLOYEE') === 'BULKY' && $r->class_enrollment_id !== null)
+            ->groupBy('class_enrollment_id');
+
+        $karByNik = Karyawan::select('karyawan_id', 'nik', 'nama', 'jabatan', 'kantor_cabang', 'golongan')
+            ->get()
+            ->keyBy(fn ($k) => strtolower(trim((string) $k->nik)));
+
+        $classesById = $program->classes->keyBy('id');
         $classesPayload = [];
         $empTotalsByKey = array_fill_keys($validKeys, 0.0);
 
@@ -158,15 +177,23 @@ class ProgramBudgetSyncService
             $classTotal = 0.0;
 
             foreach ($cls->enrollments as $enroll) {
-                $rows = $allEmpRows->get($enroll->id, collect())->keyBy('budget_key');
+                $empRows = $empRowsByEnrollment->get($enroll->id, collect())->keyBy('budget_key');
+                $bulkyRows = $bulkyRowsByEnrollment->get($enroll->id, collect())->keyBy('budget_key');
+                $isBulkyEnroll = $empRows->isEmpty() && $bulkyRows->isNotEmpty();
+                $firstRow = $isBulkyEnroll ? $bulkyRows->first() : $empRows->first();
+                $kar = ! empty($enroll->nik) ? $karByNik->get(strtolower(trim((string) $enroll->nik))) : null;
+
                 $amounts = [];
+                $bulkyAmounts = [];
                 $rowTotal = 0.0;
 
                 foreach ($validKeys as $k) {
-                    $amt = isset($rows[$k]) ? (float) $rows[$k]->amount : 0.0;
-                    $amounts[$k] = $amt;
-                    $rowTotal += $amt;
-                    $empTotalsByKey[$k] += $amt;
+                    $empAmt = isset($empRows[$k]) ? (float) $empRows[$k]->amount : 0.0;
+                    $blkAmt = isset($bulkyRows[$k]) ? (float) $bulkyRows[$k]->amount : 0.0;
+                    $amounts[$k] = $empAmt;
+                    $bulkyAmounts[$k] = $blkAmt;
+                    $rowTotal += $empAmt;
+                    $empTotalsByKey[$k] += $empAmt;
                 }
 
                 $classTotal += $rowTotal;
@@ -175,9 +202,13 @@ class ProgramBudgetSyncService
                     'class_enrollment_id' => $enroll->id,
                     'nik' => $enroll->nik,
                     'participant_name' => $enroll->participant_name,
-                    'position' => $enroll->position,
+                    'allocation_scope' => $isBulkyEnroll ? 'BULKY' : 'EMPLOYEE',
+                    'position' => $firstRow?->position ?: $enroll->position ?: $kar?->jabatan,
                     'department' => $enroll->department,
+                    'placement' => $firstRow?->placement ?: $enroll->branch ?: $kar?->kantor_cabang,
+                    'grade' => $firstRow?->grade ?: $enroll->grade ?: $kar?->golongan,
                     'budgets' => $amounts,
+                    'bulky_budgets' => $bulkyAmounts,
                     'total' => $rowTotal,
                 ];
             }
@@ -195,6 +226,25 @@ class ProgramBudgetSyncService
                 'class_employee_budget_total' => $classTotal,
             ];
         }
+
+        // Group non-enrollment EMPLOYEE rows (e.g. Internal BWS Facilitators)
+        $internalFacilitators = $this->groupNonEnrollmentBudgetRows(
+            $allBudgetRows->filter(fn ($r) => ($r->allocation_scope ?? 'EMPLOYEE') === 'EMPLOYEE' && $r->class_enrollment_id === null),
+            $validKeys,
+            $classesById,
+            $karByNik,
+            $empTotalsByKey
+        );
+
+        // Group non-enrollment BULKY breakdown rows (PIC / Vendor / External Facilitator audit breakdown)
+        $bulkyDummyTotals = array_fill_keys($validKeys, 0.0);
+        $bulkyAllocations = $this->groupNonEnrollmentBudgetRows(
+            $allBudgetRows->filter(fn ($r) => ($r->allocation_scope ?? 'EMPLOYEE') === 'BULKY' && $r->class_enrollment_id === null),
+            $validKeys,
+            $classesById,
+            $karByNik,
+            $bulkyDummyTotals
+        );
 
         // Per-key summary comparing Bulky vs Employee vs Combined
         $bulky10 = is_array($program->bulky_budgets) ? $program->bulky_budgets : [];
@@ -223,11 +273,23 @@ class ProgramBudgetSyncService
             ];
         }
 
+        $karyawansLite = $karByNik->values()->map(fn ($k) => [
+            'karyawan_id' => $k->karyawan_id,
+            'nik' => $k->nik,
+            'nama' => $k->nama,
+            'jabatan' => $k->jabatan,
+            'kantor_cabang' => $k->kantor_cabang,
+            'golongan' => $k->golongan,
+        ])->all();
+
         return [
             'program_id' => $program->id,
             'program_code' => $program->program_code,
             'schema' => $schema,
             'classes' => $classesPayload,
+            'internal_facilitators' => $internalFacilitators,
+            'bulky_allocations' => $bulkyAllocations,
+            'karyawans' => $karyawansLite,
             'summary' => [
                 'bulky_total' => $bulkyTotal,
                 'employee_total' => $employeeTotal,
@@ -238,41 +300,131 @@ class ProgramBudgetSyncService
     }
 
     /**
-     * Calculate claimable Bulky & Per-Employee budget balances (preventing double-claims).
-     * Non-rejected claims (PENDING_APPROVAL, APPROVED, DISBURSED) count against remaining claimable balance.
+     * Group non-enrollment ProgramEmployeeBudget rows (Internal Facilitators or PIC/Vendor rows) by payee_key.
+     *
+     * @param  \Illuminate\Support\Collection<int, ProgramEmployeeBudget>  $rows
+     * @param  array<int, string>  $validKeys
+     * @param  \Illuminate\Support\Collection<int, \App\Models\TrainingClass>  $classesById
+     * @param  \Illuminate\Support\Collection<string, Karyawan>  $karByNik
+     * @param  array<string, float>  $totalsAccumulator
+     * @return array<int, array<string, mixed>>
+     */
+    private function groupNonEnrollmentBudgetRows($rows, array $validKeys, $classesById, $karByNik, array &$totalsAccumulator): array
+    {
+        $grouped = $rows->groupBy(function ($r) {
+            if (! empty($r->payee_key)) {
+                return (string) $r->payee_key;
+            }
+
+            return implode('|', [
+                $r->role_type ?? 'INTERNAL_FACILITATOR',
+                (int) $r->training_class_id,
+                strtolower(trim((string) $r->nik)),
+                strtolower(trim((string) $r->employee_name)),
+            ]);
+        });
+
+        $result = [];
+        foreach ($grouped as $payeeKey => $groupRows) {
+            $first = $groupRows->first();
+            $byKey = $groupRows->keyBy('budget_key');
+            $cls = $classesById->get($first->training_class_id);
+            $kar = ! empty($first->nik) ? $karByNik->get(strtolower(trim((string) $first->nik))) : null;
+
+            $amounts = [];
+            $rowTotal = 0.0;
+            foreach ($validKeys as $k) {
+                $amt = isset($byKey[$k]) ? (float) $byKey[$k]->amount : 0.0;
+                $amounts[$k] = $amt;
+                $rowTotal += $amt;
+                $totalsAccumulator[$k] += $amt;
+            }
+
+            $result[] = [
+                'payee_key' => (string) $payeeKey,
+                'training_class_id' => $first->training_class_id,
+                'class_code' => $cls?->class_code ?? '-',
+                'batch_name' => $cls?->batch_name ?? '-',
+                'karyawan_id' => $first->karyawan_id ?: $kar?->karyawan_id,
+                'nik' => $first->nik ?: '',
+                'employee_name' => $first->employee_name,
+                'role_type' => $first->role_type ?? 'INTERNAL_FACILITATOR',
+                'allocation_scope' => $first->allocation_scope ?? 'EMPLOYEE',
+                'position' => $first->position ?: $kar?->jabatan ?: '-',
+                'placement' => $first->placement ?: $kar?->kantor_cabang ?: '-',
+                'grade' => $first->grade ?: $kar?->golongan ?: '-',
+                'budgets' => $amounts,
+                'total' => $rowTotal,
+            ];
+        }
+
+        return $result;
+    }
+
+    /**
+     * Calculate claimable Bulky & Per-Employee budget balances.
+     * Only submitted/active claims (excluding REJECTED and DRAFT) count against remaining claimable balance.
      *
      * @return array<string, mixed>
      */
-    public function getClaimableSummary(TrainingProgram $program): array
+    public function getClaimableSummary(TrainingProgram $program, ?int $excludeTransactionId = null): array
     {
         $empPayload = $this->getEmployeeBudgetPayload($program);
         $schema = $empPayload['schema'];
         $schemaByKey = collect($schema)->keyBy('key');
         $bulkyPerKey = $empPayload['summary']['per_key'] ?? [];
 
-        // Load active (non-rejected) claims for this program
-        $activeClaims = FinancialTransaction::where('training_program_id', $program->id)
+        // Load active (non-rejected, non-draft) claims for this program
+        $activeClaimsQuery = FinancialTransaction::where('training_program_id', $program->id)
             ->whereIn('claim_scope', ['BULKY', 'EMPLOYEE'])
-            ->where('status', '!=', 'REJECTED')
-            ->get();
+            ->whereNotIn('status', ['REJECTED', 'DRAFT']);
+
+        if ($excludeTransactionId !== null) {
+            $activeClaimsQuery->where('id', '!=', $excludeTransactionId);
+        }
+
+        $activeClaims = $activeClaimsQuery->get();
 
         $bulkyPendingByKey = [];
         $bulkyApprovedByKey = [];
+        $bulkyTerminsByKey = [];
         $empPendingByKey = []; // [enrollmentId][budgetKey] => amount
         $empApprovedByKey = [];
+        $empTerminsByKey = []; // [enrollmentId][budgetKey] => array
 
         foreach ($activeClaims as $trx) {
-            $isPending = $trx->status === 'PENDING_APPROVAL';
+            $isPending = in_array($trx->status, ['PENDING_APPROVAL', 'REVISED'], true);
             $lines = is_array($trx->claim_lines) && count($trx->claim_lines) > 0
                 ? $trx->claim_lines
-                : [['budget_key' => $trx->budget_key, 'claim_amount' => (float) $trx->amount]];
+                : [[
+                    'budget_key' => $trx->budget_key,
+                    'claim_amount' => (float) $trx->amount,
+                    'term_label' => 'Pembayaran',
+                    'notes' => $trx->description,
+                    'receipt_file_path' => $trx->receipt_file_path,
+                    'receipt_file_name' => $trx->receipt_file_name,
+                ]];
 
-            foreach ($lines as $line) {
+            foreach ($lines as $lineIdx => $line) {
                 $key = $line['budget_key'] ?? null;
                 $amt = (float) ($line['claim_amount'] ?? $line['amount'] ?? 0);
                 if (! $key || $amt <= 0) {
                     continue;
                 }
+
+                $terminEntry = [
+                    'transaction_id' => $trx->id,
+                    'trx_number' => $trx->trx_number,
+                    'line_index' => $lineIdx,
+                    'term_label' => $line['term_label'] ?? 'Pembayaran',
+                    'notes' => $line['notes'] ?? $trx->description,
+                    'claim_amount' => $amt,
+                    'status' => $trx->status,
+                    'approval_status_badge' => $trx->approval_status_badge,
+                    'receipt_file_path' => $line['receipt_file_path'] ?? $trx->receipt_file_path,
+                    'receipt_file_name' => $line['receipt_file_name'] ?? $trx->receipt_file_name,
+                    'created_at' => $trx->created_at?->toDateTimeString(),
+                ];
 
                 if ($trx->claim_scope === 'BULKY') {
                     if ($isPending) {
@@ -280,13 +432,18 @@ class ProgramBudgetSyncService
                     } else {
                         $bulkyApprovedByKey[$key] = ($bulkyApprovedByKey[$key] ?? 0.0) + $amt;
                     }
-                } elseif ($trx->claim_scope === 'EMPLOYEE' && $trx->class_enrollment_id) {
-                    $eId = (int) $trx->class_enrollment_id;
+                    $bulkyTerminsByKey[$key][] = $terminEntry;
+                } elseif ($trx->claim_scope === 'EMPLOYEE') {
+                    $eId = (int) ($line['class_enrollment_id'] ?? $trx->class_enrollment_id ?? 0);
+                    if ($eId <= 0) {
+                        continue;
+                    }
                     if ($isPending) {
                         $empPendingByKey[$eId][$key] = ($empPendingByKey[$eId][$key] ?? 0.0) + $amt;
                     } else {
                         $empApprovedByKey[$eId][$key] = ($empApprovedByKey[$eId][$key] ?? 0.0) + $amt;
                     }
+                    $empTerminsByKey[$eId][$key][] = $terminEntry;
                 }
             }
         }
@@ -301,7 +458,7 @@ class ProgramBudgetSyncService
             $pending = (float) ($bulkyPendingByKey[$k] ?? 0);
             $approved = (float) ($bulkyApprovedByKey[$k] ?? 0);
             $claimed = $pending + $approved;
-            $remaining = max(0.0, $base - $claimed);
+            $remaining = $base - $claimed; // Signed variance: negative when over-budget
 
             $bulkyClaimedTotal += $claimed;
             $bulkyRemainingTotal += $remaining;
@@ -317,6 +474,8 @@ class ProgramBudgetSyncService
                 'claimed_approved' => $approved,
                 'total_claimed' => $claimed,
                 'remaining_claimable' => $remaining,
+                'over_budget_amount' => max(0.0, -$remaining),
+                'previous_termins' => $bulkyTerminsByKey[$k] ?? [],
             ];
         }
 
@@ -338,7 +497,7 @@ class ProgramBudgetSyncService
                     $pending = (float) ($empPendingByKey[$eId][$k] ?? 0);
                     $approved = (float) ($empApprovedByKey[$eId][$k] ?? 0);
                     $claimed = $pending + $approved;
-                    $remaining = max(0.0, $base - $claimed);
+                    $remaining = $base - $claimed; // Signed variance: negative when over-budget
 
                     if ($base <= 0 && $claimed <= 0) {
                         continue;
@@ -359,6 +518,8 @@ class ProgramBudgetSyncService
                         'claimed_approved' => $approved,
                         'total_claimed' => $claimed,
                         'remaining_claimable' => $remaining,
+                        'over_budget_amount' => max(0.0, -$remaining),
+                        'previous_termins' => $empTerminsByKey[$eId][$k] ?? [],
                     ];
                 }
 
@@ -387,6 +548,28 @@ class ProgramBudgetSyncService
             ];
         }
 
+        $draftQuery = FinancialTransaction::with(['maker:id,name'])
+            ->where('training_program_id', $program->id)
+            ->whereIn('claim_scope', ['BULKY', 'EMPLOYEE'])
+            ->whereIn('status', ['DRAFT', 'REVISED'])
+            ->orderByDesc('updated_at');
+
+        if ($excludeTransactionId !== null) {
+            $draftQuery->where('id', '!=', $excludeTransactionId);
+        }
+
+        $draftTransactions = $draftQuery->get()->map(fn ($d) => [
+            'id' => $d->id,
+            'trx_number' => $d->trx_number,
+            'claim_scope' => $d->claim_scope,
+            'status' => $d->status,
+            'amount' => (float) $d->amount,
+            'description' => $d->description,
+            'maker_name' => $d->maker?->name,
+            'updated_at' => $d->updated_at?->toDateTimeString(),
+            'termin_count' => is_array($d->claim_lines) ? count($d->claim_lines) : 1,
+        ])->values()->all();
+
         return [
             'program' => [
                 'id' => $program->id,
@@ -397,6 +580,7 @@ class ProgramBudgetSyncService
             ],
             'bulky_claims' => $bulkyClaims,
             'employee_classes' => $employeeClasses,
+            'draft_transactions' => $draftTransactions,
             'totals' => [
                 'bulky_budget' => (float) ($empPayload['summary']['bulky_total'] ?? 0),
                 'bulky_claimed' => $bulkyClaimedTotal,

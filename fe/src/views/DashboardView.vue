@@ -77,6 +77,7 @@ const TnaCreatePage = defineAsyncComponent(() => import('@/components/modules/tn
 const TnaDetailPage = defineAsyncComponent(() => import('@/components/modules/tna/TnaDetailPage.vue'))
 const TnaBudgetTransferModule = defineAsyncComponent(() => import('@/components/modules/tna/TnaBudgetTransferModule.vue'))
 const TnaHistoryModule = defineAsyncComponent(() => import('@/components/modules/tna/TnaHistoryModule.vue'))
+const TnaMonitoringModule = defineAsyncComponent(() => import('@/components/modules/tna/TnaMonitoringModule.vue'))
 const MultiApprovalSettingModule = defineAsyncComponent(() => import('@/components/modules/settings/MultiApprovalSettingModule.vue'))
 const CategoryMasterModule = defineAsyncComponent(() => import('@/components/modules/CategoryMasterModule.vue'))
 const YearMasterModule = defineAsyncComponent(() => import('@/components/modules/YearMasterModule.vue'))
@@ -90,7 +91,6 @@ const BusinessProcessFlowchartModule = defineAsyncComponent(() => import('@/comp
 // Import Modals
 import TnaModal from '@/components/modals/TnaModal.vue'
 import ClassModal from '@/components/modals/ClassModal.vue'
-import VoucherModal from '@/components/modals/VoucherModal.vue'
 import CertificateModal from '@/components/modals/CertificateModal.vue'
 import AppBreadcrumb from '@/components/AppBreadcrumb.vue'
 
@@ -106,7 +106,9 @@ const tnaProposals = ref([])
 const trainingPrograms = ref([])
 const trainingClasses = ref([])
 const enrollments = ref([])
+const tasks = ref([])
 const financials = ref([])
+const transactionFlowSteps = ref([])
 const auditLogs = ref([])
 const availableRoles = ref([])
 
@@ -120,16 +122,19 @@ const activeTab = ref('dashboard')
 const rbacSubTab = ref('users')
 const activeFiscalYear = ref(2026)
 
-// TNA, Program, and Class View State: 'list' | 'create' | 'detail' | 'edit'
+// TNA, Program, Class & Transaction View State: 'list' | 'create' | 'detail' | 'edit'
 const tnaViewMode = ref('list')
 const programViewMode = ref('list')
 const classViewMode = ref('list')
+const transactionViewMode = ref('list')
+const taskViewMode = ref('list')
 const competencyViewMode = ref('dashboard') // 'dashboard' | 'dictionary' | 'employees' | 'master'
 const selectedTnaProposalId = ref(null)
 const selectedTnaHistoryId = ref(null)
 const selectedProgramId = ref(null)
 const selectedClassId = ref(null)
 const breadcrumbSource = ref(null) // { type: 'program', id, label } | { type: 'tna-history', id, label }
+const selectedTransactionId = ref(null)
 const programModuleRef = ref(null)
 const classModuleRef = ref(null)
 const memoModuleRef = ref(null)
@@ -138,6 +143,8 @@ const isSubViewActive = computed(() => {
   if (activeTab.value === 'tna' && ['create', 'edit', 'detail'].includes(tnaViewMode.value)) return true
   if (activeTab.value === 'program' && programViewMode.value !== 'list') return true
   if (activeTab.value === 'class' && classViewMode.value !== 'list') return true
+  if (activeTab.value === 'transaction' && transactionViewMode.value !== 'list') return true
+  if (activeTab.value === 'task' && taskViewMode.value !== 'list') return true
   if (activeTab.value === 'memo' && memoModuleRef.value?.viewMode !== 'list') return true
   return false
 })
@@ -180,6 +187,17 @@ function syncStateFromRoute() {
     } else if (view === 'list' || view === 'create' || view === 'locations' || view === 'materials') {
       selectedClassId.value = null
     }
+  } else if (tab === 'task') {
+    const view = route.meta?.view || 'list'
+    taskViewMode.value = view
+  } else if (tab === 'transaction') {
+    const view = route.meta?.view || 'list'
+    transactionViewMode.value = view
+    if ((view === 'detail' || view === 'edit' || view === 'payment_form_detail') && route.params.id) {
+      selectedTransactionId.value = Number(route.params.id)
+    } else if (['monitoring', 'list', 'create', 'payment_details', 'payment_forms'].includes(view)) {
+      selectedTransactionId.value = null
+    }
   } else if (tab === 'rbac') {
     const sub = route.params.subTab || 'users'
     rbacSubTab.value = sub === 'approval-settings' ? 'approval_settings' : sub
@@ -193,6 +211,7 @@ function syncStateFromRoute() {
 function buildUrlFromState() {
   const tab = activeTab.value
   if (tab === 'dashboard') return '/dashboard'
+  if (tab === 'tna-monitoring') return '/tna-monitoring'
   if (tab === 'tna') {
     if (tnaViewMode.value === 'create') return '/tna/create'
     if (tnaViewMode.value === 'main_categories') return '/tna/main-categories'
@@ -228,6 +247,20 @@ function buildUrlFromState() {
     if (classViewMode.value === 'edit' && selectedClassId.value) return `/class/${selectedClassId.value}/edit`
     return '/class'
   }
+  if (tab === 'task') {
+    if (taskViewMode.value === 'monitoring') return '/task/monitoring'
+    return taskViewMode.value === 'create' ? '/task/create' : '/task'
+  }
+  if (tab === 'transaction') {
+    if (transactionViewMode.value === 'monitoring') return '/transaction/monitoring'
+    if (transactionViewMode.value === 'create') return '/transaction/create'
+    if (transactionViewMode.value === 'payment_details') return '/transaction/payment-details'
+    if (transactionViewMode.value === 'payment_forms') return '/transaction/payment-forms'
+    if (transactionViewMode.value === 'payment_form_detail' && selectedTransactionId.value) return `/transaction/payment-forms/${selectedTransactionId.value}`
+    if (transactionViewMode.value === 'detail' && selectedTransactionId.value) return `/transaction/${selectedTransactionId.value}`
+    if (transactionViewMode.value === 'edit' && selectedTransactionId.value) return `/transaction/${selectedTransactionId.value}/edit`
+    return '/transaction'
+  }
   if (tab === 'rbac') {
     const sub = rbacSubTab.value === 'approval_settings' ? 'approval-settings' : rbacSubTab.value
     return sub && sub !== 'users' ? `/rbac/${sub}` : '/rbac'
@@ -254,6 +287,12 @@ watch(activeTab, (newTab, oldTab) => {
     if (oldTab === 'class' && newTab !== 'class') {
       classViewMode.value = 'list'
     }
+    if (oldTab === 'transaction' && newTab !== 'transaction') {
+      transactionViewMode.value = 'list'
+    }
+    if (oldTab === 'task' && newTab !== 'task') {
+      taskViewMode.value = 'list'
+    }
     if (newTab === 'rbac' && ['categories', 'years'].includes(rbacSubTab.value)) {
       rbacSubTab.value = 'users'
     }
@@ -269,7 +308,7 @@ watch(rbacSubTab, (val) => {
   }
 })
 
-watch([activeTab, tnaViewMode, programViewMode, classViewMode, competencyViewMode, rbacSubTab, selectedTnaProposalId, selectedTnaHistoryId, selectedProgramId, selectedClassId], () => {
+watch([activeTab, tnaViewMode, programViewMode, classViewMode, transactionViewMode, taskViewMode, competencyViewMode, rbacSubTab, selectedTnaProposalId, selectedTnaHistoryId, selectedProgramId, selectedClassId, selectedTransactionId], () => {
   if (isSyncingFromRoute) return
   const targetPath = buildUrlFromState()
   if (route.path !== targetPath) {
@@ -428,6 +467,14 @@ const breadcrumbItems = computed(() => {
       } else if (tnaViewMode.value === 'years') {
         items.push({ key: 'tna-years', label: l('Fiscal Years', 'Tahun Anggaran') })
       }
+      break
+    }
+
+    case 'tna-monitoring': {
+      items.push({
+        key: 'tna-monitoring',
+        label: l('TNA Monitoring', 'Monitoring TNA')
+      })
       break
     }
 
@@ -605,6 +652,7 @@ const breadcrumbItems = computed(() => {
 
 const navigationModules = computed(() => [
   { id: 'dashboard', name: l('LIS Dashboard', 'Dasbor LIS') },
+  { id: 'tna-monitoring', name: l('TNA Monitoring', 'Monitoring TNA') },
   { id: 'tna', name: l('TNA & Plan', 'TNA & Perencanaan') },
   { id: 'tna-history', name: l('TNA History', 'Riwayat TNA') },
   { id: 'program', name: l('Training Programs', 'Program Kerja') },
@@ -623,6 +671,7 @@ const navigationModules = computed(() => [
 const currentTabTitle = computed(() => {
   switch (activeTab.value) {
     case 'dashboard': return l('Executive & Operational Dashboard', 'Dasbor Eksekutif & Operasional')
+    case 'tna-monitoring': return l('TNA End-to-End Monitoring', 'Monitoring TNA Menyeluruh')
     case 'tna':
       if (tnaViewMode.value === 'main_categories') return l('Main Category Master (TNA)', 'Master Main Category (TNA)')
       if (tnaViewMode.value === 'categories') return l('Training Categories Master (TNA)', 'Master Kategori Pelatihan (TNA)')
@@ -660,6 +709,7 @@ const currentTabTitle = computed(() => {
 const currentTabSubtitle = computed(() => {
   switch (activeTab.value) {
     case 'dashboard': return l('Integrated Learning & Development Operations Portal — Bank Woori Saudara', 'Portal Operasional Terpadu Pembelajaran & Pengembangan — Bank Woori Saudara')
+    case 'tna-monitoring': return l('Track TNA proposals down to Programs, Classes, Budgets, Realizations, Evaluations, and Issued Certificates with Excel & PDF export', 'Pantau TNA hingga Program, Kelas, Anggaran, Realisasi, Evaluasi, dan Sertifikat Terbit lengkap dengan ekspor Excel & PDF')
     case 'tna':
       if (tnaViewMode.value === 'main_categories') return l('Manage top-level Main Category groupings (e.g. IT, Operations, Credit, Risk)', 'Kelola pengelompokan induk Main Category (mis. IT, Operasional, Kredit, Risiko)')
       if (tnaViewMode.value === 'categories') return l('Manage competency clusters, training subjects, and banking curriculum standards', 'Kelola rumpun kompetensi, mata pelatihan, dan standar kurikulum perbankan')
@@ -717,11 +767,13 @@ async function fetchDashboard(options = {}) {
     kpis.value = data.kpis
     tnaProposals.value = data.tnaProposals || []
     availableRoles.value = data.availableRoles || []
+    transactionFlowSteps.value = data.transactionFlowSteps || []
 
     if (!summaryOnly) {
       trainingPrograms.value = data.trainingPrograms || []
       trainingClasses.value = data.trainingClasses || []
       enrollments.value = data.enrollments || []
+      tasks.value = data.tasks || []
       financials.value = data.financials || []
       auditLogs.value = data.auditLogs || []
       fullDashboardLoaded.value = true
@@ -814,17 +866,25 @@ function handleNotificationClick() {
 // Modals State
 const showTnaModal = ref(false)
 const showClassModal = ref(false)
-const showVoucherModal = ref(false)
 const showCertModal = ref(false)
 const activeCertData = ref({})
 
+function openCreateTransactionPage() {
+  activeTab.value = 'transaction'
+  selectedTransactionId.value = null
+  transactionViewMode.value = 'create'
+}
+
 function openModal(name) {
   if (name === 'modal-class') showClassModal.value = true
-  else if (name === 'modal-transaction') showVoucherModal.value = true
+  else if (name === 'modal-transaction') openCreateTransactionPage()
   else if (name === 'modal-tna') showTnaModal.value = true
   else if (name === 'modal-certification') activeTab.value = 'certification'
   else if (name === 'modal-report') activeTab.value = 'reporting'
-  else if (name === 'modal-task') activeTab.value = 'task'
+  else if (name === 'modal-task') {
+    activeTab.value = 'task'
+    taskViewMode.value = 'create'
+  }
 }
 
 function handleViewCertificate(cert) {
@@ -912,10 +972,17 @@ const pendingClassesForUser = computed(() => {
 
 const pendingFinancialsForUser = computed(() => {
   const role = auth.user?.role_name
-  if (role === 'Super Admin' || role === 'HC Learning Head (Checker)') {
-    return financials.value.filter(f => f.status === 'PENDING_APPROVAL')
-  }
-  return []
+  const isSuper = role === 'Super Admin' || Boolean(auth.user?.level?.is_admin)
+  return financials.value.filter((f) => {
+    if (f.status !== 'PENDING_APPROVAL') return false
+    if (auth.user && Number(f.maker_id) === Number(auth.user.id)) return false
+    if (isSuper) return true
+    if (transactionFlowSteps.value.length > 0) {
+      const step = transactionFlowSteps.value.find(s => Number(s.step_order) === Number(f.current_step_order || 1))
+      return Boolean(step && step.role_name === role)
+    }
+    return role === 'HC Learning Head (Checker)'
+  })
 })
 
 const totalPendingApprovalsForUser = computed(() => {
@@ -1119,13 +1186,13 @@ const totalPendingApprovalsForUser = computed(() => {
                   @click="activeTab = 'dashboard'"
                   id="side-dashboard"
                   class="side-btn w-10 h-10 rounded-full flex items-center justify-center transition shadow-xs"
-                  :class="activeTab === 'dashboard' ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
+                  :class="(activeTab === 'dashboard' || activeTab === 'tna-monitoring' || activeTab === 'reporting') ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
                   :title="$l('Executive & Operational Dashboard', 'Dasbor Eksekutif & Operasional')"
                 >
                   <LayoutGrid class="w-4 h-4" />
                 </button>
                 <div class="absolute left-full top-0 pl-3 hidden group-hover:block z-50">
-                  <div class="bg-white rounded-2xl p-2.5 shadow-xl border border-gray-100 w-60">
+                  <div class="bg-white rounded-2xl p-2.5 shadow-xl border border-gray-100 w-64">
                     <div class="px-3 py-1.5 border-b border-gray-100 mb-1.5">
                       <span class="text-[11px] font-bold uppercase tracking-wider text-[#0067AC]">{{ $l('LIS Dashboard', 'Dasbor LIS') }}</span>
                     </div>
@@ -1133,7 +1200,7 @@ const totalPendingApprovalsForUser = computed(() => {
                       <li>
                         <button
                           @click="activeTab = 'dashboard'"
-                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition"
+                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition cursor-pointer"
                           :class="activeTab === 'dashboard' ? 'bg-[#0067AC]/10 text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
                         >
                           <span class="flex items-center gap-2">
@@ -1145,8 +1212,22 @@ const totalPendingApprovalsForUser = computed(() => {
                       </li>
                       <li>
                         <button
+                          @click="activeTab = 'tna-monitoring'"
+                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition cursor-pointer"
+                          :class="activeTab === 'tna-monitoring' ? 'bg-[#0067AC]/10 text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <span class="flex items-center gap-2">
+                            <BarChart3 class="w-3.5 h-3.5" />
+                            {{ $l('TNA Monitoring', 'Monitoring TNA') }}
+                          </span>
+                          <ChevronRight class="w-3.5 h-3.5" />
+                        </button>
+                      </li>
+                      <li>
+                        <button
                           @click="activeTab = 'reporting'"
-                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-[#f4f6f5] hover:text-gray-900 transition"
+                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl transition cursor-pointer"
+                          :class="activeTab === 'reporting' ? 'bg-[#0067AC]/10 text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-gray-900'"
                         >
                           <FileSpreadsheet class="w-3.5 h-3.5 text-gray-400" />
                           {{ $l('All Training Reports', 'Semua Laporan Pelatihan') }}
@@ -1545,73 +1626,51 @@ const totalPendingApprovalsForUser = computed(() => {
             <!-- Pill Group 2: Task, Transaction, Certification, Reporting -->
             <div class="bg-white rounded-full p-2 flex flex-col gap-2 shadow-sm items-center border border-gray-100">
 
-              <!-- Task Management -->
+              <!-- Tasks & Official Memos (Combined) -->
               <div class="relative group">
                 <button
-                  @click="activeTab = 'task'"
+                  @click="activeTab = 'task'; taskViewMode = 'monitoring'"
                   id="side-task"
-                  class="side-btn w-10 h-10 rounded-full flex items-center justify-center transition"
-                  :class="activeTab === 'task' ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
-                  :title="$l('Task Management', 'Manajemen Penugasan')"
+                  class="side-btn w-10 h-10 rounded-full flex items-center justify-center transition cursor-pointer"
+                  :class="activeTab === 'task' || activeTab === 'memo' ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
+                  :title="$l('Tasks & Official Memos', 'Penugasan & Memo Kedinasan')"
                 >
                   <ClipboardCheck class="w-4 h-4" />
                 </button>
                 <div class="absolute left-full top-0 pl-3 hidden group-hover:block z-50">
-                  <div class="bg-white rounded-2xl p-2.5 shadow-xl border border-gray-100 w-64">
-                    <div class="px-3 py-1.5 border-b border-gray-100 mb-1.5">
-                      <span class="text-[11px] font-bold uppercase tracking-wider text-gray-800">{{ $l('Tasks & Assignments', 'Penugasan Peserta') }}</span>
+                  <div class="bg-white rounded-2xl p-2.5 shadow-xl border border-gray-100 w-72">
+                    <div class="px-3 py-1.5 border-b border-gray-100 mb-1.5 flex items-center justify-between">
+                      <span class="text-[11px] font-bold uppercase tracking-wider text-gray-800">{{ $l('Tasks & Official Memos', 'Tugas & Memo Kedinasan') }}</span>
                     </div>
                     <ul class="space-y-1 text-xs font-medium text-gray-600">
                       <li>
                         <button
-                          @click="activeTab = 'task'"
-                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl transition"
-                          :class="activeTab === 'task' ? 'bg-[#0067AC]/10 text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                          @click="activeTab = 'task'; taskViewMode = 'monitoring'"
+                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl transition cursor-pointer"
+                          :class="activeTab === 'task' && taskViewMode === 'monitoring' ? 'bg-[#0067AC]/10 text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <PieChart class="w-3.5 h-3.5 text-gray-400" />
+                          {{ $l('Monitoring Task & Memo', 'Monitoring Tugas & Memo') }}
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          @click="activeTab = 'task'; taskViewMode = 'list'"
+                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl transition cursor-pointer"
+                          :class="activeTab === 'task' && taskViewMode !== 'monitoring' ? 'bg-[#0067AC]/10 text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
                         >
                           <ListTodo class="w-3.5 h-3.5 text-gray-400" />
-                          {{ $l('Task Monitoring & Approval', 'Pemantauan & Persetujuan Tugas') }}
+                          {{ $l('Task Management & Approval', 'Manajemen Tugas & Persetujuan') }}
                         </button>
                       </li>
-                      <li>
-                        <button
-                          @click="activeTab = 'task'"
-                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-[#f4f6f5] hover:text-[#0067AC] transition"
-                        >
-                          <UploadCloud class="w-3.5 h-3.5 text-gray-400" />
-                          {{ $l('Create Task / Submit Work', 'Buat Tugas / Unggah Hasil') }}
-                        </button>
-                      </li>
-                    </ul>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Memo (Internal & Eksternal) -->
-              <div class="relative group">
-                <button
-                  @click="activeTab = 'memo'"
-                  id="side-memo"
-                  class="side-btn w-10 h-10 rounded-full flex items-center justify-center transition"
-                  :class="activeTab === 'memo' ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
-                  :title="$l('Official Memos (Internal / External)', 'Memo Kedinasan (Internal / Eksternal)')"
-                >
-                  <FileText class="w-4 h-4" />
-                </button>
-                <div class="absolute left-full top-0 pl-3 hidden group-hover:block z-50">
-                  <div class="bg-white rounded-2xl p-2.5 shadow-xl border border-gray-100 w-64">
-                    <div class="px-3 py-1.5 border-b border-gray-100 mb-1.5 flex items-center justify-between">
-                      <span class="text-[11px] font-bold uppercase tracking-wider text-[#0067AC]">{{ $l('Official Memos', 'Memo Kedinasan') }}</span>
-                      <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-full bg-[#EBF4FC] text-[#0067AC]">{{ $l('Correspondence', 'Surat') }}</span>
-                    </div>
-                    <ul class="space-y-1 text-xs font-medium text-gray-600">
                       <li>
                         <button
                           @click="activeTab = 'memo'"
-                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl transition"
+                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl transition cursor-pointer"
                           :class="activeTab === 'memo' ? 'bg-[#0067AC]/10 text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
                         >
-                          <FileSpreadsheet class="w-3.5 h-3.5 text-gray-400" />
-                          {{ $l('Memo Directory (Internal & External)', 'Daftar Memo (Internal & Eksternal)') }}
+                          <FileText class="w-3.5 h-3.5 text-gray-400" />
+                          {{ $l('Official Memos (Internal & External)', 'Memo Kedinasan (Internal & Eksternal)') }}
                         </button>
                       </li>
                     </ul>
@@ -1622,9 +1681,9 @@ const totalPendingApprovalsForUser = computed(() => {
               <!-- Transaction & Reimbursement -->
               <div class="relative group">
                 <button
-                  @click="activeTab = 'transaction'"
+                  @click="activeTab = 'transaction'; selectedTransactionId = null; transactionViewMode = 'monitoring'"
                   id="side-transaction"
-                  class="side-btn w-10 h-10 rounded-full flex items-center justify-center transition relative"
+                  class="side-btn w-10 h-10 rounded-full flex items-center justify-center transition relative cursor-pointer"
                   :class="activeTab === 'transaction' ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
                   :title="$l('Transactions & Reimbursements', 'Transaksi & Penggantian Biaya')"
                 >
@@ -1635,28 +1694,49 @@ const totalPendingApprovalsForUser = computed(() => {
                   ></span>
                 </button>
                 <div class="absolute left-full top-0 pl-3 hidden group-hover:block z-50">
-                  <div class="bg-white rounded-2xl p-2.5 shadow-xl border border-gray-100 w-64">
+                  <div class="bg-white rounded-2xl p-2.5 shadow-xl border border-gray-100 w-72">
                     <div class="px-3 py-1.5 border-b border-gray-100 mb-1.5">
                       <span class="text-[11px] font-bold uppercase tracking-wider text-gray-800">{{ $l('Transactions & Payments', 'Transaksi & Pembayaran') }}</span>
                     </div>
                     <ul class="space-y-1 text-xs font-medium text-gray-600">
                       <li>
                         <button
-                          @click="activeTab = 'transaction'"
-                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl transition"
-                          :class="activeTab === 'transaction' ? 'bg-[#0067AC]/10 text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                          @click="activeTab = 'transaction'; selectedTransactionId = null; transactionViewMode = 'monitoring'"
+                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl transition cursor-pointer"
+                          :class="activeTab === 'transaction' && transactionViewMode === 'monitoring' ? 'bg-[#0067AC]/10 text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
                         >
-                          <Receipt class="w-3.5 h-3.5 text-gray-400" />
-                          {{ $l('Claims & Vendor Payments', 'Klaim & Pembayaran Vendor') }}
+                          <BarChart3 class="w-3.5 h-3.5 text-gray-400" />
+                          {{ $l('Monitoring Transactions', 'Monitoring Transaksi') }}
                         </button>
                       </li>
                       <li>
                         <button
-                          @click="openModal('modal-transaction')"
-                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl hover:bg-[#f4f6f5] hover:text-[#0067AC] transition"
+                          @click="activeTab = 'transaction'; selectedTransactionId = null; transactionViewMode = 'list'"
+                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl transition cursor-pointer"
+                          :class="activeTab === 'transaction' && (transactionViewMode === 'list' || transactionViewMode === 'create' || transactionViewMode === 'edit' || transactionViewMode === 'detail') ? 'bg-[#0067AC]/10 text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
                         >
-                          <FilePlus2 class="w-3.5 h-3.5 text-gray-400" />
-                          {{ $l('Submit Expense Claim', 'Ajukan Klaim Biaya Baru') }}
+                          <Receipt class="w-3.5 h-3.5 text-gray-400" />
+                          {{ $l('Payment Submission', 'Pengajuan Pembayaran') }}
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          @click="activeTab = 'transaction'; selectedTransactionId = null; transactionViewMode = 'payment_details'"
+                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl transition cursor-pointer"
+                          :class="activeTab === 'transaction' && transactionViewMode === 'payment_details' ? 'bg-[#0067AC]/10 text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <FileSpreadsheet class="w-3.5 h-3.5 text-gray-400" />
+                          {{ $l('Payment Details', 'Detail Pembayaran') }}
+                        </button>
+                      </li>
+                      <li>
+                        <button
+                          @click="activeTab = 'transaction'; selectedTransactionId = null; transactionViewMode = 'payment_forms'"
+                          class="w-full text-left flex items-center gap-2 px-3 py-2 rounded-xl transition cursor-pointer"
+                          :class="activeTab === 'transaction' && (transactionViewMode === 'payment_forms' || transactionViewMode === 'payment_form_detail') ? 'bg-[#0067AC]/10 text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
+                        >
+                          <FileCheck2 class="w-3.5 h-3.5 text-gray-400" />
+                          {{ $l('Payment Realization', 'Realisasi Pembayaran') }}
                         </button>
                       </li>
                     </ul>
@@ -1871,11 +1951,11 @@ const totalPendingApprovalsForUser = computed(() => {
                 <span>{{ $l('Send Class Invitation', 'Kirim Undangan Kelas') }}</span>
               </button>
               <button
-                @click="showVoucherModal = true"
-                class="bg-[#0067AC] text-white px-4 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 shadow-sm hover:bg-[#00528c] transition"
+                @click="openCreateTransactionPage"
+                class="bg-[#0067AC] text-white px-4 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 shadow-sm hover:bg-[#00528c] transition cursor-pointer"
               >
                 <Receipt class="w-3.5 h-3.5" />
-                <span>{{ $l('Submit Expense Claim', 'Klaim Biaya') }}</span>
+                <span>{{ $l('Create Payment / Claim', 'Buat Pembayaran / Klaim') }}</span>
               </button>
             </div>
 
@@ -1934,13 +2014,13 @@ const totalPendingApprovalsForUser = computed(() => {
             </div>
 
             <!-- 5. Financial Transactions -->
-            <div v-else-if="activeTab === 'transaction'" class="flex items-center gap-2">
+            <div v-else-if="activeTab === 'transaction' && transactionViewMode === 'list'" class="flex items-center gap-2">
               <button
-                @click="showVoucherModal = true"
-                class="bg-[#0067AC] text-white px-4 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 shadow-sm hover:bg-[#00528c] transition"
+                @click="openCreateTransactionPage"
+                class="bg-[#0067AC] text-white px-4 py-2 rounded-full text-xs font-semibold flex items-center gap-1.5 shadow-sm hover:bg-[#00528c] transition cursor-pointer"
               >
                 <Receipt class="w-3.5 h-3.5" />
-                <span>{{ $l('Create Voucher / Claim', 'Buat Voucher / Klaim') }}</span>
+                <span>{{ $l('Create Payment / Claim', 'Buat Pembayaran / Klaim') }}</span>
               </button>
             </div>
 
@@ -2136,6 +2216,7 @@ const totalPendingApprovalsForUser = computed(() => {
                 :edit-proposal-id="tnaViewMode === 'edit' ? selectedTnaProposalId : null"
                 @back="tnaViewMode = (tnaViewMode === 'edit' ? 'detail' : 'list')"
                 @created="handleTnaCreated"
+                @refresh-list="fetchDashboard"
               />
               <TnaBudgetTransferModule
                 v-else-if="tnaViewMode === 'budget_transfer'"
@@ -2161,6 +2242,14 @@ const totalPendingApprovalsForUser = computed(() => {
                 @refresh-list="fetchDashboard"
               />
             </template>
+
+            <!-- Dedicated TNA Monitoring End-to-End Menu (Root-to-Realization + Excel/PDF) -->
+            <TnaMonitoringModule
+              v-else-if="activeTab === 'tna-monitoring'"
+              @open-tna="handleOpenTnaDetailFromHistory"
+              @open-program="handleOpenProgramDetailFromHistory"
+              @open-class="handleOpenClassDetailFromProgram"
+            />
 
             <!-- Dedicated TNA End-to-End History Menu -->
             <TnaHistoryModule
@@ -2238,6 +2327,11 @@ const totalPendingApprovalsForUser = computed(() => {
             <TaskModule
               v-else-if="activeTab === 'task'"
               :training-classes="trainingClasses"
+              :enrollments="enrollments"
+              :tasks="tasks"
+              v-model:view-mode="taskViewMode"
+              @refresh-list="fetchDashboard"
+              @open-memos="activeTab = 'memo'"
             />
 
             <MemoModule
@@ -2249,8 +2343,11 @@ const totalPendingApprovalsForUser = computed(() => {
             <TransactionModule
               v-else-if="activeTab === 'transaction'"
               :financials="financials"
+              :flow-steps="transactionFlowSteps"
+              v-model:view-mode="transactionViewMode"
+              v-model:selected-transaction-id="selectedTransactionId"
               :is-checker-role="isCheckerRole"
-              @open-voucher-modal="showVoucherModal = true"
+              @refresh-list="fetchDashboard"
               @approve-voucher="handleApproveVoucher"
             />
 
@@ -2298,13 +2395,6 @@ const totalPendingApprovalsForUser = computed(() => {
       :show="showClassModal"
       :programs="trainingPrograms"
       @close="showClassModal = false"
-      @submitted="handleModalSubmitted"
-    />
-
-    <VoucherModal
-      :show="showVoucherModal"
-      :classes="trainingClasses"
-      @close="showVoucherModal = false"
       @submitted="handleModalSubmitted"
     />
 

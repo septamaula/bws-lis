@@ -94,7 +94,27 @@ const flashSuccess = ref('')
 const flashError = ref('')
 const deleteModalOpen = ref(false)
 const targetDeleteProgram = ref(null)
+const deleteModalError = ref('')
 const deleting = ref(false)
+
+const deleteBlockingReasons = computed(() => {
+  const p = targetDeleteProgram.value
+  if (!p) return []
+  const reasons = []
+  if (Number(p.classes_count || 0) > 0) {
+    reasons.push(l(`${p.classes_count} Class Batch(es)`, `${p.classes_count} Kelas / Batch`))
+  }
+  if (Number(p.employee_budgets_count || 0) > 0) {
+    reasons.push(l(`${p.employee_budgets_count} Employee Budget Allocation(s)`, `${p.employee_budgets_count} Alokasi Budget Karyawan`))
+  }
+  if (Number(p.financial_transactions_count || 0) > 0) {
+    reasons.push(l(`${p.financial_transactions_count} Financial Transaction(s)`, `${p.financial_transactions_count} Transaksi Keuangan`))
+  }
+  if (Number(p.competency_histories_count || 0) > 0) {
+    reasons.push(l(`${p.competency_histories_count} Employee Competency Record(s)`, `${p.competency_histories_count} Riwayat Kompetensi Karyawan`))
+  }
+  return reasons
+})
 
 function formatRupiah(num) {
   if (num === null || num === undefined) return 'Rp 0'
@@ -236,14 +256,16 @@ function handleProgramCreated(payload) {
 
 function confirmDelete(program) {
   targetDeleteProgram.value = program
+  deleteModalError.value = ''
   deleteModalOpen.value = true
 }
 
 async function executeDelete() {
-  if (!targetDeleteProgram.value) return
+  if (!targetDeleteProgram.value || deleteBlockingReasons.value.length > 0) return
   deleting.value = true
+  deleteModalError.value = ''
   try {
-    const { data } = await apiClient.delete(`/programs/${targetDeleteProgram.value.id}`)
+    await apiClient.delete(`/programs/${targetDeleteProgram.value.id}`)
     flashSuccess.value = l(
       `Program ${targetDeleteProgram.value.program_code} has been deleted.`,
       `Program ${targetDeleteProgram.value.program_code} berhasil dihapus.`
@@ -255,7 +277,9 @@ async function executeDelete() {
       flashSuccess.value = ''
     }, 5000)
   } catch (err) {
-    flashError.value = err.response?.data?.message || l('Failed to delete work program.', 'Gagal menghapus program kerja.')
+    const msg = err.response?.data?.message || l('Failed to delete work program.', 'Gagal menghapus program kerja.')
+    deleteModalError.value = msg
+    flashError.value = msg
     setTimeout(() => {
       flashError.value = ''
     }, 5000)
@@ -470,7 +494,35 @@ defineExpose({
           </div>
         </div>
 
-        <div class="bg-rose-50/70 p-3.5 rounded-2xl border border-rose-100 text-xs text-rose-800 leading-relaxed">
+        <div
+          v-if="deleteBlockingReasons.length > 0 || deleteModalError"
+          class="bg-rose-50 p-4 rounded-2xl border border-rose-200 text-xs text-rose-800 leading-relaxed space-y-2"
+        >
+          <p class="font-extrabold flex items-center gap-1.5 text-rose-900">
+            <AlertTriangle class="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{{ $l('Program Cannot Be Deleted', 'Program Tidak Dapat Dihapus') }}</span>
+          </p>
+          <p v-if="deleteModalError">{{ deleteModalError }}</p>
+          <template v-else>
+            <p>
+              {{ $l(
+                `Program ${targetDeleteProgram?.program_code} still has active class batches or dependent records:`,
+                `Program ${targetDeleteProgram?.program_code} masih memiliki kelas atau data turunan aktif:`
+              ) }}
+            </p>
+            <ul class="list-disc pl-5 font-bold space-y-0.5 text-rose-900">
+              <li v-for="reason in deleteBlockingReasons" :key="reason">{{ reason }}</li>
+            </ul>
+            <p class="text-[11px] text-rose-700 pt-1">
+              {{ $l(
+                'Please delete the related classes and dependent records first before deleting this program.',
+                'Silakan hapus kelas dan data turunan terkait terlebih dahulu sebelum menghapus program ini.'
+              ) }}
+            </p>
+          </template>
+        </div>
+
+        <div v-else class="bg-rose-50/70 p-3.5 rounded-2xl border border-rose-100 text-xs text-rose-800 leading-relaxed">
           <template v-if="$locale === 'en'">
             Are you sure you want to delete program <strong>{{ targetDeleteProgram?.program_code }} - {{ targetDeleteProgram?.title }}</strong>?
             <br><br>
@@ -485,15 +537,15 @@ defineExpose({
 
         <div class="flex items-center justify-end gap-2.5 pt-2">
           <button
-            @click="deleteModalOpen = false; targetDeleteProgram = null"
+            @click="deleteModalOpen = false; targetDeleteProgram = null; deleteModalError = ''"
             class="px-4 py-2 rounded-xl text-xs font-bold text-gray-600 hover:bg-gray-100 transition cursor-pointer"
           >
-            {{ $t('common.cancel') }}
+            {{ deleteBlockingReasons.length > 0 ? $l('Close', 'Tutup') : $t('common.cancel') }}
           </button>
           <button
             @click="executeDelete"
-            :disabled="deleting"
-            class="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+            :disabled="deleting || deleteBlockingReasons.length > 0"
+            class="px-4 py-2 rounded-xl text-xs font-bold bg-rose-600 hover:bg-rose-700 text-white shadow-sm transition flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Trash2 class="w-3.5 h-3.5" />
             <span>{{ deleting ? $l('Deleting...', 'Menghapus...') : $l('Yes, Delete Now', 'Ya, Hapus Sekarang') }}</span>

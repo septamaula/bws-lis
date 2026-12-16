@@ -19,6 +19,9 @@ class Facilitator extends Model
         'email',
         'specialization',
         'address',
+        'bank_name',
+        'account_number',
+        'account_name',
         'is_active',
     ];
 

@@ -27,12 +27,15 @@ import {
   BookOpen,
   Award,
   Briefcase,
-  GraduationCap
+  GraduationCap,
+  Upload,
+  Download
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
 import { useConfirm } from '@/composables/useConfirm'
+import { downloadClassAttachment } from '@/utils/classAttachment'
 const ProgramClassTab = defineAsyncComponent(() => import('./ProgramClassTab.vue'))
 const ProgramEmployeeBudgetTab = defineAsyncComponent(() => import('./ProgramEmployeeBudgetTab.vue'))
 
@@ -141,6 +144,18 @@ function onProgramDatesChange() {
   form.value.duration_days = calcInclusiveDays(form.value.start_date, form.value.end_date)
 }
 
+const programDateViolation = computed(() => {
+  const s = form.value.start_date ? String(form.value.start_date).substring(0, 10) : ''
+  const e = form.value.end_date ? String(form.value.end_date).substring(0, 10) : ''
+  if (s && e && e < s) {
+    return {
+      en: 'Hard Warning: Program End Date cannot be earlier than Start Date.',
+      id: 'Peringatan Keras: Tanggal selesai program tidak boleh lebih awal dari tanggal mulai.'
+    }
+  }
+  return null
+})
+
 function formatRupiah(num) {
   if (num === null || num === undefined) return 'Rp 0'
   return new Intl.NumberFormat('id-ID', {
@@ -245,6 +260,7 @@ async function refreshLoadedProgram() {
   try {
     const { data } = await apiClient.get(`/programs/${props.editProgramId}`)
     loadedProgram.value = data.program || null
+    hydrateOpenClassMaterials(data.program)
     if (data.employee_budget_summary) {
       employeeBudgetSummary.value = data.employee_budget_summary
     }
@@ -254,9 +270,218 @@ async function refreshLoadedProgram() {
   }
 }
 
+// Split Materials per Class for OPEN_FOR_ALL edit mode
+const openClassMaterialGroups = ref([])
+const savingClassMaterialsId = ref(null)
+const uploadingClassMaterialKey = ref(null)
+
+function isStoredClassAttachment(loc) {
+  const s = String(loc || '').trim()
+  return Boolean(s && (s.includes('class-attachments/') || s.startsWith('/storage/') || s.startsWith('class-attachments')))
+}
+
+function hydrateOpenClassMaterials(programObj) {
+  if (!programObj || !Array.isArray(programObj.classes)) {
+    openClassMaterialGroups.value = []
+    return
+  }
+  const sortedClasses = [...programObj.classes].sort((a, b) => Number(a.id) - Number(b.id))
+  openClassMaterialGroups.value = sortedClasses.map((cls) => {
+    const clsStartDate = cls.start_date ? String(cls.start_date).substring(0, 10) : (form.value.start_date || '')
+    const clsTrainer = cls.trainer_name || form.value.facilitator || ''
+    const rawSessions = Array.isArray(cls.sessions) ? [...cls.sessions].sort((a, b) => Number(a.session_number || 0) - Number(b.session_number || 0)) : []
+    return {
+      id: cls.id,
+      class_code: cls.class_code || `CLS-${cls.id}`,
+      batch_name: cls.batch_name || `Class #${cls.id}`,
+      start_date: clsStartDate,
+      end_date: cls.end_date ? String(cls.end_date).substring(0, 10) : '',
+      trainer_name: clsTrainer,
+      feedbackType: '',
+      feedbackMessage: '',
+      sessions: rawSessions.map((s, idx) => {
+        const hasFile = isStoredClassAttachment(s.location_or_url)
+        return {
+          id: s.id || null,
+          training_material_id: s.training_material_id || '',
+          material_code: s.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`,
+          topic: s.topic || s.session_name || '',
+          day: Math.max(1, parseInt(s.day ?? 1, 10) || 1),
+          session_date: s.session_date ? String(s.session_date).substring(0, 10) : clsStartDate,
+          duration_hours: Number(s.duration_hours ?? 2),
+          trainer_name: s.trainer_name || clsTrainer,
+          location_or_url: hasFile ? s.location_or_url : '',
+          material_file_name: s.material_file_name || (hasFile ? String(s.location_or_url).split('/').pop() : '')
+        }
+      })
+    }
+  })
+}
+
+function addSplitClassMaterialRow(clsGroup) {
+  const nextIdx = clsGroup.sessions.length + 1
+  clsGroup.sessions.push({
+    id: null,
+    training_material_id: '',
+    material_code: `MAT-${String(nextIdx).padStart(3, '0')}`,
+    topic: '',
+    day: 1,
+    session_date: clsGroup.start_date || form.value.start_date || '',
+    duration_hours: 2,
+    trainer_name: clsGroup.trainer_name || form.value.facilitator || '',
+    location_or_url: '',
+    material_file_name: ''
+  })
+}
+
+function removeSplitClassMaterialRow(clsGroup, idx) {
+  clsGroup.sessions.splice(idx, 1)
+}
+
+async function onSplitClassMaterialSelected(row, val) {
+  if (val === '' || val === null || val === undefined) {
+    row.training_material_id = ''
+    row.topic = ''
+    return
+  }
+  const mat = masterMaterials.value.find(m => String(m.id) === String(val))
+  if (mat) {
+    row.training_material_id = mat.id
+    row.material_code = mat.code || row.material_code
+    row.topic = mat.name
+    return
+  }
+  const customName = String(val).trim()
+  if (!customName) {
+    row.training_material_id = ''
+    row.topic = ''
+    return
+  }
+  const existingByName = masterMaterials.value.find(
+    m => String(m.name || '').trim().toLowerCase() === customName.toLowerCase()
+  )
+  if (existingByName) {
+    row.training_material_id = existingByName.id
+    row.material_code = existingByName.code || row.material_code
+    row.topic = existingByName.name
+    return
+  }
+  row.training_material_id = ''
+  row.topic = customName
+  try {
+    const codeCandidate = String(row.material_code || '').trim()
+    const codeAlreadyUsed = codeCandidate
+      ? masterMaterials.value.some(m => String(m.code || '').trim().toLowerCase() === codeCandidate.toLowerCase())
+      : false
+    const { data } = await apiClient.post('/training-materials', {
+      code: (!codeCandidate || codeAlreadyUsed) ? null : codeCandidate,
+      name: customName,
+      is_active: true
+    })
+    if (data?.material) {
+      masterMaterials.value.push(data.material)
+      row.training_material_id = data.material.id
+      row.material_code = data.material.code || row.material_code
+      row.topic = data.material.name
+    }
+  } catch (err) {
+    console.error('Failed to auto-register material to Master Materi:', err)
+  }
+}
+
+async function uploadSplitClassMaterialFile(clsGroup, idx, event) {
+  const file = event.target?.files?.[0]
+  if (!file) return
+  uploadingClassMaterialKey.value = `${clsGroup.id}-${idx}`
+  clsGroup.feedbackType = ''
+  clsGroup.feedbackMessage = ''
+  try {
+    const fd = new FormData()
+    fd.append('file', file)
+    fd.append('type', 'material')
+    const { data } = await apiClient.post('/classes/upload-attachment', fd, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+    clsGroup.sessions[idx].location_or_url = data.file_path
+    clsGroup.sessions[idx].material_file_name = data.file_name || file.name
+    clsGroup.feedbackType = 'success'
+    clsGroup.feedbackMessage = l(
+      'Module file uploaded. Click Save Class Materials to apply.',
+      'File modul berhasil diunggah. Klik Simpan Materi Kelas untuk menyimpan.'
+    )
+  } catch (err) {
+    clsGroup.feedbackType = 'error'
+    clsGroup.feedbackMessage = err.response?.data?.message || l('Failed to upload module file.', 'Gagal mengunggah file modul.')
+  } finally {
+    uploadingClassMaterialKey.value = null
+    if (event.target) event.target.value = ''
+  }
+}
+
+function clearSplitClassMaterialFile(row) {
+  row.location_or_url = ''
+  row.material_file_name = ''
+}
+
+async function saveSplitClassMaterials(clsGroup) {
+  const validRows = clsGroup.sessions.filter(r => String(r.topic || '').trim() !== '')
+  if (validRows.length === 0 && clsGroup.sessions.length > 0) {
+    clsGroup.feedbackType = 'error'
+    clsGroup.feedbackMessage = l('Material title cannot be empty.', 'Judul materi tidak boleh kosong.')
+    return
+  }
+  savingClassMaterialsId.value = clsGroup.id
+  clsGroup.feedbackType = ''
+  clsGroup.feedbackMessage = ''
+  try {
+    const sessionsPayload = validRows.map((r, idx) => ({
+      id: r.id || undefined,
+      training_material_id: r.training_material_id || null,
+      material_code: r.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`,
+      session_name: r.topic,
+      topic: r.topic,
+      day: Math.max(1, parseInt(r.day ?? 1, 10) || 1),
+      session_date: r.session_date || clsGroup.start_date || form.value.start_date || null,
+      duration_hours: Number(r.duration_hours || 2),
+      trainer_name: r.trainer_name || clsGroup.trainer_name || form.value.facilitator || null,
+      location_or_url: r.location_or_url || null,
+      material_file_name: r.material_file_name || null
+    }))
+    await apiClient.put(`/classes/${clsGroup.id}`, { sessions: sessionsPayload })
+    await refreshLoadedProgram()
+    const updatedGroup = openClassMaterialGroups.value.find(g => Number(g.id) === Number(clsGroup.id))
+    if (updatedGroup) {
+      updatedGroup.feedbackType = 'success'
+      updatedGroup.feedbackMessage = l('Class materials saved independently for this class.', 'Materi kelas berhasil disimpan untuk kelas ini.')
+    }
+  } catch (err) {
+    clsGroup.feedbackType = 'error'
+    clsGroup.feedbackMessage = err.response?.data?.message || l('Failed to save class materials.', 'Gagal menyimpan materi kelas.')
+  } finally {
+    savingClassMaterialsId.value = null
+  }
+}
+
 function onEmployeeBudgetUpdated(payload) {
   if (payload?.program) {
     loadedProgram.value = payload.program
+    const bb = payload.program.bulky_budgets || {}
+    standardBudgetComponents.forEach(c => {
+      if (bb[c.key] !== undefined) {
+        form.value[c.key] = Number(bb[c.key] ?? 0)
+      }
+    })
+    if (Array.isArray(payload.program.budget_items)) {
+      customBudgetItems.value = payload.program.budget_items
+        .filter(bi => bi.item_type === 'OTHER' || !bi.item_type)
+        .map(bi => ({
+          id: bi.id || Date.now() + Math.random(),
+          dbId: bi.id || null,
+          name: bi.description || '',
+          amount: Number(bi.bulky_amount ?? bi.subtotal ?? (bi.quantity * bi.unit_price) ?? 0),
+          notes: bi.notes || ''
+        }))
+    }
   }
   if (payload?.summary) {
     employeeBudgetSummary.value = payload.summary
@@ -374,21 +599,30 @@ function removeCustomBudgetItem(idx) {
   customBudgetItems.value.splice(idx, 1)
 }
 
+const standardBudgetComponents = [
+  { key: 'budget_fee_facilitator', en: 'Facilitator Fee', id: 'Honorarium Fasilitator' },
+  { key: 'budget_meals', en: 'Meals & Refreshments', id: 'Konsumsi & Hidangan' },
+  { key: 'budget_hotel', en: 'Hotel / Accommodation', id: 'Penginapan / Hotel' },
+  { key: 'budget_meeting_package', en: 'Meeting Package', id: 'Paket Ruang Pertemuan' },
+  { key: 'budget_transportation', en: 'Transportation', id: 'Transportasi' },
+  { key: 'budget_business_trip', en: 'Business Trip Allowance', id: 'Uang Harian Perjalanan Dinas' },
+  { key: 'budget_reward', en: 'Reward / Appreciation', id: 'Apresiasi & Penghargaan' },
+  { key: 'budget_material', en: 'Training Materials', id: 'Modul & Perlengkapan Materi' },
+  { key: 'budget_internet', en: 'Internet & Connectivity', id: 'Koneksi Internet' },
+  { key: 'budget_miscellaneous', en: 'Miscellaneous', id: 'Biaya Lain-Lain' }
+]
+
 // 10 Standard Budget Sum (Bulky on Tab 1)
 const standard10BudgetSum = computed(() => {
-  const b = form.value
-  return (
-    Number(b.budget_fee_facilitator || 0) +
-    Number(b.budget_meals || 0) +
-    Number(b.budget_hotel || 0) +
-    Number(b.budget_meeting_package || 0) +
-    Number(b.budget_transportation || 0) +
-    Number(b.budget_business_trip || 0) +
-    Number(b.budget_reward || 0) +
-    Number(b.budget_material || 0) +
-    Number(b.budget_internet || 0) +
-    Number(b.budget_miscellaneous || 0)
-  )
+  return standardBudgetComponents.reduce((sum, comp) => sum + Number(form.value[comp.key] || 0), 0)
+})
+
+const standard10EmployeeSum = computed(() => {
+  return standardBudgetComponents.reduce((sum, comp) => sum + empAmountForKey(comp.key), 0)
+})
+
+const standard10CombinedSum = computed(() => {
+  return standard10BudgetSum.value + standard10EmployeeSum.value
 })
 
 // Custom Additional Budget Sum (Bulky on Tab 1)
@@ -706,12 +940,15 @@ async function loadData() {
           material_code: m.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`,
           material_name: m.material_name || '',
           day: Math.max(1, parseInt(m.day ?? 1, 10) || 1),
-          trainer_name: m.trainer_name || null
+          trainer_name: m.trainer_name || null,
+          location_or_url: m.location_or_url || '',
+          material_file_name: m.material_file_name || ''
         }))
       }
 
       selectedPositions.value = Array.isArray(p.target_positions) ? [...p.target_positions] : []
       selectedCompetencies.value = Array.isArray(p.competencies) ? p.competencies.map(c => ({ ...c })) : []
+      hydrateOpenClassMaterials(p)
     } else {
       // Auto-select the first active TNA
       const activeTna = activeTnaList.value[0] || tnaProposals.value[0]
@@ -774,6 +1011,11 @@ async function submitProgram() {
   }
   if (!form.value.title?.trim()) {
     feedback.value = { type: 'error', message: l('Program Name is required.', 'Nama Program wajib diisi.') }
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
+  if (programDateViolation.value) {
+    feedback.value = { type: 'error', message: l(programDateViolation.value.en, programDateViolation.value.id) }
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
@@ -867,15 +1109,19 @@ async function submitProgram() {
       if (item.notes) formData.append(`budget_items[${idx}][notes]`, item.notes)
     })
 
-    // Program Materials (contiguous indices for non-empty rows)
-    const validMaterials = programMaterials.value.filter(m => m.material_name || m.material_code)
-    validMaterials.forEach((m, idx) => {
-      if (m.training_material_id) formData.append(`materials[${idx}][training_material_id]`, m.training_material_id)
-      formData.append(`materials[${idx}][material_code]`, m.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`)
-      formData.append(`materials[${idx}][material_name]`, m.material_name || '')
-      formData.append(`materials[${idx}][day]`, String(Math.max(1, parseInt(m.day ?? 1, 10) || 1)))
-      if (m.trainer_name) formData.append(`materials[${idx}][trainer_name]`, m.trainer_name)
-    })
+    // Program Materials (skipped on OPEN_FOR_ALL because materials are managed per class)
+    if (form.value.execution_type !== 'OPEN_FOR_ALL') {
+      const validMaterials = programMaterials.value.filter(m => m.material_name || m.material_code)
+      validMaterials.forEach((m, idx) => {
+        if (m.training_material_id) formData.append(`materials[${idx}][training_material_id]`, m.training_material_id)
+        formData.append(`materials[${idx}][material_code]`, m.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`)
+        formData.append(`materials[${idx}][material_name]`, m.material_name || '')
+        formData.append(`materials[${idx}][day]`, String(Math.max(1, parseInt(m.day ?? 1, 10) || 1)))
+        if (m.trainer_name) formData.append(`materials[${idx}][trainer_name]`, m.trainer_name)
+        if (m.location_or_url) formData.append(`materials[${idx}][location_or_url]`, m.location_or_url)
+        if (m.material_file_name) formData.append(`materials[${idx}][material_file_name]`, m.material_file_name)
+      })
+    }
 
     if (doc1File.value) formData.append('doc1', doc1File.value)
     if (form.value.doc1_remarks) formData.append('doc1_remarks', form.value.doc1_remarks)
@@ -939,13 +1185,16 @@ async function submitProgram() {
 
         selectedPositions.value = Array.isArray(p.target_positions) ? [...p.target_positions] : []
         selectedCompetencies.value = Array.isArray(p.competencies) ? p.competencies.map(c => ({ ...c })) : []
+        hydrateOpenClassMaterials(p)
         if (Array.isArray(p.materials)) {
           programMaterials.value = p.materials.map((m, idx) => ({
             training_material_id: m.training_material_id || '',
             material_code: m.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`,
             material_name: m.material_name || '',
             day: Math.max(1, parseInt(m.day ?? 1, 10) || 1),
-            trainer_name: m.trainer_name || null
+            trainer_name: m.trainer_name || null,
+            location_or_url: m.location_or_url || '',
+            material_file_name: m.material_file_name || ''
           }))
         }
 
@@ -1061,13 +1310,13 @@ async function submitProgram() {
         :class="activeEditTab === 'employee_budget' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-50 hover:text-gray-900'"
       >
         <Wallet class="w-3.5 h-3.5" />
-        <span>{{ $l('Employee Budget', 'Budget per Karyawan') }}</span>
+        <span>{{ $l('Budget & Excel Import', 'Budget & Import Excel') }}</span>
         <span
-          v-if="totalEmployeeBudgetSum > 0"
+          v-if="grandTotalBudgetSummary > 0"
           class="px-1.5 py-0.5 rounded-full text-[10px] font-mono"
           :class="activeEditTab === 'employee_budget' ? 'bg-white/20 text-white' : 'bg-emerald-50 text-emerald-700'"
         >
-          {{ formatRupiah(totalEmployeeBudgetSum) }}
+          {{ formatRupiah(grandTotalBudgetSummary) }}
         </span>
       </button>
     </div>
@@ -1276,11 +1525,17 @@ async function submitProgram() {
                     <span class="text-gray-400 text-[10px]">-</span>
                     <input
                       v-model="form.end_date"
+                      :min="form.start_date || undefined"
                       @change="onProgramDatesChange"
                       type="date"
-                      class="w-full bg-white text-[11px] font-mono text-gray-900 rounded-xl px-2 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none"
+                      class="w-full bg-white text-[11px] font-mono rounded-xl px-2 py-2.5 border focus:border-[#0067AC] focus:outline-none"
+                      :class="programDateViolation ? 'border-rose-500 bg-rose-50/40 text-rose-900' : 'border-gray-300 text-gray-900'"
                     />
                   </div>
+                  <p v-if="programDateViolation" class="text-[11px] font-bold text-rose-600 mt-1 flex items-center gap-1">
+                    <AlertCircle class="w-3.5 h-3.5 shrink-0" />
+                    <span>{{ $l(programDateViolation.en, programDateViolation.id) }}</span>
+                  </p>
                 </div>
               </div>
 
@@ -1320,7 +1575,7 @@ async function submitProgram() {
               <div>
                 <label class="block text-xs font-bold text-gray-700 uppercase tracking-wider mb-1.5 flex items-center justify-between">
                   <span>{{ $l('Class & Enrollment Type', 'Tipe Kelas & Kepesertaan') }}</span>
-                  <span class="text-[10px] font-bold text-[#0067AC]">{{ form.execution_type === 'OPEN_FOR_ALL' ? $l('1 Class • Unlimited', '1 Kelas Otomatis • Unlimited') : $l('Multi-Batch', 'Multi-Angkatan') }}</span>
+                  <span class="text-[10px] font-bold text-[#0067AC]">{{ form.execution_type === 'OPEN_FOR_ALL' ? $l('Multi-Class • Open Quota • Custom Materials', 'Multi-Kelas • Bebas Peserta • Materi Per Kelas') : $l('Multi-Batch', 'Multi-Angkatan') }}</span>
                 </label>
                 <div class="grid grid-cols-2 gap-2.5">
                   <button
@@ -1342,7 +1597,7 @@ async function submitProgram() {
                   >
                     <p class="text-xs font-extrabold text-indigo-950">{{ $l('Open for All', 'Open for All') }}</p>
                     <p class="text-[10px] text-gray-500 mt-0.5 leading-snug">
-                      {{ $l('Auto 1 class, unlimited quota, materials set once here', 'Otomatis 1 kelas, kuota unlimited, materi cukup di sini') }}
+                      {{ $l('Multiple classes allowed, participants unlocked (unlimited), materials can differ per class', 'Bisa tambah banyak kelas, peserta tidak dikunci (unlimited), materi bisa beda per kelas') }}
                     </p>
                   </button>
                 </div>
@@ -1526,8 +1781,251 @@ async function submitProgram() {
           </div>
         </div>
 
-        <!-- SECTION 1B: PROGRAM MATERIALS (Kode Materi auto & editable, Materi, Hari integer) -->
-        <div class="bg-gray-50/70 p-6 rounded-2xl border border-gray-200 flex flex-col gap-4">
+        <!-- SECTION 1B: PROGRAM MATERIALS (Hidden on OPEN_FOR_ALL create; split per class on OPEN_FOR_ALL edit) -->
+        <div
+          v-if="form.execution_type === 'OPEN_FOR_ALL' && !isEditMode"
+          class="bg-blue-50/70 p-5 rounded-2xl border border-blue-200 flex items-start gap-3"
+        >
+          <BookOpen class="w-5 h-5 text-[#0067AC] shrink-0 mt-0.5" />
+          <div class="text-xs text-blue-950 space-y-1">
+            <p class="font-extrabold">
+              {{ $l('Open for All Mode — Materials Configured Per Class', 'Mode Open for All — Materi Diatur per Kelas') }}
+            </p>
+            <p class="text-[11px] text-blue-800 leading-relaxed">
+              {{ $l('No need to add program-level materials while creating an Open for All program. After saving, you will enter Edit Mode where you can create classes and configure independent materials for each class.', 'Tidak perlu menambah materi di tahap pembuatan program Open for All. Setelah disimpan, Anda akan langsung masuk ke Mode Edit dan dapat membuat kelas serta mengatur materi masing-masing kelas.') }}
+            </p>
+          </div>
+        </div>
+
+        <div
+          v-else-if="form.execution_type === 'OPEN_FOR_ALL' && isEditMode"
+          class="bg-gray-50/70 p-6 rounded-2xl border border-gray-200 flex flex-col gap-5"
+        >
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-200">
+            <div>
+              <h3 class="text-sm font-extrabold text-gray-900 flex items-center gap-2">
+                <BookOpen class="w-4 h-4 text-[#0067AC]" />
+                <span>{{ $l('Materials Split by Class (Open for All)', 'Materi per Kelas (Open for All)') }}</span>
+              </h3>
+              <p class="text-[11px] text-gray-500">
+                {{ $l('Each class under this Open for All program maintains its own materials, schedule dates, facilitators, and module files.', 'Setiap kelas pada program Open for All memiliki materi, tanggal sesi, fasilitator, dan file modul masing-masing.') }}
+              </p>
+            </div>
+            <div class="flex items-center gap-2 self-start sm:self-auto">
+              <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-[#EBF4FC] text-[#0067AC] font-mono">
+                {{ openClassMaterialGroups.length }} {{ $l('Classes', 'Kelas') }}
+              </span>
+              <button
+                type="button"
+                @click="activeEditTab = 'class'"
+                class="px-3.5 py-2 bg-white hover:bg-gray-100 border border-gray-300 text-gray-800 text-xs font-bold rounded-xl shadow-2xs transition flex items-center gap-1.5 cursor-pointer"
+              >
+                <GraduationCap class="w-3.5 h-3.5 text-[#0067AC]" />
+                <span>{{ $l('Manage Classes', 'Kelola Kelas') }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div v-if="openClassMaterialGroups.length === 0" class="bg-white rounded-2xl border border-dashed border-gray-300 p-8 text-center space-y-3">
+            <p class="text-xs font-semibold text-gray-500">
+              {{ $l('No classes found for this program yet. Create a class first to configure its materials.', 'Belum ada kelas pada program ini. Buat kelas terlebih dahulu untuk mengatur materinya.') }}
+            </p>
+            <button
+              type="button"
+              @click="activeEditTab = 'class'"
+              class="px-4 py-2 rounded-xl bg-[#0067AC] hover:bg-[#00558F] text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus class="w-3.5 h-3.5" />
+              <span>{{ $l('Open Class & Students Tab', 'Buka Tab Class') }}</span>
+            </button>
+          </div>
+
+          <div v-else class="flex flex-col gap-4">
+            <div
+              v-for="clsGroup in openClassMaterialGroups"
+              :key="clsGroup.id"
+              class="bg-white rounded-2xl border border-gray-200 shadow-2xs overflow-hidden"
+            >
+              <div class="px-4 py-3 bg-[#F8FAFC] border-b border-gray-200 flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <div class="space-y-0.5">
+                  <div class="flex flex-wrap items-center gap-2">
+                    <span class="px-2 py-0.5 rounded-md bg-[#EBF4FC] text-[#0067AC] font-mono text-[11px] font-bold">
+                      {{ clsGroup.class_code }}
+                    </span>
+                    <h4 class="text-xs font-extrabold text-gray-900">{{ clsGroup.batch_name }}</h4>
+                    <span class="px-2 py-0.5 rounded-full bg-gray-100 text-gray-600 text-[10px] font-bold font-mono">
+                      {{ clsGroup.sessions.length }} {{ $l('Materials', 'Materi') }}
+                    </span>
+                  </div>
+                  <p class="text-[11px] text-gray-500 font-mono">
+                    {{ clsGroup.start_date || '-' }}{{ clsGroup.end_date && clsGroup.end_date !== clsGroup.start_date ? ' ~ ' + clsGroup.end_date : '' }}
+                    <span v-if="clsGroup.trainer_name"> • {{ clsGroup.trainer_name }}</span>
+                  </p>
+                </div>
+
+                <div class="flex items-center gap-2 self-start md:self-auto">
+                  <button
+                    type="button"
+                    @click="addSplitClassMaterialRow(clsGroup)"
+                    class="px-3 py-1.5 bg-white hover:bg-gray-100 border border-gray-300 text-gray-800 text-[11px] font-bold rounded-xl transition flex items-center gap-1 cursor-pointer"
+                  >
+                    <Plus class="w-3.5 h-3.5 text-[#0067AC]" />
+                    <span>{{ $l('Add Material', 'Tambah Materi') }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    @click="saveSplitClassMaterials(clsGroup)"
+                    :disabled="savingClassMaterialsId === clsGroup.id"
+                    class="px-3.5 py-1.5 bg-[#0067AC] hover:bg-[#00558F] disabled:opacity-50 text-white text-[11px] font-bold rounded-xl shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Save class="w-3.5 h-3.5" />
+                    <span>{{ savingClassMaterialsId === clsGroup.id ? $l('Saving...', 'Menyimpan...') : $l('Save Class Materials', 'Simpan Materi Kelas') }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div
+                v-if="clsGroup.feedbackMessage"
+                class="mx-4 mt-3 px-3 py-2 rounded-xl text-[11px] font-semibold flex items-center justify-between"
+                :class="clsGroup.feedbackType === 'error' ? 'bg-rose-50 text-rose-800 border border-rose-200' : 'bg-emerald-50 text-emerald-800 border border-emerald-200'"
+              >
+                <span>{{ clsGroup.feedbackMessage }}</span>
+                <button type="button" @click="clsGroup.feedbackMessage = ''" class="hover:opacity-75">
+                  <X class="w-3.5 h-3.5" />
+                </button>
+              </div>
+
+              <div class="overflow-x-auto lg:overflow-visible p-3">
+                <table class="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr class="bg-gray-50 text-[10px] font-extrabold text-gray-600 uppercase tracking-wider border-b border-gray-200">
+                      <th class="py-2 px-2 w-10 text-center">No</th>
+                      <th class="py-2 px-2 min-w-[210px]">{{ $l('Material', 'Materi') }}</th>
+                      <th class="py-2 px-2 w-20 text-center">{{ $l('Day', 'Hari') }}</th>
+                      <th class="py-2 px-2 w-36">{{ $l('Session Date', 'Tanggal') }}</th>
+                      <th class="py-2 px-2 w-20 text-center">{{ $l('Hours', 'Jam') }}</th>
+                      <th class="py-2 px-2 w-44">{{ $l('Facilitator', 'Fasilitator') }}</th>
+                      <th class="py-2 px-2 w-48">{{ $l('Module File', 'File Modul') }}</th>
+                      <th class="py-2 px-2 w-12 text-center">{{ $l('Action', 'Aksi') }}</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-gray-100">
+                    <tr v-if="clsGroup.sessions.length === 0">
+                      <td colspan="8" class="py-5 text-center text-gray-400 font-semibold">
+                        {{ $l('No materials in this class yet. Click "Add Material" above.', 'Belum ada materi di kelas ini. Klik "Tambah Materi" di atas.') }}
+                      </td>
+                    </tr>
+                    <tr
+                      v-for="(row, idx) in clsGroup.sessions"
+                      :key="idx"
+                      class="hover:bg-blue-50/20 transition"
+                    >
+                      <td class="py-2 px-2 text-center font-mono font-bold text-gray-500">{{ idx + 1 }}</td>
+                      <td class="py-2 px-2">
+                        <AppSearchableSelect
+                          :model-value="row.training_material_id ? row.training_material_id : (row.topic || '')"
+                          :options="programMaterialSelectOptions"
+                          allow-custom
+                          :custom-action-label="$l('Add material', 'Tambah materi')"
+                          :placeholder="$l('-- Select or Type Material --', '-- Pilih atau Ketik Materi --')"
+                          :search-placeholder="$l('Search or type new material title...', 'Cari atau ketik nama materi baru...')"
+                          input-class="bg-white border-gray-300 text-xs font-semibold text-gray-900 py-1.5"
+                          @update:model-value="onSplitClassMaterialSelected(row, $event)"
+                        />
+                      </td>
+                      <td class="py-2 px-2 text-center">
+                        <input
+                          v-model.number="row.day"
+                          type="number"
+                          step="1"
+                          min="1"
+                          inputmode="numeric"
+                          @keydown="sanitizeDayKeydown"
+                          @blur="normalizeDayValue(row)"
+                          class="w-16 bg-white rounded-xl px-2 py-1.5 border border-gray-300 text-center font-mono font-bold text-gray-900 focus:border-[#0067AC] focus:outline-none"
+                        />
+                      </td>
+                      <td class="py-2 px-2">
+                        <input
+                          v-model="row.session_date"
+                          type="date"
+                          class="w-full bg-white rounded-xl px-2 py-1.5 border border-gray-300 text-xs font-mono text-gray-900 focus:border-[#0067AC] focus:outline-none"
+                        />
+                      </td>
+                      <td class="py-2 px-2 text-center">
+                        <input
+                          v-model.number="row.duration_hours"
+                          type="number"
+                          step="0.5"
+                          min="0.5"
+                          class="w-16 bg-white rounded-xl px-2 py-1.5 border border-gray-300 text-center font-mono font-bold text-gray-900 focus:border-[#0067AC] focus:outline-none"
+                        />
+                      </td>
+                      <td class="py-2 px-2">
+                        <input
+                          v-model="row.trainer_name"
+                          type="text"
+                          list="open-class-facilitator-options"
+                          :placeholder="$l('Facilitator name', 'Nama fasilitator')"
+                          class="w-full bg-white rounded-xl px-2.5 py-1.5 border border-gray-300 text-xs font-medium text-gray-900 focus:border-[#0067AC] focus:outline-none"
+                        />
+                      </td>
+                      <td class="py-2 px-2">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <label class="px-2 py-1 rounded-lg bg-gray-100 hover:bg-gray-200 text-gray-700 text-[11px] font-semibold cursor-pointer inline-flex items-center gap-1">
+                            <Upload class="w-3 h-3" />
+                            <span>{{ uploadingClassMaterialKey === `${clsGroup.id}-${idx}` ? $l('Uploading...', 'Mengunggah...') : $l('Upload', 'Unggah') }}</span>
+                            <input
+                              type="file"
+                              accept=".pdf,.ppt,.pptx,.doc,.docx,.xls,.xlsx,.zip"
+                              class="hidden"
+                              @change="uploadSplitClassMaterialFile(clsGroup, idx, $event)"
+                            />
+                          </label>
+                          <button
+                            v-if="row.location_or_url"
+                            type="button"
+                            @click="downloadClassAttachment(row.location_or_url, row.material_file_name)"
+                            class="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#0067AC] text-[11px] font-semibold inline-flex items-center gap-1 max-w-[120px] truncate cursor-pointer"
+                            :title="row.material_file_name || $l('Download Module', 'Unduh Modul')"
+                          >
+                            <Download class="w-3 h-3 shrink-0" />
+                            <span class="truncate">{{ row.material_file_name || $l('Module', 'Modul') }}</span>
+                          </button>
+                          <button
+                            v-if="row.location_or_url"
+                            type="button"
+                            @click="clearSplitClassMaterialFile(row)"
+                            class="text-gray-400 hover:text-rose-600 cursor-pointer"
+                            :title="$l('Clear module file', 'Hapus file modul')"
+                          >
+                            <X class="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                      <td class="py-2 px-2 text-center">
+                        <button
+                          type="button"
+                          @click="removeSplitClassMaterialRow(clsGroup, idx)"
+                          class="p-1.5 text-gray-400 hover:text-rose-600 rounded-lg transition cursor-pointer"
+                          :title="$l('Delete Material', 'Hapus Materi')"
+                        >
+                          <Trash2 class="w-4 h-4" />
+                        </button>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+
+          <datalist id="open-class-facilitator-options">
+            <option v-for="fac in masterFacilitators" :key="fac.id" :value="fac.name" />
+          </datalist>
+        </div>
+
+        <div v-else class="bg-gray-50/70 p-6 rounded-2xl border border-gray-200 flex flex-col gap-4">
           <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-200">
             <div>
               <h3 class="text-sm font-extrabold text-gray-900 flex items-center gap-2">
@@ -1535,10 +2033,7 @@ async function submitProgram() {
                 <span>{{ $l('Program Materials', 'Materi Program') }}</span>
               </h3>
               <p class="text-[11px] text-gray-500">
-                {{ form.execution_type === 'OPEN_FOR_ALL'
-                  ? $l('Open for All mode: Materials filled once here are automatically synced to the single class without re-configuring per class.', 'Mode Open for All: Materi cukup diisi sekali di sini dan otomatis disinkronkan ke kelas tunggal.')
-                  : $l('Select training materials from Master Data and numeric day.', 'Pilih materi dari Data Master dan tentukan hari (angka bulat).')
-                }}
+                {{ $l('Select training materials from Master Data and numeric day.', 'Pilih materi dari Data Master dan tentukan hari (angka bulat).') }}
               </p>
             </div>
             <button
@@ -1623,41 +2118,50 @@ async function submitProgram() {
                 <Wallet class="w-4 h-4 text-[#0067AC]" />
                 <span>{{ $l('Program Budget Plan (RAB)', 'Rancangan Anggaran Biaya (RAB) Program') }}</span>
               </h3>
-              <p class="text-[11px] text-gray-500">{{ $l('Training delivery cost component breakdown', 'Rincian komponen anggaran biaya pelaksanaan diklat') }}</p>
+              <p class="text-[11px] text-gray-500">{{ $l('Split clearly between Company/Vendor (Bulky) and Employee/Reimburse allocations', 'Rincian anggaran Perusahaan/Vendor (Bulky) dan Karyawan/Reimburse') }}</p>
             </div>
-            <div class="text-right">
-              <span class="text-[10px] text-gray-400 font-bold uppercase tracking-wider block">{{ $l('Total Budget (RAB)', 'Total Anggaran (RAB)') }}</span>
-              <span class="text-base font-extrabold font-mono text-[#0067AC]">{{ formatRupiah(grandTotalBudgetSummary) }}</span>
-              <span v-if="totalEmployeeBudgetSum > 0" class="text-[10px] font-mono text-gray-500 block">
-                {{ $l('Bulky:', 'Bulky:') }} {{ formatRupiah(totalBudgetCalculated) }} + {{ $l('Per-Employee:', 'Karyawan:') }} {{ formatRupiah(totalEmployeeBudgetSum) }}
-              </span>
+            <div class="flex flex-wrap items-center gap-2 sm:justify-end">
+              <div class="px-3 py-1.5 rounded-xl bg-white border border-gray-200 text-right">
+                <span class="text-[9px] text-gray-400 font-bold uppercase block">{{ $l('Company / Vendor (BULKY)', 'Perusahaan / Vendor (BULKY)') }}</span>
+                <span class="text-xs font-extrabold font-mono text-gray-900">{{ formatRupiah(totalBudgetCalculated) }}</span>
+              </div>
+              <div class="px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-right">
+                <span class="text-[9px] text-emerald-700 font-bold uppercase block">{{ $l('Employee / Reimburse (EMPLOYEE)', 'Karyawan / Reimburse (EMPLOYEE)') }}</span>
+                <span class="text-xs font-extrabold font-mono text-emerald-700">{{ formatRupiah(totalEmployeeBudgetSum) }}</span>
+              </div>
+              <div class="px-3.5 py-1.5 rounded-xl bg-[#EBF4FC] border border-blue-200 text-right">
+                <span class="text-[9px] text-[#0067AC] font-bold uppercase block">{{ $l('Total Budget (RAB)', 'Total Budget Program (RAB)') }}</span>
+                <span class="text-sm font-extrabold font-mono text-[#0067AC]">{{ formatRupiah(grandTotalBudgetSummary) }}</span>
+              </div>
             </div>
           </div>
 
           <!-- 1. 10 Default Standard BWS Items -->
           <div>
-            <div class="flex items-center justify-between mb-3">
+            <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
               <span class="text-xs font-bold text-gray-800 flex items-center gap-1.5">
                 <span class="w-2 h-2 rounded-full bg-[#0067AC]"></span>
-                <span>{{ $l('Standard Components', 'Komponen Standar') }}</span>
+                <span>{{ $l('Standard Components (10 Items)', 'Komponen Standar (10 Komponen)') }}</span>
               </span>
-              <span class="text-[11px] font-mono font-semibold text-gray-500">
-                {{ $l('Standard Subtotal:', 'Subtotal Standar:') }} <strong class="text-gray-900">{{ formatRupiah(standard10BudgetSum) }}</strong>
-              </span>
+              <div class="flex flex-wrap items-center gap-3 text-[11px] font-mono">
+                <span class="text-gray-500">{{ $l('Bulky:', 'Bulky:') }} <strong class="text-gray-900">{{ formatRupiah(standard10BudgetSum) }}</strong></span>
+                <span class="text-emerald-700">{{ $l('Employee:', 'Karyawan:') }} <strong>{{ formatRupiah(standard10EmployeeSum) }}</strong></span>
+                <span class="text-[#0067AC]">{{ $l('Total Standard:', 'Total Standar:') }} <strong class="font-extrabold">{{ formatRupiah(standard10CombinedSum) }}</strong></span>
+              </div>
             </div>
 
-            <!-- 10 Budget Items in 2 Columns -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-3.5 bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs">
-              
-              <!-- Left 5 Items: Fee Facilitator, Meals, Hotel, Meeting Package, Transportation -->
-              <div class="flex flex-col gap-3">
-                
-                <!-- 1. Fee Facilitator -->
+            <!-- 10 Standard Budget Items with Bulky Input + Employee & Combined Total Breakdown -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 bg-white p-5 rounded-2xl border border-gray-200 shadow-2xs">
+              <div
+                v-for="comp in standardBudgetComponents"
+                :key="comp.key"
+                class="flex flex-col gap-1.5 p-3 rounded-xl border border-gray-100 bg-[#F8FAFC]/70"
+              >
                 <div class="flex items-center justify-between gap-3">
-                  <label class="text-xs font-bold text-gray-700 w-44">{{ $l('Facilitator Fee', 'Honorarium Fasilitator') }}</label>
+                  <label class="text-xs font-bold text-gray-800 w-44 shrink-0">{{ $l(comp.en, comp.id) }}</label>
                   <div class="flex-1">
                     <AppNumberInput
-                      v-model="form.budget_fee_facilitator"
+                      v-model="form[comp.key]"
                       prefix="Rp"
                       size="sm"
                       align="right"
@@ -1665,140 +2169,19 @@ async function submitProgram() {
                     />
                   </div>
                 </div>
-
-                <!-- 2. Meals -->
-                <div class="flex items-center justify-between gap-3">
-                  <label class="text-xs font-bold text-gray-700 w-44">{{ $l('Meals', 'Konsumsi & Hidangan') }}</label>
-                  <div class="flex-1">
-                    <AppNumberInput
-                      v-model="form.budget_meals"
-                      prefix="Rp"
-                      size="sm"
-                      align="right"
-                      placeholder="0"
-                    />
-                  </div>
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono pt-1 border-t border-gray-200/70">
+                  <span class="text-gray-500">
+                    {{ $l('Company (Bulky):', 'Perusahaan (Bulky):') }}
+                    <strong class="text-gray-800">{{ formatRupiah(Number(form[comp.key] || 0)) }}</strong>
+                  </span>
+                  <span :class="empAmountForKey(comp.key) > 0 ? 'text-emerald-700 font-bold' : 'text-gray-400'">
+                    {{ $l('Employee:', 'Karyawan:') }} {{ formatRupiah(empAmountForKey(comp.key)) }}
+                  </span>
+                  <span class="text-[#0067AC] font-extrabold">
+                    {{ $l('Total:', 'Total:') }} {{ formatRupiah(Number(form[comp.key] || 0) + empAmountForKey(comp.key)) }}
+                  </span>
                 </div>
-
-                <!-- 3. Hotel -->
-                <div class="flex items-center justify-between gap-3">
-                  <label class="text-xs font-bold text-gray-700 w-44">{{ $l('Hotel / Accommodation', 'Penginapan / Hotel') }}</label>
-                  <div class="flex-1">
-                    <AppNumberInput
-                      v-model="form.budget_hotel"
-                      prefix="Rp"
-                      size="sm"
-                      align="right"
-                      placeholder="0"
-                    />
-                  </div>
-                </div>
-
-                <!-- 4. Meeting Package -->
-                <div class="flex items-center justify-between gap-3">
-                  <label class="text-xs font-bold text-gray-700 w-44">{{ $l('Meeting Package', 'Paket Ruang Pertemuan') }}</label>
-                  <div class="flex-1">
-                    <AppNumberInput
-                      v-model="form.budget_meeting_package"
-                      prefix="Rp"
-                      size="sm"
-                      align="right"
-                      placeholder="0"
-                    />
-                  </div>
-                </div>
-
-                <!-- 5. Transportation -->
-                <div class="flex items-center justify-between gap-3">
-                  <label class="text-xs font-bold text-gray-700 w-44">{{ $l('Transportation', 'Transportasi') }}</label>
-                  <div class="flex-1">
-                    <AppNumberInput
-                      v-model="form.budget_transportation"
-                      prefix="Rp"
-                      size="sm"
-                      align="right"
-                      placeholder="0"
-                    />
-                  </div>
-                </div>
-
               </div>
-
-              <!-- Right 5 Items: Business Trip, Reward, Material, Internet, Miscellaneous -->
-              <div class="flex flex-col gap-3">
-                
-                <!-- 6. Business Trip Allowance -->
-                <div class="flex items-center justify-between gap-3">
-                  <label class="text-xs font-bold text-gray-700 w-44">{{ $l('Business Trip Allowance', 'Uang Harian Perjalanan Dinas') }}</label>
-                  <div class="flex-1">
-                    <AppNumberInput
-                      v-model="form.budget_business_trip"
-                      prefix="Rp"
-                      size="sm"
-                      align="right"
-                      placeholder="0"
-                    />
-                  </div>
-                </div>
-
-                <!-- 7. Reward -->
-                <div class="flex items-center justify-between gap-3">
-                  <label class="text-xs font-bold text-gray-700 w-44">{{ $l('Reward', 'Apresiasi & Penghargaan') }}</label>
-                  <div class="flex-1">
-                    <AppNumberInput
-                      v-model="form.budget_reward"
-                      prefix="Rp"
-                      size="sm"
-                      align="right"
-                      placeholder="0"
-                    />
-                  </div>
-                </div>
-
-                <!-- 8. Material -->
-                <div class="flex items-center justify-between gap-3">
-                  <label class="text-xs font-bold text-gray-700 w-44">{{ $l('Material', 'Modul & Materi') }}</label>
-                  <div class="flex-1">
-                    <AppNumberInput
-                      v-model="form.budget_material"
-                      prefix="Rp"
-                      size="sm"
-                      align="right"
-                      placeholder="0"
-                    />
-                  </div>
-                </div>
-
-                <!-- 9. Internet -->
-                <div class="flex items-center justify-between gap-3">
-                  <label class="text-xs font-bold text-gray-700 w-44">{{ $l('Internet', 'Koneksi Internet') }}</label>
-                  <div class="flex-1">
-                    <AppNumberInput
-                      v-model="form.budget_internet"
-                      prefix="Rp"
-                      size="sm"
-                      align="right"
-                      placeholder="0"
-                    />
-                  </div>
-                </div>
-
-                <!-- 10. Miscellaneous -->
-                <div class="flex items-center justify-between gap-3">
-                  <label class="text-xs font-bold text-gray-700 w-44">{{ $l('Miscellaneous', 'Biaya Lain-Lain') }}</label>
-                  <div class="flex-1">
-                    <AppNumberInput
-                      v-model="form.budget_miscellaneous"
-                      prefix="Rp"
-                      size="sm"
-                      align="right"
-                      placeholder="0"
-                    />
-                  </div>
-                </div>
-
-              </div>
-
             </div>
           </div>
 
@@ -1860,11 +2243,12 @@ async function submitProgram() {
                     align="right"
                     placeholder="0"
                   />
-                  <p
-                    v-if="item.dbId && empAmountForKey(`custom_${item.dbId}`) > 0"
-                    class="text-[10px] font-mono text-emerald-700 font-bold text-right mt-1"
-                  >
-                    + {{ $l('Per-Employee:', 'Karyawan:') }} {{ formatRupiah(empAmountForKey(`custom_${item.dbId}`)) }}
+                  <p class="text-[10px] font-mono text-right mt-1 space-x-2">
+                    <span class="text-gray-500">{{ $l('Bulky:', 'Bulky:') }} {{ formatRupiah(Number(item.amount || 0)) }}</span>
+                    <span v-if="item.dbId && empAmountForKey(`custom_${item.dbId}`) > 0" class="text-emerald-700 font-bold">
+                      + {{ $l('Emp:', 'Kary:') }} {{ formatRupiah(empAmountForKey(`custom_${item.dbId}`)) }}
+                      = <strong class="text-[#0067AC]">{{ formatRupiah(Number(item.amount || 0) + empAmountForKey(`custom_${item.dbId}`)) }}</strong>
+                    </span>
                   </p>
                 </div>
 
@@ -1890,17 +2274,17 @@ async function submitProgram() {
               <div class="flex items-center gap-2">
                 <CheckCircle2 class="w-4 h-4 text-[#0067AC] shrink-0" />
                 <span>
-                  {{ $l('Total training budget automatically combines front-tab bulky components and per-employee allocations.', 'Total anggaran diklat terakumulasi otomatis dari komponen bulky tab depan dan anggaran per karyawan.') }}
+                  {{ $l('Total Program Budget (RAB) combines Company/Vendor (Bulky) and Employee/Reimburse allocations.', 'Total Anggaran Program (RAB) menggabungkan Budget Perusahaan/Vendor (Bulky) dan Budget Karyawan/Reimburse.') }}
                 </span>
               </div>
-              <div v-if="isEditMode" class="flex flex-wrap items-center gap-3 pl-6 text-[11px] font-mono">
-                <span>{{ $l('Bulky Subtotal:', 'Subtotal Bulky:') }} <strong class="text-gray-900">{{ formatRupiah(totalBudgetCalculated) }}</strong></span>
+              <div class="flex flex-wrap items-center gap-3 pl-6 text-[11px] font-mono">
+                <span>{{ $l('Company / Vendor (BULKY):', 'Perusahaan / Vendor (BULKY):') }} <strong class="text-gray-900">{{ formatRupiah(totalBudgetCalculated) }}</strong></span>
                 <span class="text-gray-400">+</span>
-                <span>{{ $l('Per-Employee Subtotal (Tab 3):', 'Subtotal Per Karyawan (Tab 3):') }} <strong class="text-emerald-700">{{ formatRupiah(totalEmployeeBudgetSum) }}</strong></span>
+                <span>{{ $l('Employee / Reimburse (EMPLOYEE):', 'Karyawan / Reimburse (EMPLOYEE):') }} <strong class="text-emerald-700">{{ formatRupiah(totalEmployeeBudgetSum) }}</strong></span>
               </div>
             </div>
             <div class="text-right shrink-0">
-              <span class="text-[10px] text-[#0067AC] font-bold uppercase tracking-wider block">{{ $l('Grand Total Budget (RAB)', 'Total Keseluruhan RAB') }}</span>
+              <span class="text-[10px] text-[#0067AC] font-bold uppercase tracking-wider block">{{ $l('Total Program Budget (RAB)', 'Total Budget Program (RAB)') }}</span>
               <span class="text-lg font-mono font-extrabold text-[#002855]">{{ formatRupiah(grandTotalBudgetSummary) }}</span>
             </div>
           </div>

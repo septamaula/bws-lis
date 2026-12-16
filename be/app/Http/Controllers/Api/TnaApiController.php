@@ -764,24 +764,11 @@ class TnaApiController extends Controller
         $proposal = TnaProposal::findOrFail($id);
 
         $disk = Storage::disk('public');
-        $filePath = null;
-
-        if ($proposal->attachment_path && $disk->exists($proposal->attachment_path)) {
-            $filePath = $disk->path($proposal->attachment_path);
-        } else {
-            // Generate fallback clean PDF file so viewer always works seamlessly
-            $safeName = preg_replace('/[^A-Za-z0-9_\-\.]/', '', $proposal->attachment_name ?: "Rencana_Induk_TNA_Tahunan_BWS_{$proposal->year}.pdf");
-            $dummyDir = storage_path('app/public/attachments/tna');
-            if (! file_exists($dummyDir)) {
-                mkdir($dummyDir, 0755, true);
-            }
-            $fallbackPath = $dummyDir.'/'.$safeName;
-            if (! file_exists($fallbackPath)) {
-                $content = "%PDF-1.4\n%BWS Learning Integrated System (LIS) - Official TNA Document\nProposal Code: {$proposal->proposal_code}\nYear: {$proposal->year}\nDepartment: {$proposal->department}\nTotal Budget: Rp ".number_format((float) $proposal->total_budget_requested, 0, ',', '.')."\nStatus: {$proposal->status}\nStrategic Objective: {$proposal->strategic_objective}\n%%EOF";
-                file_put_contents($fallbackPath, $content);
-            }
-            $filePath = $fallbackPath;
+        if (! $proposal->attachment_path || ! $disk->exists($proposal->attachment_path)) {
+            return response()->json(['message' => 'Berkas lampiran fisik TNA belum diunggah atau tidak ditemukan.'], 404);
         }
+
+        $filePath = $disk->path($proposal->attachment_path);
 
         $fileName = $proposal->attachment_name ?: basename($filePath);
         $mime = 'application/pdf';

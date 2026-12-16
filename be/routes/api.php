@@ -12,9 +12,11 @@ use App\Http\Controllers\Api\FacilitatorApiController;
 use App\Http\Controllers\Api\FiscalYearApiController;
 use App\Http\Controllers\Api\MemoApiController;
 use App\Http\Controllers\Api\OperationApiController;
+use App\Http\Controllers\Api\PaymentFlowApiController;
 use App\Http\Controllers\Api\ProgramApiController;
 use App\Http\Controllers\Api\TnaApiController;
 use App\Http\Controllers\Api\TnaBudgetTransferApiController;
+use App\Http\Controllers\Api\TnaMonitoringApiController;
 use App\Http\Controllers\Api\TrainingLocationApiController;
 use App\Http\Controllers\Api\TrainingMaterialApiController;
 use App\Http\Controllers\Api\UserRbacApiController;
@@ -65,6 +67,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('/tna/budget-transfers/{id}/workflow-action', [TnaBudgetTransferApiController::class, 'workflowAction']);
     Route::get('/tna/budget-transfers/{id}/memo', [TnaBudgetTransferApiController::class, 'downloadMemo']);
     Route::get('/tna/history-options', [TnaApiController::class, 'historyOptions']);
+    Route::get('/tna/monitoring', [TnaMonitoringApiController::class, 'index']);
+    Route::get('/tna/monitoring/export', [TnaMonitoringApiController::class, 'exportData']);
+    Route::get('/tna/monitoring/{tnaId}/drilldown', [TnaMonitoringApiController::class, 'drilldown']);
     Route::get('/tna', [TnaApiController::class, 'index']);
     Route::get('/tna/{id}/history', [TnaApiController::class, 'history']);
     Route::get('/tna/{id}', [TnaApiController::class, 'show']);
@@ -116,6 +121,8 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/programs/form-options', [ProgramApiController::class, 'formOptions']);
     Route::get('/programs/{id}/employee-budgets', [ProgramApiController::class, 'getEmployeeBudgets']);
     Route::put('/programs/{id}/employee-budgets', [ProgramApiController::class, 'saveEmployeeBudgets']);
+    Route::post('/programs/{id}/import-classes', [ProgramApiController::class, 'importClasses']);
+    Route::post('/programs/{id}/import-budgets', [ProgramApiController::class, 'importBudgets']);
     Route::get('/programs/{id}', [ProgramApiController::class, 'show']);
     Route::post('/programs', [ProgramApiController::class, 'store']);
     Route::match(['put', 'post'], '/programs/{id}', [ProgramApiController::class, 'update']);
@@ -176,6 +183,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/classes/{id}', [ClassApiController::class, 'update']);
     Route::delete('/classes/{id}', [ClassApiController::class, 'destroy']);
     Route::post('/classes/upload-attachment', [ClassApiController::class, 'uploadAttachment']);
+    Route::get('/classes/attachment/download', [ClassApiController::class, 'downloadAttachment']);
     Route::post('/classes/{id}/approve', [ClassApiController::class, 'approve']);
     Route::post('/classes/{id}/enroll', [ClassApiController::class, 'enroll']);
     Route::delete('/classes/{id}/enroll/{enrollmentId}', [ClassApiController::class, 'removeEnrollment']);
@@ -206,13 +214,34 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::put('/evaluation-questions/{id}', [EvaluationMasterApiController::class, 'updateQuestion']);
     Route::delete('/evaluation-questions/{id}', [EvaluationMasterApiController::class, 'destroyQuestion']);
 
-    // Financial Vouchers & Dual Control
+    // Financial Vouchers & Multi-Approval Control
+    Route::get('/transactions/monitoring', [PaymentFlowApiController::class, 'monitoring']);
     Route::get('/transactions/claimable', [OperationApiController::class, 'claimableBudgets']);
-    Route::get('/transactions/{id}/receipt', [OperationApiController::class, 'downloadReceipt']);
+    Route::get('/transactions/{id}', [OperationApiController::class, 'showTransaction'])->whereNumber('id');
+    Route::get('/transactions/{id}/receipt', [OperationApiController::class, 'downloadReceipt'])->whereNumber('id');
     Route::post('/transactions', [OperationApiController::class, 'storeTransaction']);
-    Route::post('/transactions/{id}/approve', [OperationApiController::class, 'approveTransaction']);
+    Route::put('/transactions/{id}', [OperationApiController::class, 'updateTransaction'])->whereNumber('id');
+    Route::post('/transactions/{id}/submit', [OperationApiController::class, 'submitTransaction'])->whereNumber('id');
+    Route::post('/transactions/{id}/workflow-action', [OperationApiController::class, 'workflowAction'])->whereNumber('id');
+    Route::post('/transactions/{id}/approve', [OperationApiController::class, 'approveTransaction'])->whereNumber('id');
+
+    // Granular Payment Details (CF) & Final Payment Form (PF) Workflow
+    Route::get('/payment-details', [PaymentFlowApiController::class, 'indexDetails']);
+    Route::put('/payment-details/{id}', [PaymentFlowApiController::class, 'updateDetail'])->whereNumber('id');
+    Route::post('/payment-details/{id}/validate', [PaymentFlowApiController::class, 'validateDetail'])->whereNumber('id');
+    Route::post('/payment-details/bulk-validate', [PaymentFlowApiController::class, 'bulkValidateDetails']);
+    Route::post('/payment-details/import', [PaymentFlowApiController::class, 'importDetails']);
+
+    Route::get('/payment-forms', [PaymentFlowApiController::class, 'indexForms']);
+    Route::post('/payment-forms', [PaymentFlowApiController::class, 'storeForm']);
+    Route::get('/payment-forms/{id}', [PaymentFlowApiController::class, 'showForm'])->whereNumber('id');
+    Route::post('/payment-forms/{id}/final-approve', [PaymentFlowApiController::class, 'finalApproveForm'])->whereNumber('id');
 
     // Participant Tasks & Facilitator Grading
+    Route::get('/tasks', [OperationApiController::class, 'indexTasks']);
+    Route::post('/tasks', [OperationApiController::class, 'storeTask']);
+    Route::get('/tasks/{id}/file', [OperationApiController::class, 'downloadTaskFile'])->whereNumber('id');
+    Route::post('/tasks/{id}/grade', [OperationApiController::class, 'gradeTask'])->whereNumber('id');
     Route::post('/enrollments/{id}/submit-task', [OperationApiController::class, 'submitTask']);
     Route::post('/enrollments/{id}/grade', [OperationApiController::class, 'gradeParticipant']);
 

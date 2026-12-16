@@ -25,6 +25,7 @@ import {
 
 const router = useRouter()
 const auth = useAuthStore()
+const baseUrl = import.meta.env.BASE_URL || '/'
 
 const demoUsers = ref([])
 const selectedUser = ref(null)
@@ -98,7 +99,7 @@ async function submit() {
         <div class="flex items-center justify-between">
           <div class="flex items-center gap-3">
             <!-- Official BWS Logo Primary (Resmi) -->
-            <img src="/images/bws-logo-primary.png" alt="Bank Woori Saudara" class="h-10 sm:h-11 w-auto object-contain" />
+            <img :src="`${baseUrl}images/bws-logo-primary.png`" alt="Bank Woori Saudara" class="h-10 sm:h-11 w-auto object-contain" />
           </div>
 
           <!-- Title Badge: BWS - LIS -->

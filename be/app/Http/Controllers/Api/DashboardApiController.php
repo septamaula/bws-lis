@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\ApprovalModule;
 use App\Models\AuditLog;
 use App\Models\ClassAttendance;
 use App\Models\ClassEnrollment;
@@ -12,6 +13,7 @@ use App\Models\FiscalYear;
 use App\Models\TnaProposal;
 use App\Models\TrainingClass;
 use App\Models\TrainingProgram;
+use App\Models\TrainingTask;
 use App\Services\ParticipantScoringService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -55,6 +57,8 @@ class DashboardApiController extends Controller
 
             $trainingPrograms = [];
             $enrollments = [];
+            $tasks = [];
+            $transactionFlowSteps = [];
             $auditLogs = [];
         } else {
             $tnaProposals = TnaProposal::with(['items', 'proposer', 'approver', 'approvalHistories'])
@@ -76,15 +80,95 @@ class DashboardApiController extends Controller
                 ->orderByDesc('id')
                 ->get();
 
-            $financials = FinancialTransaction::with(['trainingProgram', 'trainingClass.program', 'enrollment', 'maker', 'checker'])
+            $tasks = TrainingTask::with(['trainingClass.program', 'enrollment', 'karyawan', 'creator', 'grader'])
                 ->orderByDesc('id')
                 ->get();
+
+            $financials = FinancialTransaction::with(['trainingProgram', 'trainingClass.program', 'enrollment', 'maker', 'checker', 'approvalHistories.approver'])
+                ->orderByDesc('id')
+                ->get();
+
+            $trxMod = ApprovalModule::where('module_code', 'transaction')->first();
+            $transactionFlowSteps = $trxMod
+                ? $trxMod->flowSteps()->where('is_active', true)->orderBy('step_order')->get()
+                : collect();
 
             $auditLogs = AuditLog::with('user')
                 ->orderByDesc('id')
                 ->limit(50)
                 ->get();
         }
+
+        $programsCol = collect($trainingPrograms);
+        $classesCol = collect($trainingClasses);
+        $enrollmentsCol = collect($enrollments);
+        $financialsCol = collect($financials);
+
+        $totalProgramsCount = $programsCol->count();
+
+        $totalTrainingHours = (int) round(
+            $enrollmentsCol
+                ->where('completion_status', 'PASSED')
+                ->sum(fn ($e) => $e->trainingClass?->duration_hours ?? $e->trainingClass?->program?->duration_hours ?? 0)
+        );
+
+        $mandatoryEnrollments = $enrollmentsCol->filter(fn ($e) => (bool) ($e->trainingClass?->program?->is_mandatory ?? false));
+        $mandatoryTotalCount = $mandatoryEnrollments->count();
+        $mandatoryPassedCount = $mandatoryEnrollments->where('completion_status', 'PASSED')->count();
+        $ojkComplianceScore = $mandatoryTotalCount > 0
+            ? round(($mandatoryPassedCount / $mandatoryTotalCount) * 100, 1)
+            : ($totalParticipants > 0 ? $passRatePct : 0);
+
+        $currentYear = (int) date('Y');
+        $monthNames = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
+        $monthlyRealization = [];
+        for ($m = 1; $m <= 12; $m++) {
+            $classesInMonth = $classesCol->filter(function ($c) use ($currentYear, $m) {
+                $dateStr = $c->start_date ? substr((string) $c->start_date, 0, 10) : null;
+                if (! $dateStr) {
+                    return false;
+                }
+                $ts = strtotime($dateStr);
+
+                return $ts !== false && (int) date('Y', $ts) === $currentYear && (int) date('n', $ts) === $m;
+            })->count();
+
+            $disbursedInMonth = (float) $financialsCol->filter(function ($f) use ($currentYear, $m) {
+                if (! in_array($f->status, ['APPROVED', 'DISBURSED'], true)) {
+                    return false;
+                }
+                $dateStr = $f->transaction_date ? substr((string) $f->transaction_date, 0, 10) : substr((string) $f->created_at, 0, 10);
+                if (! $dateStr) {
+                    return false;
+                }
+                $ts = strtotime($dateStr);
+
+                return $ts !== false && (int) date('Y', $ts) === $currentYear && (int) date('n', $ts) === $m;
+            })->sum('amount');
+
+            $monthlyRealization[] = [
+                'month' => $monthNames[$m - 1],
+                'month_num' => $m,
+                'classes_count' => $classesInMonth,
+                'disbursed_amount' => $disbursedInMonth,
+            ];
+        }
+
+        $upcomingAgenda = $classesCol
+            ->sortBy('start_date')
+            ->take(4)
+            ->values()
+            ->map(fn ($c) => [
+                'id' => $c->id,
+                'class_code' => $c->class_code,
+                'category' => $c->program?->category ?? 'Training',
+                'title' => $c->program?->title ? "{$c->program->title} — {$c->batch_name}" : $c->batch_name,
+                'start_date' => $c->start_date ? substr((string) $c->start_date, 0, 10) : null,
+                'end_date' => $c->end_date ? substr((string) $c->end_date, 0, 10) : null,
+                'location' => $c->location_or_url ?? '-',
+                'status' => $c->dual_control_status ?? 'PENDING_CHECKER',
+            ])
+            ->all();
 
         $availableRoles = [
             'Super Admin',
@@ -106,20 +190,28 @@ class DashboardApiController extends Controller
                 'total_budget_approved' => (float) $totalBudgetApproved,
                 'total_budget_disbursed' => (float) $totalBudgetDisbursed,
                 'budget_utilization_pct' => $budgetUtilizationPct,
+                'total_programs_count' => $totalProgramsCount,
                 'active_classes_count' => $activeClassesCount,
                 'total_participants' => $totalParticipants,
                 'pass_rate_pct' => $passRatePct,
+                'total_training_hours' => $totalTrainingHours,
+                'mandatory_passed_count' => $mandatoryPassedCount,
+                'mandatory_total_count' => $mandatoryTotalCount,
                 'pending_checker_approvals' => $pendingCheckerApprovals,
                 'pending_tna_approvals' => $pendingTnaCount,
                 'pending_class_approvals' => $pendingClassesCount,
                 'pending_trx_approvals' => $pendingFinancialsCount,
-                'ojk_compliance_score' => 99.8,
+                'ojk_compliance_score' => $ojkComplianceScore,
+                'monthly_realization' => $monthlyRealization,
+                'upcoming_agenda' => $upcomingAgenda,
             ],
             'tnaProposals' => $tnaProposals,
             'trainingPrograms' => $trainingPrograms,
             'trainingClasses' => $trainingClasses,
             'enrollments' => $enrollments,
+            'tasks' => $tasks,
             'financials' => $financials,
+            'transactionFlowSteps' => $transactionFlowSteps,
             'auditLogs' => $auditLogs,
             'availableRoles' => $availableRoles,
         ]);
@@ -135,24 +227,16 @@ class DashboardApiController extends Controller
             'trainingClass.sessions',
             'evaluation',
         ])
-            ->where('user_id', $user->id)
+            ->where(function ($q) use ($user) {
+                $q->where('user_id', $user->id);
+                if (! empty($user->nik)) {
+                    $q->orWhere('nik', $user->nik);
+                }
+            })
             ->orderByDesc('id')
             ->get();
 
         $isPreviewMode = false;
-        // Fallback for non-participant preview users so mobile PWA still displays realistic sample enrollments
-        if ($enrollments->isEmpty()) {
-            $isPreviewMode = true;
-            $enrollments = ClassEnrollment::with([
-                'trainingClass.program',
-                'trainingClass.facilitator',
-                'trainingClass.sessions',
-                'evaluation',
-            ])
-                ->orderByDesc('id')
-                ->limit(4)
-                ->get();
-        }
 
         $enrolledClasses = $enrollments->map(function (ClassEnrollment $e) {
             $class = $e->trainingClass;
@@ -467,6 +551,7 @@ class DashboardApiController extends Controller
         }
 
         $trx = FinancialTransaction::create($attributes);
+        app(\App\Services\PaymentWorkflowService::class)->syncTransactionToPaymentDetails($trx);
 
         AuditLog::record('LEARNER_SUBMIT_TRANSACTION', $trx, null, [
             'trx_number' => $trxNumber,
@@ -534,6 +619,7 @@ class DashboardApiController extends Controller
         }
 
         $trx->update($updateData);
+        app(\App\Services\PaymentWorkflowService::class)->syncTransactionToPaymentDetails($trx);
 
         AuditLog::record('LEARNER_UPDATE_TRANSACTION', $trx, null, [
             'trx_number' => $trx->trx_number,

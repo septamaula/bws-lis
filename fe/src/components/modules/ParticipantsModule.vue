@@ -39,10 +39,30 @@ const avgAttendancePct = computed(() => {
 
 const participantColumns = computed(() => [
   { key: 'participant_code', label: l('Participant ID', 'Kode Peserta'), sortable: true, width: '115px' },
-  { key: 'user.nik', label: l('Employee NIK', 'NIK Pegawai'), sortable: true },
-  { key: 'user.name', label: l('Employee Name', 'Nama Pegawai'), sortable: true },
-  { key: 'user.department', label: l('Division / Work Unit', 'Divisi / Unit Kerja'), sortable: true },
-  { key: 'training_class.program.title', label: l('Enrolled Training Class', 'Kelas Pelatihan Terdaftar'), sortable: true },
+  {
+    key: 'user.nik',
+    label: l('Employee NIK', 'NIK Pegawai'),
+    sortable: true,
+    format: (_val, row) => row?.nik || row?.user?.nik || '-'
+  },
+  {
+    key: 'user.name',
+    label: l('Employee Name', 'Nama Pegawai'),
+    sortable: true,
+    format: (_val, row) => row?.participant_name || row?.user?.name || '-'
+  },
+  {
+    key: 'user.department',
+    label: l('Division / Work Unit', 'Divisi / Unit Kerja'),
+    sortable: true,
+    format: (_val, row) => row?.department || row?.user?.department || '-'
+  },
+  {
+    key: 'training_class.program.title',
+    label: l('Enrolled Training Class', 'Kelas Pelatihan Terdaftar'),
+    sortable: true,
+    format: (_val, row) => row?.training_class?.program?.title || row?.training_class?.batch_name || '-'
+  },
   { key: 'attendance_remark', label: l('Attendance / Points', 'Kehadiran / Poin'), sortable: true, align: 'center' },
   {
     key: 'elapse_progress_pct',
@@ -117,7 +137,7 @@ const participantColumns = computed(() => [
     >
       <!-- Custom Cell: Participant Code -->
       <template #cell-participant_code="{ row }">
-        <span class="font-mono text-[11px] font-bold text-gray-700">{{ row.participant_code || '-' }}</span>
+        <span class="font-mono text-[11px] font-bold text-gray-700">{{ row.participant_code || row.nik || '-' }}</span>
       </template>
 
       <!-- Custom Cell: NIK -->
@@ -133,18 +153,30 @@ const participantColumns = computed(() => [
         </div>
       </template>
 
+      <!-- Custom Cell: Division / Work Unit -->
+      <template #cell-user-department="{ row }">
+        <span class="text-xs font-semibold text-gray-700">{{ row.department || row.user?.department || '-' }}</span>
+        <span v-if="row.branch" class="block text-[10px] text-gray-400">{{ row.branch }}</span>
+      </template>
+
       <!-- Custom Cell: Class -->
       <template #cell-training_class-program-title="{ row }">
         <div class="max-w-[240px]">
           <p class="font-semibold text-xs text-gray-800 truncate">{{ row.training_class?.program?.title || $l('Training Batch', 'Angkatan Pelatihan') }}</p>
-          <p class="text-[10px] text-gray-400 truncate">{{ row.training_class?.batch_name || $l('Batch I', 'Angkatan I') }}</p>
+          <p class="text-[10px] text-gray-400 truncate">
+            <span v-if="row.training_class?.class_code" class="font-mono font-bold text-[#0067AC] mr-1">{{ row.training_class.class_code }}</span>
+            <span>{{ row.training_class?.batch_name || $l('Batch I', 'Angkatan I') }}</span>
+          </p>
         </div>
       </template>
 
       <!-- Custom Cell: Attendance & Points -->
       <template #cell-attendance_remark="{ row }">
         <div class="text-center">
-          <p class="text-[11px] font-bold text-gray-800">{{ row.attendance_remark || row.attendance_status || '-' }}</p>
+          <p class="text-[11px] font-bold text-gray-800">
+            {{ row.attendance_remark || row.attendance_status || '-' }}
+            <span class="font-mono text-[#0067AC] ml-1">({{ Number(row.attendance_percentage ?? 0).toFixed(1).replace(/\.0$/, '') }}%)</span>
+          </p>
           <p class="font-mono text-[10px] text-gray-400">
             {{ $l('Inv', 'Und') }}: {{ row.invitation_point ?? 1 }} &bull; {{ $l('Add', 'Hadir') }}: {{ row.point_add ?? 0 }}
           </p>

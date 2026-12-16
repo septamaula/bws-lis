@@ -1,0 +1,1286 @@
+<script setup>
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import * as XLSX from 'xlsx'
+import {
+  Award,
+  BarChart3,
+  BookOpen,
+  Calendar,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Compass,
+  ExternalLink,
+  FileSpreadsheet,
+  GraduationCap,
+  Layers,
+  Loader2,
+  Presentation,
+  Printer,
+  RefreshCw,
+  Search,
+  Star,
+  TrendingUp,
+  Users,
+  Wallet,
+  X
+} from 'lucide-vue-next'
+import apiClient from '@/api/client'
+import { useI18n } from '@/i18n'
+
+const { l } = useI18n()
+
+const emit = defineEmits(['open-tna', 'open-program', 'open-class'])
+
+// Master index state (for fast Pilih TNA selector + rolled-up metrics)
+const loadingIndex = ref(true)
+const errorMsg = ref('')
+const rawTree = ref([])
+const filterOptions = ref({ years: [], departments: [], statuses: [] })
+
+// TNA Selector & Filters
+const selectedYear = ref('ALL')
+const selectedDept = ref('ALL')
+const selectedTnaId = ref(null)
+
+// Single-TNA full inheritance payload (cached per TNA id -> 0ms re-switch)
+const drilldownCache = reactive(new Map())
+const loadingDrill = ref(false)
+const activeSection = ref('ALL') // 'ALL' | 'HIERARCHY' | 'BUDGET' | 'EVALUATIONS' | 'PARTICIPANTS' | 'PAYMENTS'
+const expandedPrograms = ref(new Set())
+const participantSearch = ref('')
+
+// Export state
+const exportingExcel = ref(false)
+const exportingPdf = ref(false)
+
+function formatRupiah(val) {
+  const n = Number(val || 0)
+  return new Intl.NumberFormat('id-ID', {
+    style: 'currency',
+    currency: 'IDR',
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0
+  }).format(n)
+}
+
+function formatVariance(val) {
+  const n = Number(val || 0)
+  if (n < 0) return `(${formatRupiah(Math.abs(n))})`
+  return formatRupiah(n)
+}
+
+function formatScore(val) {
+  if (val === null || val === undefined || val === '') return '-'
+  const n = Number(val)
+  return Number.isNaN(n) ? '-' : n.toFixed(1)
+}
+
+function formatRating(val) {
+  if (val === null || val === undefined || val === '') return '-'
+  const n = Number(val)
+  return Number.isNaN(n) ? '-' : n.toFixed(2)
+}
+
+function statusBadgeClass(st) {
+  const s = String(st || '').toUpperCase()
+  if (s === 'APPROVED' || s === 'APPROVED_FINAL' || s === 'DISBURSED' || s === 'PASSED') {
+    return 'bg-emerald-50 text-emerald-700 border-emerald-200'
+  }
+  if (s === 'PENDING_APPROVAL' || s === 'SUBMITTED' || s === 'PENDING_LND' || s === 'IN_PROGRESS') {
+    return 'bg-amber-50 text-amber-700 border-amber-200'
+  }
+  if (s === 'REJECTED' || s === 'FAILED') {
+    return 'bg-rose-50 text-rose-700 border-rose-200'
+  }
+  if (s === 'APPROVED_1' || s === 'IN_PAYMENT_FORM') {
+    return 'bg-blue-50 text-[#0067AC] border-blue-200'
+  }
+  return 'bg-gray-100 text-gray-700 border-gray-200'
+}
+
+// Options available in Pilih TNA dropdown
+const tnaOptions = computed(() => {
+  return rawTree.value.filter((t) => {
+    if (selectedYear.value !== 'ALL' && String(t.year) !== String(selectedYear.value)) return false
+    if (selectedDept.value !== 'ALL' && t.department !== selectedDept.value) return false
+    return true
+  })
+})
+
+const selectedTnaNode = computed(() => {
+  if (!selectedTnaId.value) return null
+  return rawTree.value.find((t) => Number(t.id) === Number(selectedTnaId.value)) || null
+})
+
+const activeDrillData = computed(() => {
+  if (!selectedTnaId.value) return null
+  return drilldownCache.get(Number(selectedTnaId.value)) || null
+})
+
+// Filtered participants inside selected TNA
+const filteredParticipants = computed(() => {
+  const list = activeDrillData.value?.participants || []
+  const q = participantSearch.value.trim().toLowerCase()
+  if (!q) return list
+  return list.filter((p) =>
+    [p.nik, p.participant_name, p.department, p.class_code, p.batch_name, p.program_code, p.certificate_number]
+      .some((f) => f && String(f).toLowerCase().includes(q))
+  )
+})
+
+async function fetchIndexAndSelect(forceRefresh = false) {
+  loadingIndex.value = true
+  errorMsg.value = ''
+  if (forceRefresh) {
+    drilldownCache.clear()
+  }
+  try {
+    const { data } = await apiClient.get('/tna/monitoring')
+    rawTree.value = data.tree || []
+    filterOptions.value = data.filters || { years: [], departments: [], statuses: [] }
+
+    // Default to existing selectedTnaId if still in options, else pick smartest first TNA (with programs/classes, or latest)
+    const opts = tnaOptions.value
+    const stillExists = opts.some((t) => Number(t.id) === Number(selectedTnaId.value))
+    if (!stillExists) {
+      const preferred = opts.find((t) => (t.programs_count || 0) > 0) || opts[0] || null
+      selectedTnaId.value = preferred ? preferred.id : null
+    }
+
+    if (selectedTnaId.value) {
+      await loadSingleTnaInheritance(selectedTnaId.value, forceRefresh)
+    }
+  } catch (err) {
+    errorMsg.value = err.response?.data?.message || l('Failed to load TNA list.', 'Gagal memuat daftar TNA.')
+  } finally {
+    loadingIndex.value = false
+  }
+}
+
+async function loadSingleTnaInheritance(tnaId, force = false) {
+  const id = Number(tnaId)
+  if (!id) return
+
+  // Auto-expand all programs under this selected 1 TNA
+  const node = rawTree.value.find((t) => Number(t.id) === id)
+  if (node?.programs?.length) {
+    expandedPrograms.value = new Set(node.programs.map((p) => p.id))
+  } else {
+    expandedPrograms.value = new Set()
+  }
+
+  if (!force && drilldownCache.has(id)) {
+    return
+  }
+
+  loadingDrill.value = true
+  try {
+    const { data } = await apiClient.get(`/tna/monitoring/${id}/drilldown`)
+    drilldownCache.set(id, data)
+  } catch (err) {
+    errorMsg.value = err.response?.data?.message || l('Failed to load TNA inheritance detail.', 'Gagal memuat detail lengkap TNA.')
+  } finally {
+    loadingDrill.value = false
+  }
+}
+
+watch(selectedTnaId, (newId) => {
+  if (newId) {
+    participantSearch.value = ''
+    loadSingleTnaInheritance(newId)
+  }
+})
+
+// Keep selectedTnaId valid when Year or Division filter narrows options
+watch([selectedYear, selectedDept], () => {
+  const opts = tnaOptions.value
+  if (!opts.some((t) => Number(t.id) === Number(selectedTnaId.value))) {
+    selectedTnaId.value = opts[0]?.id ?? null
+  }
+})
+
+onMounted(() => {
+  fetchIndexAndSelect()
+})
+
+function toggleProgram(programId) {
+  const next = new Set(expandedPrograms.value)
+  if (next.has(programId)) {
+    next.delete(programId)
+  } else {
+    next.add(programId)
+  }
+  expandedPrograms.value = next
+}
+
+function expandAllPrograms() {
+  if (selectedTnaNode.value?.programs?.length) {
+    expandedPrograms.value = new Set(selectedTnaNode.value.programs.map((p) => p.id))
+  }
+}
+
+function collapseAllPrograms() {
+  expandedPrograms.value = new Set()
+}
+
+// Export Multi-Sheet Excel (.xlsx) for the SELECTED 1 TNA
+async function exportExcel() {
+  if (!selectedTnaId.value) return
+  exportingExcel.value = true
+  try {
+    const { data } = await apiClient.get('/tna/monitoring/export', {
+      params: { tna_id: selectedTnaId.value }
+    })
+    const wb = XLSX.utils.book_new()
+    const tree = data.tree || []
+    const tna = tree[0] || selectedTnaNode.value || {}
+
+    // Sheet 1: TNA Executive Summary
+    const summaryRows = [
+      ['BWS-LIS — SINGLE TNA MONITORING REPORT (FULL INHERITANCE)'],
+      ['TNA Code', tna.proposal_code || '-'],
+      ['Division / Dept', tna.department || '-'],
+      ['Fiscal Year', tna.year || '-'],
+      ['Status', tna.status || '-'],
+      ['Generated At', new Date().toLocaleString('id-ID')],
+      [],
+      ['Indikator / Metric', 'Value'],
+      ['TNA Items Count', tna.tna_items_count || 0],
+      ['TNA Requested Budget (IDR)', Number(tna.total_budget_requested || 0)],
+      ['TNA Approved Budget (IDR)', Number(tna.total_budget_approved || 0)],
+      ['Total Program RAB Budget (IDR)', Number(tna.programs_budget_total || 0)],
+      ['Total Realization (IDR)', Number(tna.realization_amount || 0)],
+      ['Budget Variance / Remaining (IDR)', Number(tna.remaining_budget || 0)],
+      ['Absorption (%)', `${tna.absorption_pct || 0}%`],
+      ['Total Training Programs', tna.programs_count || 0],
+      ['Total Class Batches', tna.classes_count || 0],
+      ['Total Material Sessions', tna.sessions_count || 0],
+      ['Enrolled Participants', tna.participants_count || 0],
+      ['Participants Passed', tna.passed_count || 0],
+      ['Certificates Issued', tna.certificates_count || 0],
+      ['Avg Pre-Test Score', tna.avg_pre_test ?? '-'],
+      ['Avg Post-Test Score', tna.avg_post_test ?? '-'],
+      ['Avg Final Score', tna.avg_final_score ?? '-'],
+      ['Class Evaluation Respondents', tna.eval_count || 0],
+      ['Avg Evaluation Rating (1-5)', tna.avg_eval_overall ?? '-']
+    ]
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(summaryRows), '1. Ringkasan TNA')
+
+    // Sheet 2: TNA Items
+    const itemRows = (activeDrillData.value?.proposal?.items || []).map((it, idx) => ({
+      '#': idx + 1,
+      'Training Need / Program Recommendation': it.recommended_program || '-',
+      'Category': it.category?.name || it.category_name || '-',
+      'Sub Category': it.sub_category?.name || it.sub_category_name || '-',
+      'Target Participants': it.target_participants_count || 0,
+      'Quarter': it.execution_quarter || '-',
+      'Estimated Budget (IDR)': Number(it.budget || it.estimated_cost || 0),
+      'Realization (IDR)': Number(it.realization_amount || 0)
+    }))
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(itemRows.length ? itemRows : [{ Info: 'No TNA items' }]), '2. Item TNA')
+
+    // Sheet 3: Programs & Budget RAB
+    const progRows = (tna.programs || []).map((p) => ({
+      'TNA Code': tna.proposal_code,
+      'Program Code': p.program_code,
+      'Program Title': p.title,
+      'Execution Type': p.execution_type,
+      'Category': p.category || '-',
+      'Facilitator / Vendor': p.facilitator || '-',
+      'Start Date': p.start_date || '-',
+      'End Date': p.end_date || '-',
+      'Status': p.status,
+      'Classes': p.classes_count,
+      'Participants': p.participants_count,
+      'Passed': p.passed_count,
+      'Certificates': p.certificates_count,
+      'Total RAB (IDR)': Number(p.total_budget || 0),
+      'Company/Vendor RAB (IDR)': Number(p.bulky_budget || 0),
+      'Employee Reimburse RAB (IDR)': Number(p.employee_budget || 0),
+      'Realization (IDR)': Number(p.realization_amount || 0),
+      'Variance (IDR)': Number(p.remaining_budget || 0),
+      'Absorption (%)': `${p.absorption_pct || 0}%`,
+      'Avg Final Score': p.avg_final_score ?? '-',
+      'Avg Eval Rating': p.avg_eval_overall ?? '-'
+    }))
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(progRows.length ? progRows : [{ Info: 'No programs' }]), '3. Program & RAB')
+
+    // Sheet 4: Classes & Eval
+    const clsRows = []
+    ;(tna.programs || []).forEach((p) => {
+      ;(p.classes || []).forEach((c) => {
+        clsRows.push({
+          'Program Code': p.program_code,
+          'Program Title': p.title,
+          'Class Code': c.class_code,
+          'Batch Name': c.batch_name,
+          'Method': c.method,
+          'Trainer': c.trainer_name || '-',
+          'PIC': c.pic_name || '-',
+          'Start Date': c.start_date || '-',
+          'End Date': c.end_date || '-',
+          'Status': c.dual_control_status,
+          'Sessions': c.sessions_count,
+          'Participants': c.participants_count,
+          'Passed': c.passed_count,
+          'Certificates': c.certificates_count,
+          'Attendance (%)': c.avg_attendance ?? '-',
+          'Pre-Test': c.avg_pre_test ?? '-',
+          'Post-Test': c.avg_post_test ?? '-',
+          'Final Score': c.avg_final_score ?? '-',
+          'Eval Respondents': c.eval_count,
+          'Eval Overall (1-5)': c.avg_eval_overall ?? '-',
+          'Eval Instructor': c.avg_eval_instructor ?? '-',
+          'Eval Material': c.avg_eval_material ?? '-',
+          'Eval Committee': c.avg_eval_committee ?? '-',
+          'Realization (IDR)': Number(c.realized_amount || 0)
+        })
+      })
+    })
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(clsRows.length ? clsRows : [{ Info: 'No classes' }]), '4. Kelas & Evaluasi')
+
+    // Sheet 5: Evaluations Detail
+    const evalRows = (data.evaluations || []).map((ev) => ({
+      'Program Code': ev.program_code,
+      'Class Code': ev.class_code,
+      'Batch Name': ev.batch_name,
+      'NIK': ev.nik,
+      'Participant Name': ev.participant_name,
+      'Instructor Score': ev.instructor_score ?? '-',
+      'Material Score': ev.material_score ?? '-',
+      'Committee Score': ev.committee_score ?? '-',
+      'Overall Rating': ev.overall_score ?? '-',
+      'Feedback': ev.feedback_notes || '-',
+      'Submitted At': ev.submitted_at || '-'
+    }))
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(evalRows.length ? evalRows : [{ Info: 'No evaluation responses' }]), '5. Detail Evaluasi')
+
+    // Sheet 6: Participants & Certificates
+    const partRows = (data.participants || []).map((p) => ({
+      'Program Code': p.program_code,
+      'Program Title': p.program_title,
+      'Class Code': p.class_code,
+      'Batch Name': p.batch_name,
+      'NIK': p.nik,
+      'Participant Name': p.participant_name,
+      'Division / Dept': p.department || '-',
+      'Placement / Branch': p.branch || '-',
+      'Position': p.position || '-',
+      'Attendance (%)': p.attendance_percentage ?? '-',
+      'Pre-Test': p.pre_test_score ?? '-',
+      'Post-Test': p.post_test_score ?? '-',
+      'Task Score': p.task_score ?? '-',
+      'Final Score': p.final_score ?? '-',
+      'Grade': p.grade || '-',
+      'Completion Status': p.completion_status || '-',
+      'Certificate Number': p.certificate_number || '-',
+      'Certificate Issued Date': p.certificate_issued_at || '-'
+    }))
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(partRows.length ? partRows : [{ Info: 'No participants' }]), '6. Peserta & Sertifikat')
+
+    // Sheet 7: Financial Realizations
+    const payRows = (data.payments || []).map((pd) => ({
+      'Detail / TRX No': pd.detail_number,
+      'Realization Form No': pd.form_number,
+      'Form Status': pd.form_status,
+      'Validation Status': pd.validation_status,
+      'Program Code': pd.program_code,
+      'Program Name': pd.program_name,
+      'Class Code': pd.cls_code || '-',
+      'Category': pd.category,
+      'Payee Type': pd.payee_type,
+      'PIC Name': pd.pic_name || '-',
+      'NIK / Acc No': pd.nik_or_acc_no || '-',
+      'Account Name': pd.acc_name || '-',
+      'Gross Amount (IDR)': Number(pd.amount || 0),
+      'Net Transfer (IDR)': Number(pd.total_transfer || 0),
+      'Date': pd.transaction_date || '-'
+    }))
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(payRows.length ? payRows : [{ Info: 'No payments' }]), '7. Realisasi Pembayaran')
+
+    const code = tna.proposal_code || `TNA-${selectedTnaId.value}`
+    XLSX.writeFile(wb, `BWS_Monitoring_${code}_${new Date().toISOString().slice(0, 10)}.xlsx`)
+  } catch (err) {
+    errorMsg.value = err.response?.data?.message || l('Failed to export Excel report.', 'Gagal mengekspor laporan Excel.')
+  } finally {
+    exportingExcel.value = false
+  }
+}
+
+function escHtml(v) {
+  return String(v ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+}
+
+// Export PDF (A4 Landscape Full 1-TNA Inheritance)
+async function exportPdf() {
+  if (!selectedTnaId.value) return
+  exportingPdf.value = true
+  try {
+    const { data } = await apiClient.get('/tna/monitoring/export', {
+      params: { tna_id: selectedTnaId.value }
+    })
+    const tree = data.tree || []
+    const tna = tree[0] || selectedTnaNode.value || {}
+    const participants = data.participants || []
+    const evaluations = data.evaluations || []
+    const payments = data.payments || []
+    const tnaItems = activeDrillData.value?.proposal?.items || []
+
+    let progHtml = ''
+    ;(tna.programs || []).forEach((p) => {
+      let clsHtml = ''
+      ;(p.classes || []).forEach((c) => {
+        clsHtml += `
+          <tr class="cls-row">
+            <td style="padding-left:26px;">&#8627; <strong>${escHtml(c.class_code)}</strong> — ${escHtml(c.batch_name)}</td>
+            <td>${escHtml(c.method || '-')} | ${escHtml(c.trainer_name || '-')}</td>
+            <td>${c.start_date || '-'} s/d ${c.end_date || '-'} (${c.sessions_count} sesi)</td>
+            <td class="num">${c.participants_count} (${c.passed_count})</td>
+            <td class="num">${formatScore(c.avg_pre_test)} &rarr; ${formatScore(c.avg_post_test)} (Fin: <strong>${formatScore(c.avg_final_score)}</strong>)</td>
+            <td class="num">${c.avg_eval_overall ? `${formatRating(c.avg_eval_overall)}★ (${c.eval_count})` : '-'}</td>
+            <td class="num"><strong>${c.certificates_count}</strong></td>
+            <td class="num">-</td>
+            <td class="num">${formatRupiah(c.realized_amount)}</td>
+          </tr>
+        `
+      })
+      progHtml += `
+        <tr class="prog-row">
+          <td><strong>${escHtml(p.program_code)}</strong> — ${escHtml(p.title)} <span class="badge">${escHtml(p.execution_type)}</span></td>
+          <td>${escHtml(p.category || '-')}</td>
+          <td>${p.classes_count} ${l('Classes', 'Kelas')}</td>
+          <td class="num">${p.participants_count} (${p.passed_count})</td>
+          <td class="num">${formatScore(p.avg_final_score)}</td>
+          <td class="num">${p.avg_eval_overall ? `${formatRating(p.avg_eval_overall)}★` : '-'}</td>
+          <td class="num"><strong>${p.certificates_count}</strong></td>
+          <td class="num"><strong>${formatRupiah(p.total_budget)}</strong></td>
+          <td class="num"><strong>${formatRupiah(p.realization_amount)}</strong> (${p.absorption_pct}%)</td>
+        </tr>
+        ${clsHtml}
+      `
+    })
+
+    const itemsRowsHtml = tnaItems.map((it, idx) => `
+      <tr>
+        <td class="num">${idx + 1}</td>
+        <td><strong>${escHtml(it.recommended_program || '-')}</strong></td>
+        <td>${escHtml(it.category?.name || it.category_name || '-')}</td>
+        <td class="num">${it.target_participants_count || 0}</td>
+        <td class="num">${formatRupiah(it.budget || it.estimated_cost || 0)}</td>
+        <td class="num">${formatRupiah(it.realization_amount || 0)}</td>
+      </tr>
+    `).join('')
+
+    const partRowsHtml = participants.map((p, idx) => `
+      <tr>
+        <td class="num">${idx + 1}</td>
+        <td>${escHtml(p.program_code)} / ${escHtml(p.class_code)}</td>
+        <td>${escHtml(p.nik)}</td>
+        <td><strong>${escHtml(p.participant_name)}</strong></td>
+        <td>${escHtml(p.department || '-')}</td>
+        <td class="num">${p.attendance_percentage ?? '-'}%</td>
+        <td class="num">${formatScore(p.pre_test_score)} / ${formatScore(p.post_test_score)} / <strong>${formatScore(p.final_score)}</strong></td>
+        <td>${escHtml(p.completion_status || '-')}</td>
+        <td><strong>${escHtml(p.certificate_number || '-')}</strong></td>
+        <td>${escHtml(p.certificate_issued_at || '-')}</td>
+      </tr>
+    `).join('')
+
+    const evalRowsHtml = evaluations.map((ev, idx) => `
+      <tr>
+        <td class="num">${idx + 1}</td>
+        <td>${escHtml(ev.class_code)} — ${escHtml(ev.batch_name)}</td>
+        <td>${escHtml(ev.participant_name)} (${escHtml(ev.nik)})</td>
+        <td class="num">${formatRating(ev.instructor_score)}</td>
+        <td class="num">${formatRating(ev.material_score)}</td>
+        <td class="num">${formatRating(ev.committee_score)}</td>
+        <td class="num"><strong>${formatRating(ev.overall_score)}★</strong></td>
+        <td>${escHtml(ev.feedback_notes || '-')}</td>
+      </tr>
+    `).join('')
+
+    const payRowsHtml = payments.map((pd, idx) => `
+      <tr>
+        <td class="num">${idx + 1}</td>
+        <td>${escHtml(pd.detail_number)}</td>
+        <td>${escHtml(pd.form_number)}</td>
+        <td>${escHtml(pd.program_code)} ${pd.cls_code ? `/ ${escHtml(pd.cls_code)}` : ''}</td>
+        <td>${escHtml(pd.category)} (${escHtml(pd.payee_type)})</td>
+        <td>${escHtml(pd.acc_name || pd.pic_name || '-')}</td>
+        <td>${escHtml(pd.validation_status)}</td>
+        <td class="num"><strong>${formatRupiah(pd.total_transfer)}</strong></td>
+      </tr>
+    `).join('')
+
+    const html = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>BWS-LIS TNA Report - ${escHtml(tna.proposal_code)}</title>
+  <style>
+    @page { size: A4 landscape; margin: 12mm; }
+    * { box-sizing: border-box; }
+    body { font-family: 'Segoe UI', Arial, sans-serif; color: #0f172a; margin: 0; font-size: 9.5px; line-height: 1.4; }
+    .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 3px solid #0067AC; padding-bottom: 8px; margin-bottom: 12px; }
+    .brand { font-size: 16px; font-weight: 800; color: #002855; }
+    .sub { font-size: 10px; color: #475569; margin-top: 2px; }
+    .meta { text-align: right; font-size: 9px; color: #475569; }
+    .kpi-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-bottom: 14px; }
+    .kpi { border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px; background: #f8fafc; }
+    .kpi-label { font-size: 8px; text-transform: uppercase; font-weight: 700; color: #64748b; }
+    .kpi-val { font-size: 12.5px; font-weight: 800; color: #002855; margin-top: 2px; }
+    .kpi-sub { font-size: 8px; color: #475569; margin-top: 2px; }
+    .section-title { font-size: 11.5px; font-weight: 800; color: #002855; margin: 14px 0 6px; padding-left: 8px; border-left: 4px solid #0067AC; }
+    table { width: 100%; border-collapse: collapse; font-size: 9px; margin-bottom: 10px; }
+    th, td { border: 1px solid #cbd5e1; padding: 4px 6px; text-align: left; }
+    th { background: #e8f1fa; font-weight: 700; color: #002855; font-size: 8.5px; text-transform: uppercase; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .prog-row { background: #f8fafc; }
+    .badge { background: #e2e8f0; border-radius: 4px; padding: 1px 4px; font-size: 8px; font-weight: 700; }
+    .page-break { page-break-before: always; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <div class="brand">BANK WOORI SAUDARA — MONITORING TNA: ${escHtml(tna.proposal_code)}</div>
+      <div class="sub">${escHtml(tna.department)} &bull; FY ${tna.year} &bull; Proposer: ${escHtml(tna.proposer_name)} &bull; Status: ${escHtml(tna.status)}</div>
+    </div>
+    <div class="meta">
+      <div>${l('Printed:', 'Dicetak:')} ${new Date().toLocaleString('id-ID')}</div>
+      <div>Learning Integrated System (BWS-LIS)</div>
+    </div>
+  </div>
+
+  <div class="kpi-grid">
+    <div class="kpi"><div class="kpi-label">TNA Approved</div><div class="kpi-val">${formatRupiah(tna.total_budget_approved || tna.total_budget_requested)}</div><div class="kpi-sub">${tna.tna_items_count} TNA Items</div></div>
+    <div class="kpi"><div class="kpi-label">Programs & Classes</div><div class="kpi-val">${tna.programs_count} Prog / ${tna.classes_count} Cls</div><div class="kpi-sub">${tna.sessions_count} Sessions</div></div>
+    <div class="kpi"><div class="kpi-label">Program RAB Total</div><div class="kpi-val">${formatRupiah(tna.programs_budget_total)}</div><div class="kpi-sub">Allocated</div></div>
+    <div class="kpi"><div class="kpi-label">Total Realization</div><div class="kpi-val">${formatRupiah(tna.realization_amount)}</div><div class="kpi-sub">${tna.absorption_pct}% Absorption</div></div>
+    <div class="kpi"><div class="kpi-label">Score & Eval</div><div class="kpi-val">${formatScore(tna.avg_final_score)} / ${formatRating(tna.avg_eval_overall)}★</div><div class="kpi-sub">${tna.eval_count} Evals</div></div>
+    <div class="kpi"><div class="kpi-label">Certificates</div><div class="kpi-val">${tna.certificates_count} / ${tna.participants_count}</div><div class="kpi-sub">${tna.passed_count} Passed</div></div>
+  </div>
+
+  <div class="section-title">1. TNA Line Items (${tnaItems.length})</div>
+  <table>
+    <thead><tr><th class="num">#</th><th>Training Need</th><th>Category</th><th class="num">Target Pax</th><th class="num">Budget</th><th class="num">Realization</th></tr></thead>
+    <tbody>${itemsRowsHtml || '<tr><td colspan="6" style="text-align:center;">No TNA items.</td></tr>'}</tbody>
+  </table>
+
+  <div class="section-title">2. Training Programs & Class Batches Inheritance</div>
+  <table>
+    <thead>
+      <tr>
+        <th>Program / Class Batch</th><th>Category / Method</th><th>Schedule / Batches</th>
+        <th class="num">Pax (Pass)</th><th class="num">Scores (Pre/Post/Fin)</th>
+        <th class="num">Eval</th><th class="num">Certs</th><th class="num">Program RAB</th><th class="num">Realization</th>
+      </tr>
+    </thead>
+    <tbody>${progHtml || '<tr><td colspan="9" style="text-align:center;">No programs yet.</td></tr>'}</tbody>
+  </table>
+
+  <div class="page-break"></div>
+  <div class="section-title">3. Participants, Scores & Certificates Issued (${participants.length})</div>
+  <table>
+    <thead><tr><th class="num">#</th><th>Program / Class</th><th>NIK</th><th>Name</th><th>Dept</th><th class="num">Attend</th><th class="num">Pre/Post/Fin</th><th>Status</th><th>Certificate No</th><th>Issued Date</th></tr></thead>
+    <tbody>${partRowsHtml || '<tr><td colspan="10" style="text-align:center;">No participants.</td></tr>'}</tbody>
+  </table>
+
+  <div class="section-title">4. Class Evaluations (${evaluations.length})</div>
+  <table>
+    <thead><tr><th class="num">#</th><th>Class</th><th>Participant</th><th class="num">Instr</th><th class="num">Mat</th><th class="num">Comm</th><th class="num">Overall</th><th>Feedback</th></tr></thead>
+    <tbody>${evalRowsHtml || '<tr><td colspan="8" style="text-align:center;">No evaluations.</td></tr>'}</tbody>
+  </table>
+
+  <div class="section-title">5. Payment Realizations (${payments.length})</div>
+  <table>
+    <thead><tr><th class="num">#</th><th>Detail / TRX No</th><th>Form No</th><th>Program / Class</th><th>Category</th><th>Payee</th><th>Status</th><th class="num">Transfer</th></tr></thead>
+    <tbody>${payRowsHtml || '<tr><td colspan="8" style="text-align:center;">No payment realizations.</td></tr>'}</tbody>
+  </table>
+</body>
+</html>`
+
+    const iframe = document.createElement('iframe')
+    iframe.style.position = 'fixed'
+    iframe.style.width = '0'
+    iframe.style.height = '0'
+    iframe.style.border = '0'
+    document.body.appendChild(iframe)
+
+    const doc = iframe.contentWindow.document
+    doc.open()
+    doc.write(html)
+    doc.close()
+
+    iframe.contentWindow.focus()
+    setTimeout(() => {
+      iframe.contentWindow.print()
+      setTimeout(() => {
+        if (iframe.parentNode) iframe.parentNode.removeChild(iframe)
+      }, 1500)
+    }, 250)
+  } catch (err) {
+    errorMsg.value = err.response?.data?.message || l('Failed to prepare PDF report.', 'Gagal menyiapkan laporan PDF.')
+  } finally {
+    exportingPdf.value = false
+  }
+}
+</script>
+
+<template>
+  <div class="flex flex-col gap-5">
+    <!-- HEADER + PROMINENT PILIH TNA SELECTOR + EXPORT BUTTONS -->
+    <div class="bg-linear-to-r from-[#002855] via-[#004e92] to-[#0067AC] rounded-3xl p-6 text-white shadow-md relative overflow-hidden">
+      <div class="absolute right-0 top-0 w-72 h-72 bg-white/5 rounded-full -translate-y-1/2 translate-x-1/3 pointer-events-none"></div>
+      <div class="relative z-10 flex flex-col gap-4">
+        <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div>
+            <div class="flex items-center gap-2 text-blue-200 text-[11px] font-bold uppercase tracking-wider mb-1">
+              <Compass class="w-4 h-4" />
+              <span>{{ $l('1-TNA Full Inheritance Monitoring', 'Monitoring 1 TNA Menyeluruh hingga Akar') }}</span>
+            </div>
+            <h2 class="text-2xl font-extrabold tracking-tight">
+              {{ $l('TNA Monitoring', 'Monitoring TNA') }}
+            </h2>
+            <p class="text-xs text-blue-100 mt-1 max-w-2xl">
+              {{ $l(
+                'Select a TNA to monitor its complete downward inheritance: Programs, Class Batches, Budgets & Realizations, Evaluations, Participant Scores, and Issued Certificates.',
+                'Pilih 1 TNA untuk memantau seluruh turunannya hingga ke bawah: Program Kerja, Kelas Batch, Anggaran & Realisasi, Evaluasi Kelas, Nilai Peserta, hingga Sertifikat Terbit.'
+              ) }}
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              @click="fetchIndexAndSelect(true)"
+              :disabled="loadingIndex || loadingDrill"
+              class="px-3.5 py-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loadingIndex || loadingDrill }" />
+              <span>{{ $l('Refresh', 'Muat Ulang') }}</span>
+            </button>
+
+            <button
+              type="button"
+              @click="exportExcel"
+              :disabled="exportingExcel || !selectedTnaId"
+              class="px-4 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-600 text-white font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            >
+              <Loader2 v-if="exportingExcel" class="w-3.5 h-3.5 animate-spin" />
+              <FileSpreadsheet v-else class="w-3.5 h-3.5" />
+              <span>{{ exportingExcel ? $l('Exporting...', 'Mengekspor...') : $l('Export Excel (.xlsx)', 'Ekspor Excel (.xlsx)') }}</span>
+            </button>
+
+            <button
+              type="button"
+              @click="exportPdf"
+              :disabled="exportingPdf || !selectedTnaId"
+              class="px-4 py-2.5 rounded-full bg-white text-[#002855] hover:bg-blue-50 font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+            >
+              <Loader2 v-if="exportingPdf" class="w-3.5 h-3.5 animate-spin" />
+              <Printer v-else class="w-3.5 h-3.5 text-rose-600" />
+              <span>{{ exportingPdf ? $l('Preparing PDF...', 'Menyiapkan PDF...') : $l('Export PDF', 'Ekspor PDF') }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- PROMINENT SELECT TNA PICKER BAR -->
+        <div class="bg-white/12 backdrop-blur-xs border border-white/20 rounded-2xl p-3 flex flex-wrap items-center gap-3">
+          <div class="flex items-center gap-2 shrink-0 text-xs font-extrabold text-blue-100">
+            <Compass class="w-4 h-4 text-emerald-300" />
+            <span>{{ $l('Select TNA:', 'Pilih TNA:') }}</span>
+          </div>
+
+          <select
+            v-model="selectedTnaId"
+            class="flex-1 min-w-[260px] bg-white text-[#002855] font-extrabold text-xs rounded-xl px-3.5 py-2.5 border border-white focus:outline-none shadow-xs cursor-pointer"
+          >
+            <option v-if="tnaOptions.length === 0" :value="null">
+              {{ loadingIndex ? $l('Loading TNAs...', 'Memuat TNA...') : $l('No TNA found for selected filter', 'Tidak ada TNA sesuai filter') }}
+            </option>
+            <option v-for="t in tnaOptions" :key="t.id" :value="t.id">
+              {{ t.proposal_code }} — {{ t.department }} (FY {{ t.year }}) • {{ t.programs_count }} {{ $l('Programs', 'Program') }} • {{ t.classes_count }} {{ $l('Classes', 'Kelas') }} • {{ t.status }}
+            </option>
+          </select>
+
+          <select v-model="selectedYear" class="bg-white/95 text-gray-800 text-xs font-bold rounded-xl px-3 py-2.5 focus:outline-none cursor-pointer">
+            <option value="ALL">{{ $l('All Years', 'Semua Tahun') }}</option>
+            <option v-for="y in filterOptions.years" :key="y" :value="y">FY {{ y }}</option>
+          </select>
+
+          <select v-model="selectedDept" class="bg-white/95 text-gray-800 text-xs font-bold rounded-xl px-3 py-2.5 focus:outline-none max-w-[190px] cursor-pointer">
+            <option value="ALL">{{ $l('All Divisions', 'Semua Divisi') }}</option>
+            <option v-for="d in filterOptions.departments" :key="d" :value="d">{{ d }}</option>
+          </select>
+
+          <button
+            v-if="selectedTnaId"
+            type="button"
+            @click="emit('open-tna', selectedTnaId)"
+            class="px-3.5 py-2.5 rounded-xl bg-white/20 hover:bg-white/30 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <span>{{ $l('Open TNA', 'Buka TNA') }}</span>
+            <ExternalLink class="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Error alert -->
+    <div v-if="errorMsg" class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-800 text-xs font-semibold flex items-center justify-between">
+      <span>{{ errorMsg }}</span>
+      <button type="button" @click="errorMsg = ''" class="p-1 hover:bg-rose-100 rounded-full cursor-pointer"><X class="w-3.5 h-3.5" /></button>
+    </div>
+
+    <div v-if="loadingIndex && !selectedTnaNode" class="bg-white rounded-3xl p-14 border border-gray-100 flex flex-col items-center justify-center gap-3 text-gray-400">
+      <Loader2 class="w-8 h-8 animate-spin text-[#0067AC]" />
+      <p class="text-xs font-bold">{{ $l('Loading TNA Monitoring...', 'Memuat Monitoring TNA...') }}</p>
+    </div>
+
+    <div v-else-if="!selectedTnaNode" class="bg-white rounded-3xl p-14 border border-gray-100 text-center space-y-2">
+      <Compass class="w-10 h-10 text-gray-300 mx-auto" />
+      <p class="text-sm font-bold text-gray-700">{{ $l('Select a TNA above to view its full inheritance.', 'Pilih TNA di atas untuk memantau turunannya secara lengkap.') }}</p>
+    </div>
+
+    <template v-else>
+      <!-- SELECTED TNA IDENTITY STRIP & 6 KPI CARDS -->
+      <div class="bg-white rounded-3xl p-5 border border-gray-100 shadow-2xs space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-gray-100">
+          <div class="flex flex-wrap items-center gap-2.5">
+            <span class="font-mono text-xs font-extrabold px-3 py-1 rounded-full bg-[#002855] text-white">
+              {{ selectedTnaNode.proposal_code }}
+            </span>
+            <h3 class="text-base font-extrabold text-gray-900">{{ selectedTnaNode.department }}</h3>
+            <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-700">FY {{ selectedTnaNode.year }}</span>
+            <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full border" :class="statusBadgeClass(selectedTnaNode.status)">
+              {{ selectedTnaNode.approval_status_badge || selectedTnaNode.status }}
+            </span>
+            <span v-if="selectedTnaNode.proposer_name" class="text-xs text-gray-500">
+              &bull; {{ $l('Proposer:', 'Pengusul:') }} <strong class="text-gray-700">{{ selectedTnaNode.proposer_name }}</strong>
+            </span>
+          </div>
+
+          <p v-if="selectedTnaNode.strategic_objective" class="text-xs text-gray-500 max-w-xl truncate">
+            {{ selectedTnaNode.strategic_objective }}
+          </p>
+        </div>
+
+        <div class="grid grid-cols-2 lg:grid-cols-6 gap-3.5">
+          <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-100">
+            <div class="flex items-center justify-between text-[10px] font-bold uppercase text-gray-400">
+              <span>{{ $l('TNA Budget', 'Pagu TNA') }}</span>
+              <Compass class="w-4 h-4 text-[#0067AC]" />
+            </div>
+            <p class="text-base font-extrabold font-mono text-[#002855] mt-1">
+              {{ formatRupiah(selectedTnaNode.total_budget_approved || selectedTnaNode.total_budget_requested) }}
+            </p>
+            <p class="text-[10px] text-gray-500 mt-0.5">{{ selectedTnaNode.tna_items_count }} {{ $l('Needs Items', 'Item TNA') }}</p>
+          </div>
+
+          <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-100">
+            <div class="flex items-center justify-between text-[10px] font-bold uppercase text-gray-400">
+              <span>{{ $l('Programs & Classes', 'Program & Kelas') }}</span>
+              <Layers class="w-4 h-4 text-indigo-600" />
+            </div>
+            <p class="text-xl font-extrabold text-gray-900 mt-1">
+              {{ selectedTnaNode.programs_count }} <span class="text-sm text-gray-400">/ {{ selectedTnaNode.classes_count }}</span>
+            </p>
+            <p class="text-[10px] text-indigo-600 font-semibold mt-0.5">{{ selectedTnaNode.sessions_count }} {{ $l('Sessions', 'Sesi') }}</p>
+          </div>
+
+          <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-100 col-span-2">
+            <div class="flex items-center justify-between text-[10px] font-bold uppercase text-gray-400">
+              <span>{{ $l('Program RAB vs Realization', 'RAB Program vs Realisasi') }}</span>
+              <Wallet class="w-4 h-4 text-emerald-600" />
+            </div>
+            <div class="flex items-baseline justify-between mt-1">
+              <p class="text-base font-extrabold font-mono text-emerald-700">{{ formatRupiah(selectedTnaNode.realization_amount) }}</p>
+              <span class="text-[11px] font-extrabold px-2 py-0.5 rounded-full bg-blue-50 text-[#0067AC]">{{ selectedTnaNode.absorption_pct }}%</span>
+            </div>
+            <div class="w-full h-1.5 rounded-full bg-gray-200 overflow-hidden mt-1.5">
+              <div
+                class="h-full rounded-full"
+                :class="selectedTnaNode.remaining_budget < 0 ? 'bg-rose-500' : 'bg-emerald-500'"
+                :style="{ width: Math.min(100, selectedTnaNode.absorption_pct) + '%' }"
+              ></div>
+            </div>
+            <div class="flex justify-between text-[10px] font-mono text-gray-500 mt-1">
+              <span>RAB: {{ formatRupiah(selectedTnaNode.programs_budget_total) }}</span>
+              <span :class="selectedTnaNode.remaining_budget < 0 ? 'text-rose-600 font-bold' : 'text-emerald-700 font-bold'">
+                {{ $l('Bal:', 'Sisa:') }} {{ formatVariance(selectedTnaNode.remaining_budget) }}
+              </span>
+            </div>
+          </div>
+
+          <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-100">
+            <div class="flex items-center justify-between text-[10px] font-bold uppercase text-gray-400">
+              <span>{{ $l('Score & Eval', 'Nilai & Evaluasi') }}</span>
+              <Star class="w-4 h-4 text-amber-500" />
+            </div>
+            <div class="flex items-baseline gap-1.5 mt-1">
+              <p class="text-lg font-extrabold text-gray-900">{{ formatScore(selectedTnaNode.avg_final_score) }}</p>
+              <span class="text-xs font-bold text-amber-600">{{ formatRating(selectedTnaNode.avg_eval_overall) }}★</span>
+            </div>
+            <p class="text-[10px] text-gray-500 mt-0.5">
+              Pre {{ formatScore(selectedTnaNode.avg_pre_test) }} &rarr; Post {{ formatScore(selectedTnaNode.avg_post_test) }}
+            </p>
+          </div>
+
+          <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-100">
+            <div class="flex items-center justify-between text-[10px] font-bold uppercase text-gray-400">
+              <span>{{ $l('Certificates Issued', 'Sertifikat Terbit') }}</span>
+              <GraduationCap class="w-4 h-4 text-purple-600" />
+            </div>
+            <p class="text-xl font-extrabold text-purple-700 mt-1">
+              {{ selectedTnaNode.certificates_count }} <span class="text-xs text-gray-400">/ {{ selectedTnaNode.participants_count }}</span>
+            </p>
+            <p class="text-[10px] text-gray-500 mt-0.5">{{ selectedTnaNode.passed_count }} {{ $l('Passed', 'Lulus') }}</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- VIEW TABS: FULL INHERITANCE OR FOCUSED SECTION -->
+      <div class="bg-white rounded-2xl p-2 border border-gray-100 shadow-2xs flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button
+            v-for="tab in [
+              { id: 'ALL', label: $l('Full Inheritance (All Levels)', 'Semua Turunan Lengkap (Full)') },
+              { id: 'HIERARCHY', label: $l(`Programs & Classes (${selectedTnaNode.programs_count} / ${selectedTnaNode.classes_count})`, `Program & Kelas (${selectedTnaNode.programs_count} / ${selectedTnaNode.classes_count})`) },
+              { id: 'BUDGET', label: $l('Budget RAB Breakdown', 'Rincian Anggaran (RAB)') },
+              { id: 'EVALUATIONS', label: $l(`Evaluations (${selectedTnaNode.eval_count})`, `Evaluasi (${selectedTnaNode.eval_count})`) },
+              { id: 'PARTICIPANTS', label: $l(`Participants & Certificates (${selectedTnaNode.participants_count})`, `Peserta & Sertifikat (${selectedTnaNode.participants_count})`) },
+              { id: 'PAYMENTS', label: $l(`Payment Realization (${activeDrillData?.payment_details?.length || 0})`, `Realisasi Pembayaran (${activeDrillData?.payment_details?.length || 0})`) }
+            ]"
+            :key="tab.id"
+            type="button"
+            @click="activeSection = tab.id"
+            class="px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer"
+            :class="activeSection === tab.id ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'"
+          >
+            {{ tab.label }}
+          </button>
+        </div>
+
+        <div v-if="activeSection === 'ALL' || activeSection === 'HIERARCHY'" class="flex items-center gap-1.5 pr-1">
+          <button type="button" @click="expandAllPrograms" class="px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700 cursor-pointer">
+            {{ $l('Expand Classes', 'Buka Semua Kelas') }}
+          </button>
+          <button type="button" @click="collapseAllPrograms" class="px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700 cursor-pointer">
+            {{ $l('Collapse', 'Tutup') }}
+          </button>
+        </div>
+      </div>
+
+      <!-- LOADING INDICATOR FOR LAZY DETAIL -->
+      <div v-if="loadingDrill" class="bg-white rounded-2xl p-4 border border-blue-100 flex items-center gap-2.5 text-xs font-bold text-[#0067AC]">
+        <Loader2 class="w-4 h-4 animate-spin" />
+        <span>{{ $l('Loading full TNA inheritance details...', 'Memuat seluruh data turunan TNA...') }}</span>
+      </div>
+
+      <!-- SECTION 1: TNA ITEMS (INHERITANCE ROOT) -->
+      <div v-if="(activeSection === 'ALL' || activeSection === 'HIERARCHY') && activeDrillData?.proposal?.items?.length" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
+        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex items-center justify-between">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
+            <Compass class="w-4 h-4 text-[#0067AC]" />
+            <span>{{ $l('Level 1 — TNA Needs Items', 'Level 1 — Rincian Kebutuhan Pelatihan (Item TNA)') }} ({{ activeDrillData.proposal.items.length }})</span>
+          </h4>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs">
+            <thead class="bg-gray-100/80 text-[10px] uppercase text-gray-500 font-bold">
+              <tr>
+                <th class="px-4 py-2.5 text-left">#</th>
+                <th class="px-4 py-2.5 text-left">{{ $l('Recommended Program / Need', 'Kebutuhan / Rekomendasi Program') }}</th>
+                <th class="px-4 py-2.5 text-left">{{ $l('Category', 'Kategori') }}</th>
+                <th class="px-4 py-2.5 text-center">{{ $l('Quarter', 'Kuartal') }}</th>
+                <th class="px-4 py-2.5 text-right">{{ $l('Target Pax', 'Target Peserta') }}</th>
+                <th class="px-4 py-2.5 text-right">{{ $l('Allocated Budget', 'Anggaran Dialokasikan') }}</th>
+                <th class="px-4 py-2.5 text-right">{{ $l('Realization', 'Realisasi') }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <tr v-for="(item, idx) in activeDrillData.proposal.items" :key="item.id" class="hover:bg-blue-50/20">
+                <td class="px-4 py-2.5 font-mono text-gray-400">{{ idx + 1 }}</td>
+                <td class="px-4 py-2.5 font-bold text-gray-900">{{ item.recommended_program || '-' }}</td>
+                <td class="px-4 py-2.5 text-gray-600">
+                  {{ item.category?.name || item.category_name || '-' }}
+                  <span v-if="item.sub_category?.name || item.sub_category_name" class="text-gray-400">/ {{ item.sub_category?.name || item.sub_category_name }}</span>
+                </td>
+                <td class="px-4 py-2.5 text-center font-mono">{{ item.execution_quarter || '-' }}</td>
+                <td class="px-4 py-2.5 text-right font-mono">{{ item.target_participants_count || 0 }}</td>
+                <td class="px-4 py-2.5 text-right font-mono font-bold text-[#002855]">{{ formatRupiah(item.budget || item.estimated_cost || 0) }}</td>
+                <td class="px-4 py-2.5 text-right font-mono font-bold text-emerald-700">{{ formatRupiah(item.realization_amount || 0) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- SECTION 2: PROGRAMS -> CLASS BATCHES FULL HIERARCHY -->
+      <div v-if="activeSection === 'ALL' || activeSection === 'HIERARCHY'" class="space-y-3">
+        <div class="flex items-center justify-between px-1">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
+            <Layers class="w-4 h-4 text-[#0067AC]" />
+            <span>{{ $l('Level 2 & 3 — Training Programs & Class Batches Inheritance', 'Level 2 & 3 — Turunan Program Pelatihan & Kelas Batch') }}</span>
+          </h4>
+        </div>
+
+        <div v-if="!selectedTnaNode.programs?.length" class="bg-white rounded-3xl p-8 border border-dashed border-gray-200 text-center text-xs text-gray-400">
+          {{ $l('No Training Programs have been created under this TNA yet.', 'Belum ada Program Pelatihan yang diturunkan dari TNA ini.') }}
+        </div>
+
+        <div
+          v-for="prog in selectedTnaNode.programs"
+          :key="prog.id"
+          class="bg-white rounded-3xl border border-gray-200/90 shadow-2xs overflow-hidden"
+        >
+          <!-- Program Row -->
+          <div
+            class="p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 cursor-pointer hover:bg-[#F8FAFC] transition"
+            @click="toggleProgram(prog.id)"
+          >
+            <div class="flex items-start gap-3 min-w-0 flex-1">
+              <button type="button" class="w-8 h-8 rounded-full bg-[#EBF4FC] text-[#0067AC] flex items-center justify-center shrink-0 mt-0.5 cursor-pointer">
+                <ChevronDown v-if="expandedPrograms.has(prog.id)" class="w-4 h-4" />
+                <ChevronRight v-else class="w-4 h-4" />
+              </button>
+              <div class="min-w-0 flex-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="font-mono text-xs font-extrabold px-2.5 py-0.5 rounded-full bg-blue-50 text-[#0067AC] border border-blue-200">
+                    {{ prog.program_code }}
+                  </span>
+                  <span class="text-sm font-extrabold text-gray-900">{{ prog.title }}</span>
+                  <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
+                    {{ prog.execution_type === 'OPEN_FOR_ALL' ? 'OPEN FOR ALL' : 'BATCH' }}
+                  </span>
+                  <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border" :class="statusBadgeClass(prog.status)">
+                    {{ prog.status }}
+                  </span>
+                </div>
+                <div class="flex flex-wrap items-center gap-3 text-[11px] text-gray-500 mt-1">
+                  <span v-if="prog.category">{{ prog.category }}</span>
+                  <span v-if="prog.facilitator">&bull; {{ prog.facilitator }}</span>
+                  <span>&bull; <strong>{{ prog.classes_count }}</strong> {{ $l('Classes', 'Kelas') }}</span>
+                  <span>&bull; <strong>{{ prog.participants_count }}</strong> {{ $l('Participants', 'Peserta') }} ({{ prog.passed_count }} {{ $l('Passed', 'Lulus') }})</span>
+                  <span class="text-purple-700 font-bold">&bull; {{ prog.certificates_count }} {{ $l('Certs', 'Sertifikat') }}</span>
+                  <span v-if="prog.avg_eval_overall" class="text-amber-700 font-bold">&bull; ★ {{ formatRating(prog.avg_eval_overall) }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-4 shrink-0" @click.stop>
+              <div class="text-right font-mono text-xs">
+                <div><span class="text-gray-400">RAB: </span><strong class="text-gray-900">{{ formatRupiah(prog.total_budget) }}</strong></div>
+                <div>
+                  <span class="text-gray-400">{{ $l('Real:', 'Real:') }} </span>
+                  <strong :class="prog.remaining_budget < 0 ? 'text-rose-600' : 'text-emerald-700'">{{ formatRupiah(prog.realization_amount) }}</strong>
+                  <span class="text-[10px] text-gray-500"> ({{ prog.absorption_pct }}%)</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                @click="emit('open-program', prog.id)"
+                class="px-3 py-1.5 rounded-full bg-gray-100 hover:bg-[#0067AC] hover:text-white text-gray-700 text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+              >
+                <span>{{ $l('Open Program', 'Buka Program') }}</span>
+                <ExternalLink class="w-3 h-3" />
+              </button>
+            </div>
+          </div>
+
+          <!-- Class Batches under Program -->
+          <div v-if="expandedPrograms.has(prog.id)" class="border-t border-gray-100 bg-[#FAFCFF] overflow-x-auto">
+            <table v-if="prog.classes?.length" class="w-full text-[11px] whitespace-nowrap">
+              <thead class="bg-gray-100/80 text-gray-600 font-bold uppercase text-[10px]">
+                <tr>
+                  <th class="px-4 py-2.5 text-left">{{ $l('Class / Batch', 'Kelas / Batch') }}</th>
+                  <th class="px-3 py-2.5 text-left">{{ $l('Schedule & Trainer', 'Jadwal & Pengajar') }}</th>
+                  <th class="px-3 py-2.5 text-center">{{ $l('Status', 'Status') }}</th>
+                  <th class="px-3 py-2.5 text-right">{{ $l('Participants', 'Peserta') }}</th>
+                  <th class="px-3 py-2.5 text-right">{{ $l('Attend %', 'Hadir %') }}</th>
+                  <th class="px-3 py-2.5 text-right">{{ $l('Pre / Post / Final', 'Pre / Post / Akhir') }}</th>
+                  <th class="px-3 py-2.5 text-right">{{ $l('Class Eval', 'Evaluasi') }}</th>
+                  <th class="px-3 py-2.5 text-right">{{ $l('Certificates', 'Sertifikat') }}</th>
+                  <th class="px-3 py-2.5 text-right">{{ $l('Realization', 'Realisasi') }}</th>
+                  <th class="px-3 py-2.5 text-center">{{ $l('Action', 'Aksi') }}</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                <tr v-for="cls in prog.classes" :key="cls.id" class="hover:bg-blue-50/30">
+                  <td class="px-4 py-2.5">
+                    <div class="font-mono font-extrabold text-[#0067AC]">{{ cls.class_code }}</div>
+                    <div class="font-semibold text-gray-800">{{ cls.batch_name }}</div>
+                  </td>
+                  <td class="px-3 py-2.5 text-gray-600">
+                    <div>{{ cls.start_date || '-' }} &rarr; {{ cls.end_date || '-' }}</div>
+                    <div class="text-[10px] text-gray-400">{{ cls.method || '-' }} &bull; {{ cls.trainer_name || cls.pic_name || '-' }} &bull; {{ cls.sessions_count }} {{ $l('sessions', 'sesi') }}</div>
+                  </td>
+                  <td class="px-3 py-2.5 text-center">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(cls.dual_control_status)">{{ cls.dual_control_status }}</span>
+                  </td>
+                  <td class="px-3 py-2.5 text-right font-mono">
+                    <strong>{{ cls.participants_count }}</strong>
+                    <span class="text-[10px] text-emerald-700 block">{{ cls.passed_count }} {{ $l('passed', 'lulus') }}</span>
+                  </td>
+                  <td class="px-3 py-2.5 text-right font-mono">{{ cls.avg_attendance !== null ? `${cls.avg_attendance}%` : '-' }}</td>
+                  <td class="px-3 py-2.5 text-right font-mono">
+                    <span class="text-gray-500">{{ formatScore(cls.avg_pre_test) }} &rarr; {{ formatScore(cls.avg_post_test) }}</span>
+                    <strong class="block text-[#002855]">{{ $l('Fin:', 'Akhir:') }} {{ formatScore(cls.avg_final_score) }}</strong>
+                  </td>
+                  <td class="px-3 py-2.5 text-right font-mono">
+                    <span v-if="cls.avg_eval_overall" class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 font-bold border border-amber-200">
+                      <Star class="w-3 h-3 fill-amber-400 text-amber-500" />
+                      {{ formatRating(cls.avg_eval_overall) }} ({{ cls.eval_count }})
+                    </span>
+                    <span v-else class="text-gray-400">-</span>
+                  </td>
+                  <td class="px-3 py-2.5 text-right font-mono">
+                    <span class="px-2 py-0.5 rounded-full bg-purple-50 text-purple-700 font-extrabold border border-purple-200">{{ cls.certificates_count }}</span>
+                  </td>
+                  <td class="px-3 py-2.5 text-right font-mono font-bold text-emerald-700">{{ formatRupiah(cls.realized_amount) }}</td>
+                  <td class="px-3 py-2.5 text-center">
+                    <button
+                      type="button"
+                      @click="emit('open-class', cls.id)"
+                      class="px-2.5 py-1 rounded-full bg-white hover:bg-[#0067AC] hover:text-white text-[#0067AC] border border-blue-200 text-[10px] font-bold transition cursor-pointer"
+                    >
+                      {{ $l('Open Class', 'Buka Kelas') }}
+                    </button>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-else class="p-4 text-center text-[11px] text-gray-400">
+              {{ $l('No class batches scheduled under this program yet.', 'Belum ada kelas/batch untuk program ini.') }}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 3: PROGRAM BUDGET RAB BREAKDOWN -->
+      <div v-if="(activeSection === 'ALL' || activeSection === 'BUDGET') && activeDrillData?.programs?.length" class="space-y-3">
+        <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2 px-1">
+          <Wallet class="w-4 h-4 text-emerald-600" />
+          <span>{{ $l('Level 4 — Program Budget Breakdown (RAB)', 'Level 4 — Rincian Komponen Anggaran Program (RAB)') }}</span>
+        </h4>
+        <div v-for="prog in activeDrillData.programs" :key="`rab-${prog.id}`" class="bg-white border border-gray-200 rounded-3xl overflow-hidden shadow-2xs">
+          <div class="px-5 py-3 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="font-mono text-xs font-extrabold text-[#0067AC]">{{ prog.program_code }}</span>
+              <span class="text-xs font-extrabold text-gray-900 ml-2">{{ prog.title }}</span>
+            </div>
+            <div class="font-mono text-xs flex items-center gap-4">
+              <span>RAB: <strong>{{ formatRupiah(prog.total_budget) }}</strong></span>
+              <span class="text-emerald-700">{{ $l('Realization:', 'Realisasi:') }} <strong>{{ formatRupiah(prog.realization_amount) }}</strong></span>
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs">
+              <thead class="bg-gray-100 text-[10px] uppercase text-gray-500 font-bold">
+                <tr>
+                  <th class="px-4 py-2 text-left">{{ $l('Cost Component', 'Komponen Biaya') }}</th>
+                  <th class="px-4 py-2 text-right">{{ $l('Company/Vendor (Bulky)', 'Perusahaan/Vendor') }}</th>
+                  <th class="px-4 py-2 text-right">{{ $l('Subtotal RAB', 'Subtotal RAB') }}</th>
+                  <th class="px-4 py-2 text-left">{{ $l('Notes', 'Catatan') }}</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-gray-100">
+                <tr v-for="bi in prog.budget_items || []" :key="bi.id">
+                  <td class="px-4 py-2 font-semibold text-gray-800">{{ bi.description || bi.item_type }}</td>
+                  <td class="px-4 py-2 text-right font-mono">{{ formatRupiah(bi.bulky_amount ?? bi.subtotal) }}</td>
+                  <td class="px-4 py-2 text-right font-mono font-bold text-[#002855]">{{ formatRupiah(bi.subtotal) }}</td>
+                  <td class="px-4 py-2 text-gray-500">{{ bi.notes || '-' }}</td>
+                </tr>
+                <tr v-if="!prog.budget_items?.length">
+                  <td colspan="4" class="px-4 py-3 text-center text-gray-400">{{ $l('No granular RAB rows configured.', 'Belum ada rincian komponen RAB.') }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 4: CLASS EVALUATIONS -->
+      <div v-if="activeSection === 'ALL' || activeSection === 'EVALUATIONS'" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
+        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex items-center justify-between">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
+            <Star class="w-4 h-4 text-amber-500" />
+            <span>{{ $l('Level 5 — Class Evaluations & Feedback', 'Level 5 — Evaluasi Kelas & Masukan Peserta') }}</span>
+          </h4>
+          <span class="text-xs font-bold text-amber-700">★ {{ formatRating(selectedTnaNode.avg_eval_overall) }} ({{ selectedTnaNode.eval_count }} {{ $l('responses', 'responden') }})</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-xs">
+            <thead class="bg-gray-100 text-[10px] uppercase text-gray-500 font-bold">
+              <tr>
+                <th class="px-4 py-2 text-left">{{ $l('Class', 'Kelas') }}</th>
+                <th class="px-4 py-2 text-center">{{ $l('Respondents', 'Responden') }}</th>
+                <th class="px-4 py-2 text-right">{{ $l('Instructor', 'Pengajar') }}</th>
+                <th class="px-4 py-2 text-right">{{ $l('Material', 'Materi') }}</th>
+                <th class="px-4 py-2 text-right">{{ $l('Committee', 'Panitia') }}</th>
+                <th class="px-4 py-2 text-right">{{ $l('Overall ★', 'Rata-rata ★') }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <tr v-for="cls in activeDrillData?.classes || []" :key="`ev-${cls.id}`">
+                <td class="px-4 py-2.5">
+                  <span class="font-mono font-bold text-[#0067AC]">{{ cls.class_code }}</span>
+                  <span class="text-gray-700 ml-2">{{ cls.batch_name }}</span>
+                </td>
+                <td class="px-4 py-2.5 text-center font-mono font-bold">{{ activeDrillData?.eval_by_class?.[cls.id]?.count || 0 }}</td>
+                <td class="px-4 py-2.5 text-right font-mono">{{ formatRating(activeDrillData?.eval_by_class?.[cls.id]?.avg_instructor) }}</td>
+                <td class="px-4 py-2.5 text-right font-mono">{{ formatRating(activeDrillData?.eval_by_class?.[cls.id]?.avg_material) }}</td>
+                <td class="px-4 py-2.5 text-right font-mono">{{ formatRating(activeDrillData?.eval_by_class?.[cls.id]?.avg_committee) }}</td>
+                <td class="px-4 py-2.5 text-right font-mono font-extrabold text-amber-700">{{ formatRating(activeDrillData?.eval_by_class?.[cls.id]?.avg_overall) }}</td>
+              </tr>
+              <tr v-if="!activeDrillData?.classes?.length">
+                <td colspan="6" class="px-4 py-5 text-center text-gray-400">{{ $l('No classes or evaluations yet.', 'Belum ada kelas maupun evaluasi.') }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-if="activeDrillData?.evaluations?.length" class="p-4 border-t border-gray-100 grid grid-cols-1 md:grid-cols-2 gap-2.5 bg-[#FAFCFF]">
+          <div v-for="ev in activeDrillData.evaluations.slice(0, 8)" :key="ev.id" class="p-3 rounded-2xl bg-white border border-gray-200 text-xs">
+            <div class="flex items-center justify-between font-bold text-gray-800">
+              <span>{{ ev.enrollment?.participant_name || '-' }} ({{ ev.training_class?.class_code }})</span>
+              <span class="text-amber-600">★ {{ formatRating(ev.overall_avg ?? ev.instructor_rating) }}</span>
+            </div>
+            <p class="text-gray-600 mt-1">{{ ev.feedback_notes || '-' }}</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- SECTION 5: PARTICIPANTS, SCORES & CERTIFICATES -->
+      <div v-if="activeSection === 'ALL' || activeSection === 'PARTICIPANTS'" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
+        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-3">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
+            <GraduationCap class="w-4 h-4 text-purple-600" />
+            <span>{{ $l('Level 6 — Participants, Scores & Issued Certificates', 'Level 6 — Daftar Peserta, Nilai & Sertifikat Terbit') }} ({{ filteredParticipants.length }})</span>
+          </h4>
+          <div class="relative w-full sm:w-72">
+            <Search class="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              v-model="participantSearch"
+              type="text"
+              :placeholder="$l('Filter NIK, Name, Class, Certificate No...', 'Cari NIK, Nama, Kelas, No Sertifikat...')"
+              class="w-full pl-8 pr-3 py-1.5 bg-white border border-gray-200 rounded-full text-xs focus:border-[#0067AC] focus:outline-none"
+            />
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-[11px] whitespace-nowrap">
+            <thead class="bg-gray-100 text-[10px] uppercase text-gray-500 font-bold">
+              <tr>
+                <th class="px-4 py-2 text-left">{{ $l('Participant', 'Peserta') }}</th>
+                <th class="px-3 py-2 text-left">{{ $l('Program / Class', 'Program / Kelas') }}</th>
+                <th class="px-3 py-2 text-right">{{ $l('Attend %', 'Hadir %') }}</th>
+                <th class="px-3 py-2 text-right">Pre / Post / Task</th>
+                <th class="px-3 py-2 text-right">{{ $l('Final', 'Akhir') }}</th>
+                <th class="px-3 py-2 text-center">{{ $l('Status', 'Status') }}</th>
+                <th class="px-4 py-2 text-left">{{ $l('Certificate No & Date', 'No. & Tgl Sertifikat') }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <tr v-for="p in filteredParticipants" :key="p.id" class="hover:bg-blue-50/20">
+                <td class="px-4 py-2">
+                  <div class="font-bold text-gray-900">{{ p.participant_name }}</div>
+                  <div class="text-[10px] text-gray-500 font-mono">{{ p.nik }} &bull; {{ p.department || '-' }}</div>
+                </td>
+                <td class="px-3 py-2">
+                  <div class="font-mono font-bold text-[#0067AC]">{{ p.class_code }}</div>
+                  <div class="text-[10px] text-gray-500">{{ p.program_code }} &bull; {{ p.batch_name }}</div>
+                </td>
+                <td class="px-3 py-2 text-right font-mono">{{ p.attendance_percentage ?? '-' }}%</td>
+                <td class="px-3 py-2 text-right font-mono text-gray-600">{{ formatScore(p.pre_test_score) }} / {{ formatScore(p.post_test_score) }} / {{ formatScore(p.task_score) }}</td>
+                <td class="px-3 py-2 text-right font-mono font-extrabold text-[#002855]">{{ formatScore(p.final_score) }}</td>
+                <td class="px-3 py-2 text-center">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(p.completion_status)">
+                    {{ p.completion_status || 'ENROLLED' }}
+                  </span>
+                </td>
+                <td class="px-4 py-2">
+                  <div v-if="p.certificate_number" class="font-mono font-bold text-purple-700">
+                    {{ p.certificate_number }}
+                    <span class="block text-[10px] font-normal text-gray-400">{{ p.certificate_issued_at || '-' }}</span>
+                  </div>
+                  <span v-else class="text-gray-400">-</span>
+                </td>
+              </tr>
+              <tr v-if="!filteredParticipants.length">
+                <td colspan="7" class="px-4 py-6 text-center text-gray-400">{{ $l('No participants enrolled under this TNA yet.', 'Belum ada peserta terdaftar pada TNA ini.') }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- SECTION 6: PAYMENT REALIZATION LEDGER -->
+      <div v-if="activeSection === 'ALL' || activeSection === 'PAYMENTS'" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
+        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex items-center justify-between">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
+            <Wallet class="w-4 h-4 text-emerald-600" />
+            <span>{{ $l('Level 7 — Financial Realization & Payment Details', 'Level 7 — Realisasi Pembayaran & Klaim Keuangan') }}</span>
+          </h4>
+          <span class="font-mono text-xs font-extrabold text-emerald-700">{{ formatRupiah(selectedTnaNode.realization_amount) }}</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-[11px] whitespace-nowrap">
+            <thead class="bg-gray-100 text-[10px] uppercase text-gray-500 font-bold">
+              <tr>
+                <th class="px-4 py-2 text-left">{{ $l('Detail / Form No', 'No Detail / Form') }}</th>
+                <th class="px-3 py-2 text-left">{{ $l('Program / Class', 'Program / Kelas') }}</th>
+                <th class="px-3 py-2 text-left">{{ $l('Category & Payee', 'Kategori & Penerima') }}</th>
+                <th class="px-3 py-2 text-center">{{ $l('Status', 'Status') }}</th>
+                <th class="px-4 py-2 text-right">{{ $l('Net Transfer', 'Nominal Transfer') }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <tr v-for="pd in activeDrillData?.payment_details || []" :key="`pd-${pd.id}`">
+                <td class="px-4 py-2 font-mono">
+                  <strong class="text-[#0067AC]">{{ pd.detail_number }}</strong>
+                  <span v-if="pd.payment_form?.form_number" class="block text-[10px] text-emerald-700">{{ pd.payment_form.form_number }}</span>
+                </td>
+                <td class="px-3 py-2">
+                  <span class="font-bold text-gray-800">{{ pd.program_code }}</span>
+                  <span class="block text-[10px] text-gray-400">{{ pd.cls_code || '-' }}</span>
+                </td>
+                <td class="px-3 py-2">
+                  <span class="font-semibold text-gray-800">{{ pd.category }}</span>
+                  <span class="block text-[10px] text-gray-500">{{ pd.acc_name || pd.pic_name || '-' }} ({{ pd.nik_or_acc_no || '-' }})</span>
+                </td>
+                <td class="px-3 py-2 text-center">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(pd.validation_status)">{{ pd.validation_status }}</span>
+                </td>
+                <td class="px-4 py-2 text-right font-mono font-extrabold text-emerald-700">{{ formatRupiah(pd.total_transfer ?? pd.amount) }}</td>
+              </tr>
+              <tr v-for="trx in (!activeDrillData?.payment_details?.length ? (activeDrillData?.transactions || []) : [])" :key="`trx-${trx.id}`">
+                <td class="px-4 py-2 font-mono font-bold text-[#0067AC]">{{ trx.trx_number }}</td>
+                <td class="px-3 py-2">
+                  <span class="font-bold text-gray-800">{{ trx.training_program?.program_code || '-' }}</span>
+                  <span class="block text-[10px] text-gray-400">{{ trx.training_class?.class_code || '-' }}</span>
+                </td>
+                <td class="px-3 py-2">
+                  <span class="font-semibold text-gray-800">{{ trx.category }}</span>
+                  <span class="block text-[10px] text-gray-500">{{ trx.description }}</span>
+                </td>
+                <td class="px-3 py-2 text-center">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(trx.status)">{{ trx.status }}</span>
+                </td>
+                <td class="px-4 py-2 text-right font-mono font-extrabold text-emerald-700">{{ formatRupiah(trx.amount) }}</td>
+              </tr>
+              <tr v-if="!activeDrillData?.payment_details?.length && !activeDrillData?.transactions?.length">
+                <td colspan="5" class="px-4 py-6 text-center text-gray-400">{{ $l('No payment realizations recorded yet.', 'Belum ada realisasi pembayaran.') }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </template>
+  </div>
+</template>

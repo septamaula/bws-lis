@@ -27,8 +27,10 @@ apiClient.interceptors.response.use(
       localStorage.removeItem('bws_fe_user');
       sessionStorage.removeItem('bws_fe_token');
       sessionStorage.removeItem('bws_fe_user');
-      if (window.location.pathname !== '/login') {
-        window.location.href = '/login';
+      const base = (import.meta.env.BASE_URL || '/').replace(/\/$/, '');
+      const loginPath = base + '/login';
+      if (window.location.pathname !== loginPath) {
+        window.location.href = loginPath;
       }
     }
     return Promise.reject(error);

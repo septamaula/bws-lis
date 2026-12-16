@@ -60,6 +60,9 @@ const form = ref({
   email: '',
   specialization: '',
   address: '',
+  bank_name: '',
+  account_number: '',
+  account_name: '',
   is_active: true
 })
 
@@ -139,6 +142,9 @@ function openCreateModal() {
     email: '',
     specialization: '',
     address: '',
+    bank_name: '',
+    account_number: '',
+    account_name: '',
     is_active: true
   }
   showModal.value = true
@@ -155,6 +161,9 @@ function openEditModal(item) {
     email: item.email || '',
     specialization: item.specialization || '',
     address: item.address || '',
+    bank_name: item.bank_name || '',
+    account_number: item.account_number || '',
+    account_name: item.account_name || '',
     is_active: !!item.is_active
   }
   showModal.value = true
@@ -549,6 +558,41 @@ async function executeDelete() {
               class="w-full bg-white rounded-xl px-3.5 py-2 border border-gray-300 focus:border-[#0067AC] focus:outline-none"
               :placeholder="l('Full building address / city...', 'Alamat lengkap gedung / kota...')"
             ></textarea>
+          </div>
+
+          <div class="p-3 bg-sky-50/70 border border-sky-200 rounded-xl space-y-2">
+            <div class="text-[11px] font-bold text-[#0067AC] uppercase tracking-wider">
+              {{ l('Bank Account (Auto-fill in Create Payment)', 'Rekening Bank (Auto-fill di Create Payment)') }}
+            </div>
+            <div class="grid grid-cols-3 gap-2.5">
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ l('Bank Name', 'Nama Bank') }}</label>
+                <input
+                  v-model="form.bank_name"
+                  type="text"
+                  class="w-full bg-white rounded-xl px-3 py-2 border border-gray-300 focus:border-[#0067AC] focus:outline-none"
+                  placeholder="Bank Mandiri / BCA / BWS"
+                />
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ l('Account Number', 'No. Rekening') }}</label>
+                <input
+                  v-model="form.account_number"
+                  type="text"
+                  class="w-full bg-white rounded-xl px-3 py-2 border border-gray-300 font-mono focus:border-[#0067AC] focus:outline-none"
+                  placeholder="465435434"
+                />
+              </div>
+              <div>
+                <label class="block font-bold text-gray-700 mb-1">{{ l('Account Holder Name', 'Nama Rekening') }}</label>
+                <input
+                  v-model="form.account_name"
+                  type="text"
+                  class="w-full bg-white rounded-xl px-3 py-2 border border-gray-300 focus:border-[#0067AC] focus:outline-none"
+                  placeholder="PT Mitra Konsultan"
+                />
+              </div>
+            </div>
           </div>
 
           <div class="flex items-center gap-2 pt-1">

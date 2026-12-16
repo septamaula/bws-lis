@@ -360,21 +360,26 @@ async function executeDelete() {
 
       <!-- Custom Cell: Status Dokumen -->
       <template #cell-status="{ row }">
-        <span
-          class="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full whitespace-nowrap"
-          :class="[
-            row.status === 'APPROVED' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
-            row.status === 'REJECTED' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
-            row.status === 'REVISED' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
-            'bg-blue-50 text-[#0067AC] border border-blue-200'
-          ]"
-        >
+        <div class="flex flex-col items-center gap-1">
           <span
-            class="w-1.5 h-1.5 rounded-full shrink-0"
-            :class="row.status === 'APPROVED' ? 'bg-emerald-500' : 'bg-[#0067AC] animate-pulse'"
-          ></span>
-          {{ row.status === 'APPROVED' ? $l('Final Approved', 'Disetujui Final') : row.status === 'REJECTED' ? $l('Rejected', 'Ditolak') : row.status === 'REVISED' ? $l('Needs Revision', 'Perlu Revisi') : $l('Pending Review', 'Menunggu Peninjauan') }}
-        </span>
+            class="inline-flex items-center gap-1.5 text-[10px] font-bold px-2.5 py-0.5 rounded-full whitespace-nowrap"
+            :class="[
+              row.status === 'APPROVED' ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' :
+              row.status === 'REJECTED' ? 'bg-rose-50 text-rose-700 border border-rose-200' :
+              row.status === 'REVISED' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
+              'bg-blue-50 text-[#0067AC] border border-blue-200'
+            ]"
+          >
+            <span
+              class="w-1.5 h-1.5 rounded-full shrink-0"
+              :class="row.status === 'APPROVED' ? 'bg-emerald-500' : row.status === 'REJECTED' ? 'bg-rose-500' : row.status === 'REVISED' ? 'bg-amber-500' : 'bg-[#0067AC] animate-pulse'"
+            ></span>
+            {{ row.status === 'APPROVED' ? $l('Final Approved', 'Disetujui Final') : row.status === 'REJECTED' ? $l('Rejected', 'Ditolak') : row.status === 'REVISED' ? $l('Needs Revision', 'Perlu Revisi') : row.status === 'DRAFT' ? 'Draft' : $l('Pending Review', 'Menunggu Persetujuan') }}
+          </span>
+          <span v-if="row.approval_status_badge && row.status !== 'APPROVED'" class="text-[10px] text-gray-500 font-medium text-center leading-tight max-w-[190px]">
+            {{ row.approval_status_badge }}
+          </span>
+        </div>
       </template>
 
       <!-- Action Column -->

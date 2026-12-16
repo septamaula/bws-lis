@@ -57,6 +57,21 @@ function formatRupiah(num) {
   }).format(Number(num || 0))
 }
 
+function formatVarianceRupiah(variance) {
+  const val = Number(variance || 0)
+  if (val < 0) {
+    return `(${formatRupiah(Math.abs(val))})`
+  }
+  return formatRupiah(val)
+}
+
+function liveRemaining(row) {
+  const base = Number(row.base_budget || 0)
+  const claimed = Number(row.total_claimed || 0)
+  const currentInput = Number(claimAmounts.value[row.key] || 0)
+  return base - claimed - currentInput
+}
+
 function labelForItem(item) {
   return locale.value === 'en' ? (item.label_en || item.key) : (item.label_id || item.key)
 }
@@ -194,7 +209,7 @@ const totalClaimAmount = computed(() =>
 )
 
 const hasExceededLine = computed(() =>
-  activeBudgetLines.value.some(row => Number(claimAmounts.value[row.key] || 0) > Number(row.remaining_claimable || 0))
+  activeBudgetLines.value.some(row => Number(claimAmounts.value[row.key] || 0) > 0 && liveRemaining(row) < 0)
 )
 
 function fillFullRemaining(row) {
@@ -229,12 +244,7 @@ async function submit() {
     .filter(l => l.amount > 0)
 
   if (lines.length === 0) {
-    errorMessage.value = l('Please enter a claim amount (> Rp 0) for at least one budget component.', 'Masukkan nominal klaim (> Rp 0) minimal pada 1 komponen budget.')
-    return
-  }
-
-  if (hasExceededLine.value) {
-    errorMessage.value = l('One or more claim amounts exceed the remaining unclaimed budget.', 'Nominal klaim melebihi sisa anggaran yang masih tersedia (anti double-claim).')
+    errorMessage.value = l('Please enter a payment/claim amount (> Rp 0) for at least one budget component.', 'Masukkan nominal pembayaran/klaim (> Rp 0) minimal pada 1 komponen budget.')
     return
   }
 
@@ -265,10 +275,10 @@ async function submit() {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
 
-    emit('submitted', data.message || l('Budget claim voucher has been submitted to Checker.', 'Voucher klaim budget berhasil dikirim ke Verifikator.'))
+    emit('submitted', data.message || l('Payment / claim transaction has been submitted to Checker.', 'Pembayaran / klaim berhasil dikirim ke Verifikator.'))
     emit('close')
   } catch (err) {
-    errorMessage.value = err.response?.data?.message || l('Failed to submit disbursement voucher.', 'Gagal mengajukan voucher pencairan.')
+    errorMessage.value = err.response?.data?.message || l('Failed to submit payment / claim.', 'Gagal mengajukan pembayaran / klaim.')
   } finally {
     submitting.value = false
   }
@@ -287,8 +297,8 @@ async function submit() {
             <Receipt class="w-4 h-4" />
           </div>
           <div>
-            <h3 class="font-bold text-base text-gray-900">{{ $l('Budget Claim & Reimbursement Voucher', 'Klaim Anggaran & Voucher Pencairan Dana') }}</h3>
-            <p class="text-xs text-gray-500">{{ $l('Claim Bulky Program Budget or Per-Employee Class Budget with receipt proof (anti double-claim)', 'Klaim budget Bulky Program atau Per-Karyawan per Kelas beserta bukti kwitansi (anti klaim ganda)') }}</p>
+            <h3 class="font-bold text-base text-gray-900">{{ $l('Payment (Company / Vendor) & Claim / Reimburse', 'Pembayaran (Perusahaan / Vendor) & Klaim / Reimburse') }}</h3>
+            <p class="text-xs text-gray-500">{{ $l('Pay company/vendor costs (Bulky) or employee reimbursements against program budgets with receipt proof', 'Input pembayaran vendor (Bulky) atau klaim/reimburse karyawan terhadap pagu anggaran beserta bukti kwitansi') }}</p>
           </div>
         </div>
         <button @click="emit('close')" class="w-8 h-8 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-500 flex items-center justify-center transition cursor-pointer">
@@ -317,46 +327,70 @@ async function submit() {
           </div>
 
           <div class="lg:col-span-5">
-            <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Claim Source Scope', 'Jenis Sumber Klaim Budget') }} *</label>
+            <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Transaction Type / Scope', 'Jenis Transaksi / Sumber Budget') }} *</label>
             <div class="grid grid-cols-2 gap-1.5 p-1 bg-gray-100 rounded-xl">
               <button
                 type="button"
                 @click="claimScope = 'BULKY'"
-                class="px-3 py-2 rounded-lg font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                class="px-3 py-2 rounded-lg font-bold transition flex items-center justify-center gap-1.5 cursor-pointer text-[11px]"
                 :class="claimScope === 'BULKY' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:text-gray-900'"
               >
-                <Layers class="w-3.5 h-3.5" />
-                <span>{{ $l('Bulky (Front Tab)', 'Bulky (Tab Depan)') }}</span>
+                <Layers class="w-3.5 h-3.5 shrink-0" />
+                <span>{{ $l('Payment (Bulky / Vendor)', 'Pembayaran (Bulky / Vendor)') }}</span>
               </button>
               <button
                 type="button"
                 @click="claimScope = 'EMPLOYEE'"
-                class="px-3 py-2 rounded-lg font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                class="px-3 py-2 rounded-lg font-bold transition flex items-center justify-center gap-1.5 cursor-pointer text-[11px]"
                 :class="claimScope === 'EMPLOYEE' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:text-gray-900'"
               >
-                <Users class="w-3.5 h-3.5" />
-                <span>{{ $l('Per Employee / Class', 'Per Karyawan / Kelas') }}</span>
+                <Users class="w-3.5 h-3.5 shrink-0" />
+                <span>{{ $l('Claim (Per Employee)', 'Klaim (Per Karyawan)') }}</span>
               </button>
             </div>
           </div>
         </div>
 
-        <!-- Program Remaining Balance Strip -->
+        <!-- Program Budget Ceiling & Remaining / Over-Budget Strip -->
         <div v-if="claimable" class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div class="p-3 rounded-2xl bg-[#F8FAFC] border border-gray-200">
-            <p class="text-[10px] font-bold uppercase text-gray-500">{{ $l('Bulky Remaining', 'Sisa Bulky Program') }}</p>
-            <p class="text-sm font-extrabold font-mono text-gray-900 mt-0.5">{{ formatRupiah(claimable.totals?.bulky_remaining) }}</p>
-            <p class="text-[10px] text-gray-400">{{ $l('Claimed:', 'Diklaim:') }} {{ formatRupiah(claimable.totals?.bulky_claimed) }} / {{ formatRupiah(claimable.totals?.bulky_budget) }}</p>
+            <p class="text-[10px] font-bold uppercase text-gray-500">{{ $l('Company / Vendor (BULKY)', 'Perusahaan / Vendor (BULKY)') }}</p>
+            <p
+              class="text-sm font-extrabold font-mono mt-0.5"
+              :class="Number(claimable.totals?.bulky_remaining || 0) < 0 ? 'text-rose-600' : 'text-gray-900'"
+            >
+              {{ formatVarianceRupiah(claimable.totals?.bulky_remaining) }}
+            </p>
+            <p class="text-[10px] text-gray-500">
+              {{ $l('Ceiling:', 'Pagu:') }} {{ formatRupiah(claimable.totals?.bulky_budget) }} &bull;
+              {{ $l('Realized:', 'Klaim:') }} {{ formatRupiah(claimable.totals?.bulky_claimed) }}
+            </p>
           </div>
           <div class="p-3 rounded-2xl bg-[#F8FAFC] border border-gray-200">
-            <p class="text-[10px] font-bold uppercase text-gray-500">{{ $l('Per-Employee Remaining', 'Sisa Budget Karyawan') }}</p>
-            <p class="text-sm font-extrabold font-mono text-[#0067AC] mt-0.5">{{ formatRupiah(claimable.totals?.employee_remaining) }}</p>
-            <p class="text-[10px] text-gray-400">{{ $l('Claimed:', 'Diklaim:') }} {{ formatRupiah(claimable.totals?.employee_claimed) }} / {{ formatRupiah(claimable.totals?.employee_budget) }}</p>
+            <p class="text-[10px] font-bold uppercase text-gray-500">{{ $l('Employee / Reimburse (EMPLOYEE)', 'Karyawan / Reimburse') }}</p>
+            <p
+              class="text-sm font-extrabold font-mono mt-0.5"
+              :class="Number(claimable.totals?.employee_remaining || 0) < 0 ? 'text-rose-600' : 'text-[#0067AC]'"
+            >
+              {{ formatVarianceRupiah(claimable.totals?.employee_remaining) }}
+            </p>
+            <p class="text-[10px] text-gray-500">
+              {{ $l('Ceiling:', 'Pagu:') }} {{ formatRupiah(claimable.totals?.employee_budget) }} &bull;
+              {{ $l('Realized:', 'Klaim:') }} {{ formatRupiah(claimable.totals?.employee_claimed) }}
+            </p>
           </div>
           <div class="p-3 rounded-2xl bg-[#EBF4FC] border border-blue-200">
-            <p class="text-[10px] font-bold uppercase text-[#002855]">{{ $l('Total Unclaimed Program RAB', 'Total Sisa Bisa Diklaim') }}</p>
-            <p class="text-sm font-extrabold font-mono text-[#002855] mt-0.5">{{ formatRupiah(claimable.totals?.grand_remaining) }}</p>
-            <p class="text-[10px] text-[#0067AC]">{{ $l('Includes pending checker queue', 'Sudah dikurangi antrean pending') }}</p>
+            <p class="text-[10px] font-bold uppercase text-[#002855]">{{ $l('Total Program Balance / Variance', 'Total Sisa / Selisih Pagu RAB') }}</p>
+            <p
+              class="text-sm font-extrabold font-mono mt-0.5"
+              :class="Number(claimable.totals?.grand_remaining || 0) < 0 ? 'text-rose-600' : 'text-[#002855]'"
+            >
+              {{ formatVarianceRupiah(claimable.totals?.grand_remaining) }}
+            </p>
+            <p class="text-[10px] text-[#0067AC]">
+              {{ $l('Total Cap:', 'Total Pagu:') }} {{ formatRupiah(claimable.totals?.grand_budget) }} &bull;
+              {{ $l('Realized:', 'Terpakai:') }} {{ formatRupiah(claimable.totals?.grand_claimed) }}
+            </p>
           </div>
         </div>
 
@@ -416,10 +450,10 @@ async function submit() {
               <thead class="bg-gray-50 text-[10px] font-bold text-gray-600 uppercase border-b border-gray-200 sticky top-0 z-10">
                 <tr>
                   <th class="py-2.5 px-3">{{ $l('Budget Component', 'Komponen Biaya') }}</th>
-                  <th class="py-2.5 px-3 text-right">{{ $l('Budget Cap', 'Pagu Budget') }}</th>
+                  <th class="py-2.5 px-3 text-right">{{ $l('Budget Ceiling (Pagu)', 'Pagu Budget') }}</th>
                   <th class="py-2.5 px-3 text-right">{{ $l('Claimed', 'Sudah Diklaim') }}</th>
-                  <th class="py-2.5 px-3 text-right">{{ $l('Remaining', 'Sisa Klaim') }}</th>
-                  <th class="py-2.5 px-3 w-52 text-right">{{ $l('Claim Amount', 'Nominal Klaim Ini') }}</th>
+                  <th class="py-2.5 px-3 text-right">{{ $l('Remaining / Over-Budget', 'Sisa / Selisih Pagu') }}</th>
+                  <th class="py-2.5 px-3 w-56 text-right">{{ $l('Payment / Claim Amount', 'Nominal Pembayaran / Klaim') }}</th>
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100">
@@ -430,18 +464,26 @@ async function submit() {
                       <span class="font-bold text-gray-900">{{ labelForItem(row) }}</span>
                     </div>
                   </td>
-                  <td class="py-2.5 px-3 text-right font-mono text-gray-700">{{ formatRupiah(row.base_budget) }}</td>
+                  <td class="py-2.5 px-3 text-right font-mono font-semibold text-gray-800">{{ formatRupiah(row.base_budget) }}</td>
                   <td class="py-2.5 px-3 text-right font-mono">
                     <span class="text-gray-700">{{ formatRupiah(row.total_claimed) }}</span>
                     <span v-if="row.claimed_pending > 0" class="block text-[9px] text-amber-600 font-semibold">
                       ({{ $l('Pending:', 'Antrean:') }} {{ formatRupiah(row.claimed_pending) }})
                     </span>
                   </td>
-                  <td class="py-2.5 px-3 text-right font-mono font-bold" :class="row.remaining_claimable > 0 ? 'text-emerald-700' : 'text-gray-400'">
-                    {{ formatRupiah(row.remaining_claimable) }}
+                  <td class="py-2.5 px-3 text-right font-mono font-bold">
+                    <span :class="liveRemaining(row) < 0 ? 'text-rose-600 font-extrabold' : (liveRemaining(row) > 0 ? 'text-emerald-700' : 'text-gray-500')">
+                      {{ formatVarianceRupiah(liveRemaining(row)) }}
+                    </span>
+                    <span
+                      v-if="liveRemaining(row) < 0"
+                      class="block text-[9px] font-bold text-rose-600 uppercase"
+                    >
+                      Over Budget
+                    </span>
                   </td>
                   <td class="py-2.5 px-3">
-                    <div v-if="row.remaining_claimable > 0" class="flex items-center gap-1.5">
+                    <div class="flex items-center gap-1.5">
                       <div class="flex-1">
                         <AppNumberInput
                           v-model="claimAmounts[row.key]"
@@ -452,25 +494,20 @@ async function submit() {
                         />
                       </div>
                       <button
+                        v-if="row.remaining_claimable > 0"
                         type="button"
                         @click="fillFullRemaining(row)"
                         class="px-2 py-1.5 rounded-lg bg-[#EBF4FC] hover:bg-[#d5e9f8] text-[#0067AC] text-[10px] font-bold shrink-0 cursor-pointer"
-                        :title="$l('Claim full remaining balance', 'Klaim penuh sisa saldo')"
+                        :title="$l('Fill remaining budget ceiling', 'Isi sesuai sisa pagu')"
                       >
                         Full
                       </button>
                     </div>
-                    <div v-else class="text-right">
-                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                        <CheckCircle2 class="w-3 h-3" />
-                        <span>{{ $l('Fully Claimed', 'Sudah Diklaim Penuh') }}</span>
-                      </span>
-                    </div>
                     <p
-                      v-if="Number(claimAmounts[row.key] || 0) > Number(row.remaining_claimable || 0)"
-                      class="text-[10px] text-rose-600 font-bold text-right mt-0.5"
+                      v-if="Number(claimAmounts[row.key] || 0) > 0 && liveRemaining(row) < 0"
+                      class="text-[10px] text-rose-600 font-bold text-right mt-0.5 font-mono"
                     >
-                      {{ $l('Exceeds remaining balance!', 'Melebihi sisa anggaran!') }}
+                      {{ $l('Over-budget variance:', 'Selisih Over Budget:') }} {{ formatVarianceRupiah(liveRemaining(row)) }}
                     </p>
                   </td>
                 </tr>
@@ -520,14 +557,21 @@ async function submit() {
           </div>
         </div>
 
-        <div class="p-3 bg-emerald-50 rounded-2xl border border-emerald-200 text-emerald-900 flex items-start gap-2.5">
-          <Scale class="w-4 h-4 text-[#0067AC] shrink-0 mt-0.5" />
+        <div
+          class="p-3 rounded-2xl border flex items-start gap-2.5"
+          :class="hasExceededLine ? 'bg-rose-50 border-rose-200 text-rose-900' : 'bg-emerald-50 border-emerald-200 text-emerald-900'"
+        >
+          <Scale class="w-4 h-4 shrink-0 mt-0.5" :class="hasExceededLine ? 'text-rose-600' : 'text-[#0067AC]'" />
           <p class="text-[11px] leading-tight">
-            <template v-if="$locale === 'en'">
-              <strong>Anti Double-Claim & Four-Eyes Control:</strong> Claims are validated against remaining unclaimed Bulky or Per-Employee budget balances (including pending Checker queue), and Makers cannot approve their own claims.
+            <template v-if="hasExceededLine">
+              <strong>{{ $l('Over-Budget Notice:', 'Peringatan Melebihi Pagu:') }}</strong>
+              {{ $l('Entered payment/claim exceeds the planned budget ceiling. Submission is still allowed and the over-budget variance is marked in red parentheses.', 'Nominal melebihi pagu anggaran. Pengajuan tetap diperbolehkan dan selisih over-budget ditandai merah dalam tanda kurung.') }}
+            </template>
+            <template v-else-if="$locale === 'en'">
+              <strong>Budget Ceiling & Four-Eyes Control:</strong> Payments (Company/Vendor) and Claims (Per-Employee) are tracked against planned budgets (including pending Checker queue), and Makers cannot approve their own submissions.
             </template>
             <template v-else>
-              <strong>Kendali Anti Klaim Ganda & Kontrol Ganda:</strong> Nominal klaim divalidasi langsung terhadap sisa saldo Bulky maupun Per-Karyawan (termasuk antrean pending Verifikator), dan pengaju tidak dapat menyetujui klaimnya sendiri.
+              <strong>Kendali Pagu & Kontrol Ganda:</strong> Pembayaran Vendor (Bulky) maupun Klaim Karyawan dimonitor terhadap pagu RAB (termasuk antrean pending Verifikator), dan pengaju tidak dapat menyetujui pengajuannya sendiri.
             </template>
           </p>
         </div>
@@ -538,10 +582,10 @@ async function submit() {
           </button>
           <button
             type="submit"
-            :disabled="submitting || totalClaimAmount <= 0 || hasExceededLine"
+            :disabled="submitting || totalClaimAmount <= 0"
             class="px-5 py-2.5 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white font-bold transition shadow-sm disabled:opacity-50 cursor-pointer"
           >
-            {{ submitting ? $l('Submitting...', 'Mengirim...') : $l('Submit Claim Voucher', 'Ajukan Klaim ke Verifikator') }}
+            {{ submitting ? $l('Submitting...', 'Mengirim...') : $l('Submit Payment / Claim', 'Ajukan Pembayaran / Klaim') }}
           </button>
         </div>
       </form>

@@ -1,14 +1,19 @@
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import {
   FileText,
   UploadCloud,
   CheckCircle,
   Clock,
   AlertCircle,
-  FileCheck
+  FileCheck,
+  Plus,
+  Download
 } from 'lucide-vue-next'
+import apiClient from '@/api/client'
 import DataTable from '@/components/DataTable.vue'
+import TaskCreatePage from './tasks/TaskCreatePage.vue'
+import TaskMemoMonitoringModule from './tasks/TaskMemoMonitoringModule.vue'
 import { useI18n } from '@/i18n'
 
 const { l } = useI18n()
@@ -17,67 +22,142 @@ const props = defineProps({
   trainingClasses: {
     type: Array,
     default: () => []
+  },
+  enrollments: {
+    type: Array,
+    default: () => []
+  },
+  tasks: {
+    type: Array,
+    default: () => []
+  },
+  viewMode: {
+    type: String,
+    default: 'list'
   }
 })
 
-const emit = defineEmits(['open-task-modal', 'grade-task'])
+const emit = defineEmits(['update:viewMode', 'refresh-list', 'open-memos'])
 
-// Generate structured tasks based on classes or standard banking training tasks
+const internalViewMode = ref('list')
+const taskViewMode = computed({
+  get: () => props.viewMode !== undefined && props.viewMode !== null ? props.viewMode : internalViewMode.value,
+  set: (val) => {
+    internalViewMode.value = val
+    emit('update:viewMode', val)
+  }
+})
+
+const selectedTaskRow = ref(null)
+const formMode = ref('submit')
+const flashSuccess = ref('')
+
+function openCreateTask() {
+  selectedTaskRow.value = null
+  formMode.value = 'submit'
+  flashSuccess.value = ''
+  taskViewMode.value = 'create'
+}
+
+function openGradeOrReview(row) {
+  selectedTaskRow.value = row
+  formMode.value = 'grade'
+  flashSuccess.value = ''
+  taskViewMode.value = 'create'
+}
+
+function handleSaved(msg) {
+  flashSuccess.value = msg || l('Task saved successfully.', 'Tugas berhasil disimpan.')
+  taskViewMode.value = 'list'
+  emit('refresh-list')
+}
+
+async function downloadTaskAttachment(row) {
+  if (!row.taskId || !row.hasStoredFile) return
+  const res = await apiClient.get(`/tasks/${row.taskId}/file`, { responseType: 'blob' })
+  const blob = new Blob([res.data], { type: res.headers['content-type'] || 'application/octet-stream' })
+  const url = window.URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.setAttribute('download', row.file || `${row.code}_document`)
+  document.body.appendChild(link)
+  link.click()
+  link.parentNode.removeChild(link)
+  window.URL.revokeObjectURL(url)
+}
+
+// Build combined tasks from training_tasks table + any legacy enrollment submissions
 const taskData = computed(() => {
-  return [
-    {
-      id: 1,
-      code: '#TSK-2026-041',
-      title: l('Action Learning Project: Credit Analyst Batch IV', 'Proyek Pembelajaran Aksi: Analis Kredit Angkatan IV'),
-      classTitle: l('Commercial Credit Analysis IV', 'Analisis Kredit Komersial IV'),
-      participant: 'Andi Saputra',
-      nik: 'NIK-10291',
-      file: l('Credit_Feasibility_Analysis_PT_Maju.pdf', 'Analisis_Kelayakan_Kredit_PT_Maju.pdf'),
-      grade: 92,
-      status: 'GRADED',
-      deadline: '2026-05-18',
-      date: '2026-05-14'
-    },
-    {
-      id: 2,
-      code: '#TSK-2026-042',
-      title: l('Case Study: Non-Performing Loan (NPL) Risk Mitigation', 'Studi Kasus: Mitigasi Risiko Kredit Macet (NPL)'),
-      classTitle: l('Risk Management Certification SMR 2', 'Sertifikasi Manajemen Risiko SMR 2'),
-      participant: 'Budi Santoso',
-      nik: 'NIK-10344',
-      file: l('Retail_Debtor_Restructuring_Study.xlsx', 'Kajian_Restrukturisasi_Debitur_Retail.xlsx'),
-      grade: 88,
-      status: 'GRADED',
-      deadline: '2026-05-20',
-      date: '2026-05-15'
-    },
-    {
-      id: 3,
-      code: '#TSK-2026-043',
-      title: l('AML-CFT Compliance Audit at Branch Office', 'Audit Kepatuhan APU-PPT di Kantor Cabang'),
-      classTitle: l('Anti-Money Laundering & CFT (AML-CFT)', 'Anti Pencucian Uang & PPT (APU-PPT)'),
-      participant: 'Citra Lestari',
-      nik: 'NIK-10411',
-      file: l('Bandung_Branch_Audit_Checklist.pdf', 'Daftar_Periksa_Audit_Cabang_Bandung.pdf'),
-      grade: null,
-      status: 'SUBMITTED',
-      deadline: '2026-05-25',
-      date: '2026-05-16'
-    },
-    {
-      id: 4,
-      code: '#TSK-2026-044',
-      title: l('Corporate Payroll Acquisition Strategy Formulation', 'Perumusan Strategi Akuisisi Nasabah Penggajian Korporasi'),
-      classTitle: l('Branch Manager Leadership Bootcamp', 'Pelatihan Kepemimpinan Kepala Cabang'),
-      participant: 'Dedi Kurniawan',
-      nik: 'NIK-10115',
-      file: l('Corporate_Payroll_Innovation_Proposal.pptx', 'Proposal_Inovasi_Penggajian_Korporasi.pptx'),
-      grade: null,
-      status: 'PENDING',
-      deadline: '2026-05-28',
-      date: '2026-05-18'
-    }
-  ]
+  const fromTasks = (props.tasks || []).map(t => ({
+    id: `task_${t.id}`,
+    taskId: t.id,
+    enrollmentId: t.class_enrollment_id || null,
+    trainingClassId: t.training_class_id || null,
+    karyawanId: t.karyawan_id || null,
+    code: t.task_code,
+    title: t.title,
+    notes: t.notes || '',
+    classTitle: t.training_class
+      ? `${t.training_class.class_code || ''} — ${t.training_class.batch_name || ''}`.trim()
+      : l('Without Class (Standalone)', 'Tanpa Kelas (Mandiri)'),
+    isStandalone: !t.training_class_id,
+    participant: t.participant_name || '-',
+    nik: t.participant_nik || '-',
+    file: t.file_name || (t.file_path ? String(t.file_path).split('/').pop() : (t.notes ? l('Notes Only', 'Catatan Saja') : '-')),
+    hasStoredFile: Boolean(t.file_path),
+    grade: t.score !== null && t.score !== undefined ? Number(t.score) : null,
+    feedback: t.feedback || '',
+    status: t.status || (t.score !== null && t.score !== undefined ? 'GRADED' : 'SUBMITTED'),
+    deadline: t.deadline ? String(t.deadline).substring(0, 10) : (t.training_class?.end_date ? String(t.training_class.end_date).substring(0, 10) : '-'),
+    date: t.created_at ? String(t.created_at).substring(0, 10) : '-'
+  }))
+
+  const coveredEnrollIds = new Set(fromTasks.map(r => r.enrollmentId).filter(Boolean))
+
+  const legacyFromEnrollments = (props.enrollments || [])
+    .filter(e => !coveredEnrollIds.has(e.id) && (Boolean(e.task_submission_url) || e.task_score !== null))
+    .map(e => {
+      const status = e.task_score !== null && e.task_score !== undefined
+        ? 'GRADED'
+        : (e.task_submission_url ? 'SUBMITTED' : 'PENDING')
+      const fileLabel = e.task_submission_url
+        ? String(e.task_submission_url).split('/').pop()
+        : '-'
+      const programTitle = e.training_class?.program?.title || l('Training Assignment', 'Penugasan Pelatihan')
+      return {
+        id: `enroll_${e.id}`,
+        taskId: null,
+        enrollmentId: e.id,
+        trainingClassId: e.training_class_id || null,
+        karyawanId: null,
+        code: e.participant_code || `#TSK-${e.id}`,
+        title: `Action Learning Plan: ${programTitle}`,
+        notes: e.task_feedback || '',
+        classTitle: e.training_class?.batch_name || e.training_class?.class_code || '-',
+        isStandalone: false,
+        participant: e.participant_name || e.user?.name || '-',
+        nik: e.nik || e.user?.nik || '-',
+        file: fileLabel,
+        hasStoredFile: false,
+        grade: e.task_score !== null && e.task_score !== undefined ? Number(e.task_score) : null,
+        feedback: e.task_feedback || '',
+        status,
+        deadline: e.training_class?.end_date ? String(e.training_class.end_date).substring(0, 10) : '-',
+        date: e.updated_at ? String(e.updated_at).substring(0, 10) : '-'
+      }
+    })
+
+  return [...fromTasks, ...legacyFromEnrollments]
+})
+
+const submittedCount = computed(() => taskData.value.length)
+const gradedCount = computed(() => taskData.value.filter(t => t.status === 'GRADED').length)
+const pendingCount = computed(() => taskData.value.filter(t => t.status === 'SUBMITTED').length)
+const averageScore = computed(() => {
+  const graded = taskData.value.filter(t => t.grade !== null)
+  if (!graded.length) return '-'
+  const sum = graded.reduce((acc, t) => acc + Number(t.grade), 0)
+  return (sum / graded.length).toFixed(1)
 })
 
 const taskColumns = computed(() => [
@@ -92,7 +172,32 @@ const taskColumns = computed(() => [
 </script>
 
 <template>
-  <div class="flex flex-col gap-5">
+  <TaskMemoMonitoringModule
+    v-if="taskViewMode === 'monitoring'"
+    :tasks="tasks"
+    :training-classes="trainingClasses"
+    @open-tasks="taskViewMode = 'list'"
+    @open-memos="emit('open-memos')"
+  />
+
+  <TaskCreatePage
+    v-else-if="taskViewMode === 'create'"
+    :training-classes="trainingClasses"
+    :enrollments="enrollments"
+    :initial-task="selectedTaskRow"
+    :initial-mode="formMode"
+    @back="taskViewMode = 'list'"
+    @saved="handleSaved"
+  />
+
+  <div v-else class="flex flex-col gap-5">
+    <div
+      v-if="flashSuccess"
+      class="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-semibold flex items-center gap-2"
+    >
+      <CheckCircle class="w-4 h-4 shrink-0" />
+      <span>{{ flashSuccess }}</span>
+    </div>
     
     <!-- Top Summary Statistics Cards (Standard BWS Strip) -->
     <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -102,7 +207,7 @@ const taskColumns = computed(() => [
         </div>
         <div>
           <p class="text-[11px] text-gray-400 font-medium">{{ $l('Submitted', 'Terkumpul') }}</p>
-          <p class="text-xl font-extrabold text-gray-900">42 {{ $l('Documents', 'Dokumen') }}</p>
+          <p class="text-xl font-extrabold text-gray-900">{{ submittedCount }} {{ $l('Documents', 'Dokumen') }}</p>
         </div>
       </div>
 
@@ -112,7 +217,7 @@ const taskColumns = computed(() => [
         </div>
         <div>
           <p class="text-[11px] text-gray-400 font-medium">{{ $l('Graded', 'Sudah Dinilai') }}</p>
-          <p class="text-xl font-extrabold text-[#0067AC]">35 {{ $l('Tasks', 'Tugas') }}</p>
+          <p class="text-xl font-extrabold text-[#0067AC]">{{ gradedCount }} {{ $l('Tasks', 'Tugas') }}</p>
         </div>
       </div>
 
@@ -122,7 +227,7 @@ const taskColumns = computed(() => [
         </div>
         <div>
           <p class="text-[11px] text-gray-400 font-medium">{{ $l('Pending Grading', 'Menunggu Penilaian') }}</p>
-          <p class="text-xl font-extrabold text-amber-600">7 {{ $l('Documents', 'Dokumen') }}</p>
+          <p class="text-xl font-extrabold text-amber-600">{{ pendingCount }} {{ $l('Documents', 'Dokumen') }}</p>
         </div>
       </div>
 
@@ -132,9 +237,24 @@ const taskColumns = computed(() => [
         </div>
         <div>
           <p class="text-[11px] text-gray-400 font-medium">{{ $l('Average Score', 'Rata-rata Nilai') }}</p>
-          <p class="text-xl font-extrabold text-purple-700 font-mono">89.4 <span class="text-xs text-gray-400 font-normal">/ 100</span></p>
+          <p class="text-xl font-extrabold text-purple-700 font-mono">{{ averageScore }} <span class="text-xs text-gray-400 font-normal">/ 100</span></p>
         </div>
       </div>
+    </div>
+
+    <!-- Grid Action Toolbar -->
+    <div class="flex items-center justify-between gap-3 bg-white rounded-2xl px-4 py-3 border border-gray-100 shadow-2xs">
+      <div class="text-xs text-gray-600 font-medium">
+        {{ $l('Participant Action Learning & Post-Training Assignments', 'Daftar Tugas & Rencana Aksi Pasca Pelatihan Peserta') }}
+      </div>
+      <button
+        type="button"
+        @click="openCreateTask"
+        class="px-4 py-2 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition cursor-pointer shrink-0"
+      >
+        <Plus class="w-3.5 h-3.5" />
+        <span>{{ $l('Create Task / Submit Work', 'Buat Tugas / Unggah Hasil') }}</span>
+      </button>
     </div>
 
     <!-- Task Standard Table Component -->
@@ -168,7 +288,16 @@ const taskColumns = computed(() => [
 
       <!-- Custom Cell: File -->
       <template #cell-file="{ row }">
-        <span class="inline-flex items-center gap-1.5 text-xs text-[#0067AC] font-semibold hover:underline cursor-pointer">
+        <button
+          v-if="row.hasStoredFile"
+          type="button"
+          @click="downloadTaskAttachment(row)"
+          class="inline-flex items-center gap-1.5 text-xs text-emerald-700 font-semibold hover:underline cursor-pointer"
+        >
+          <Download class="w-3.5 h-3.5 text-emerald-700 shrink-0" />
+          <span class="truncate max-w-[170px]">{{ row.file }}</span>
+        </button>
+        <span v-else class="inline-flex items-center gap-1.5 text-xs text-[#0067AC] font-semibold">
           <FileText class="w-3.5 h-3.5 text-[#0067AC] shrink-0" />
           <span class="truncate max-w-[170px]">{{ row.file }}</span>
         </span>
@@ -200,15 +329,18 @@ const taskColumns = computed(() => [
       <template #action="{ row }">
         <button
           v-if="row.status === 'SUBMITTED'"
-          @click="emit('grade-task', row)"
-          class="px-3 py-1.5 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-semibold transition"
+          type="button"
+          @click="openGradeOrReview(row)"
+          class="px-3 py-1.5 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-semibold transition cursor-pointer"
           :title="$l('Grade This Assignment', 'Beri Nilai Tugas Ini')"
         >
           {{ $l('Grade', 'Beri Nilai') }}
         </button>
         <button
           v-else
-          class="px-3 py-1.5 rounded-full bg-[#f4f6f5] hover:bg-gray-200 text-gray-800 text-xs font-semibold transition"
+          type="button"
+          @click="openGradeOrReview(row)"
+          class="px-3 py-1.5 rounded-full bg-[#f4f6f5] hover:bg-gray-200 text-gray-800 text-xs font-semibold transition cursor-pointer"
         >
           {{ $l('Review', 'Tinjau') }}
         </button>

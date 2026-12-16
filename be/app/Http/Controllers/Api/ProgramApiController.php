@@ -8,10 +8,14 @@ use App\Models\ApprovalModule;
 use App\Models\AuditLog;
 use App\Models\BiCategory;
 use App\Models\Category;
+use App\Models\ClassAttendance;
 use App\Models\ClassEnrollment;
+use App\Models\ClassEvaluation;
 use App\Models\ClassSession;
 use App\Models\Competency;
+use App\Models\EmployeeCompetency;
 use App\Models\Facilitator;
+use App\Models\FinancialTransaction;
 use App\Models\Karyawan;
 use App\Models\ProgramBudgetItem;
 use App\Models\ProgramEmployeeBudget;
@@ -22,17 +26,23 @@ use App\Models\TrainingLocation;
 use App\Models\TrainingMaterial;
 use App\Models\TrainingProgram;
 use App\Services\ProgramBudgetSyncService;
+use App\Services\ProgramExcelImportService;
+use App\Services\ProgramMaterialSyncService;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class ProgramApiController extends Controller
 {
-    public function __construct(private readonly ProgramBudgetSyncService $budgetSync) {}
-
+    public function __construct(
+        private readonly ProgramBudgetSyncService $budgetSync,
+        private readonly ProgramMaterialSyncService $materialSync,
+        private readonly ProgramExcelImportService $excelImport,
+    ) {}
     /**
      * GET /api/programs/next-code
      * Menghasilkan nomor urut Program ID berikutnya per tahun (format: D{YY}_{NNN})
@@ -103,7 +113,14 @@ class ProgramApiController extends Controller
     public function index(Request $request): JsonResponse
     {
         $query = TrainingProgram::with(['tnaProposal', 'tnaItem', 'creator', 'approver'])
-            ->withCount(['budgetItems', 'participants', 'classes'])
+            ->withCount([
+                'budgetItems',
+                'participants',
+                'classes',
+                'employeeBudgets',
+                'financialTransactions',
+                'competencyHistories',
+            ])
             ->orderByDesc('year')
             ->orderBy('program_code');
 
@@ -172,7 +189,12 @@ class ProgramApiController extends Controller
             'participants',
             'approvalHistories.approver',
             'classes' => function ($q) {
-                $q->withCount(['sessions', 'enrollments'])->orderByDesc('id');
+                $q->with([
+                    'enrollments:id,training_class_id,nik,participant_name,user_id',
+                    'sessions' => fn ($sq) => $sq->orderBy('session_number'),
+                ])
+                    ->withCount(['sessions', 'enrollments'])
+                    ->orderByDesc('id');
             },
         ]);
 
@@ -269,6 +291,8 @@ class ProgramApiController extends Controller
             'materials.*.material_name' => 'nullable|string|max:255',
             'materials.*.day' => 'nullable|integer|min:1',
             'materials.*.trainer_name' => 'nullable|string|max:150',
+            'materials.*.location_or_url' => 'nullable|string|max:255',
+            'materials.*.material_file_name' => 'nullable|string|max:255',
             'competencies' => 'nullable|array',
             'competencies.*.id' => 'nullable|integer',
             'competencies.*.code' => 'nullable|string|max:50',
@@ -276,6 +300,8 @@ class ProgramApiController extends Controller
             'competencies.*.level' => 'nullable|integer|min:1|max:4',
             'competencies.*.level_label' => 'nullable|string|max:80',
         ]);
+
+        $this->validateDatePeriod($validated['start_date'] ?? null, $validated['end_date'] ?? null);
 
         $user = $request->user();
         $year = $validated['year'] ?? 2026;
@@ -532,7 +558,10 @@ class ProgramApiController extends Controller
                     'tnaItem',
                     'budgetItems',
                     'participants',
-                    'classes' => fn ($q) => $q->withCount(['sessions', 'enrollments'])->orderByDesc('id'),
+                    'classes' => fn ($q) => $q->with([
+                        'enrollments:id,training_class_id,nik,participant_name,user_id',
+                        'sessions' => fn ($sq) => $sq->orderBy('session_number'),
+                    ])->withCount(['sessions', 'enrollments'])->orderByDesc('id'),
                 ]),
             ], 201);
         } catch (\Throwable $e) {
@@ -623,6 +652,8 @@ class ProgramApiController extends Controller
             'materials.*.material_name' => 'nullable|string|max:255',
             'materials.*.day' => 'nullable|integer|min:1',
             'materials.*.trainer_name' => 'nullable|string|max:150',
+            'materials.*.location_or_url' => 'nullable|string|max:255',
+            'materials.*.material_file_name' => 'nullable|string|max:255',
             'has_competencies' => 'nullable',
             'competencies' => 'nullable|array',
             'competencies.*.id' => 'nullable|integer',
@@ -631,6 +662,10 @@ class ProgramApiController extends Controller
             'competencies.*.level' => 'nullable|integer|min:1|max:4',
             'competencies.*.level_label' => 'nullable|string|max:80',
         ]);
+
+        $effectiveStart = array_key_exists('start_date', $validated) ? $validated['start_date'] : $program->start_date?->toDateString();
+        $effectiveEnd = array_key_exists('end_date', $validated) ? $validated['end_date'] : $program->end_date?->toDateString();
+        $this->validateDatePeriod($effectiveStart, $effectiveEnd);
 
         try {
             DB::beginTransaction();
@@ -758,7 +793,8 @@ class ProgramApiController extends Controller
                 $program->doc2_path = $file->store('attachments/programs', 'public');
             }
 
-            if ($request->has('materials')) {
+            $materialsUpdated = $request->has('materials');
+            if ($materialsUpdated) {
                 $program->materials = $this->sanitizeProgramMaterials($validated['materials'] ?? []);
             }
             if ($request->has('has_target_positions') || $request->has('target_positions')) {
@@ -899,7 +935,8 @@ class ProgramApiController extends Controller
             $program->save();
 
             if ($program->isOpenForAll()) {
-                $this->ensureOpenForAllSingleClass($program, $user, [], true);
+                // Only ensure an initial unlimited class exists if none was created yet; do not overwrite existing classes' custom materials.
+                $this->ensureOpenForAllSingleClass($program, $user, [], false);
             } else {
                 TrainingClass::where('program_id', $program->id)
                     ->where('is_unlimited', true)
@@ -910,13 +947,20 @@ class ProgramApiController extends Controller
                     ]);
             }
 
+            if ($materialsUpdated) {
+                $this->materialSync->syncFromProgram($program);
+            }
+
             $freshProgram = $this->budgetSync->recalculateProgramBudgets($program);
             $freshProgram->load([
                 'tnaProposal',
                 'tnaItem',
                 'budgetItems',
                 'participants',
-                'classes' => fn ($q) => $q->withCount(['sessions', 'enrollments'])->orderByDesc('id'),
+                'classes' => fn ($q) => $q->with([
+                    'enrollments:id,training_class_id,nik,participant_name,user_id',
+                    'sessions' => fn ($sq) => $sq->orderBy('session_number'),
+                ])->withCount(['sessions', 'enrollments'])->orderByDesc('id'),
             ]);
             $empPayload = $this->budgetSync->getEmployeeBudgetPayload($freshProgram);
 
@@ -1054,7 +1098,8 @@ class ProgramApiController extends Controller
             $program->save();
 
             if ($program->isOpenForAll()) {
-                $this->ensureOpenForAllSingleClass($program, $user, [], true);
+                // Only ensure an initial unlimited class exists if none was created yet; do not overwrite existing classes' custom materials.
+                $this->ensureOpenForAllSingleClass($program, $user, [], false);
             } else {
                 TrainingClass::where('program_id', $program->id)
                     ->where('is_unlimited', true)
@@ -1111,19 +1156,7 @@ class ProgramApiController extends Controller
             return response()->download($path, $program->approval_doc_name ?: 'Dokumen_Pengesahan_Program.pdf');
         }
 
-        // Dummy generated stream jika berkas simulasi
-        $safeName = preg_replace('/[^A-Za-z0-9_\-\.]/', '', $program->approval_doc_name ?: 'Dokumen_Pengesahan_Program.pdf');
-        $dummyDir = storage_path('app/public/attachments/programs');
-        if (! file_exists($dummyDir)) {
-            mkdir($dummyDir, 0755, true);
-        }
-        $fallbackPath = $dummyDir.'/'.$safeName;
-        if (! file_exists($fallbackPath)) {
-            $content = "%PDF-1.4\n%BWS Learning Integrated System (LIS) - Official Approval Document\nProgram: {$program->program_code}\nTitle: {$program->title}\nBudget: Rp ".number_format((float) $program->total_budget, 0, ',', '.')."\nSigner: {$program->approval_doc_signer}\nStatus: {$program->status}\n%%EOF";
-            file_put_contents($fallbackPath, $content);
-        }
-
-        return response()->download($fallbackPath, $safeName);
+        return response()->json(['message' => 'Berkas dokumen fisik program tidak ditemukan di server.'], 404);
     }
 
     /**
@@ -1141,6 +1174,65 @@ class ProgramApiController extends Controller
         if ($program->status === 'APPROVED' && ! $isSuperAdmin) {
             return response()->json([
                 'message' => 'Program kerja yang telah Disetujui Final tidak dapat dihapus.',
+            ], 422);
+        }
+
+        // Guard: Check if Program has Classes or dependent inheritance records
+        $classIds = $program->classes()->pluck('id');
+        $classesCount = $classIds->count();
+        $enrollmentsCount = $classesCount > 0 ? ClassEnrollment::whereIn('training_class_id', $classIds)->count() : 0;
+        $sessionsCount = $classesCount > 0 ? ClassSession::whereIn('training_class_id', $classIds)->count() : 0;
+        $attendancesCount = $classesCount > 0 ? ClassAttendance::whereIn('training_class_id', $classIds)->count() : 0;
+        $evaluationsCount = $classesCount > 0 ? ClassEvaluation::whereIn('training_class_id', $classIds)->count() : 0;
+        $employeeBudgetsCount = $program->employeeBudgets()->count();
+        $transactionsCount = $program->financialTransactions()->count();
+        $competencyHistoriesCount = $program->competencyHistories()->count();
+        $employeeCompetenciesCount = EmployeeCompetency::where('last_training_program_id', $program->id)->count();
+
+        $dependencies = [];
+        if ($classesCount > 0) {
+            $classDetail = ["{$classesCount} Kelas/Batch"];
+            if ($enrollmentsCount > 0) {
+                $classDetail[] = "{$enrollmentsCount} Peserta";
+            }
+            if ($sessionsCount > 0) {
+                $classDetail[] = "{$sessionsCount} Sesi";
+            }
+            if ($attendancesCount > 0) {
+                $classDetail[] = "{$attendancesCount} Presensi";
+            }
+            if ($evaluationsCount > 0) {
+                $classDetail[] = "{$evaluationsCount} Evaluasi";
+            }
+            $dependencies[] = implode(' / ', $classDetail);
+        }
+        if ($employeeBudgetsCount > 0) {
+            $dependencies[] = "{$employeeBudgetsCount} Alokasi Budget Karyawan";
+        }
+        if ($transactionsCount > 0) {
+            $dependencies[] = "{$transactionsCount} Transaksi Keuangan";
+        }
+        if ($competencyHistoriesCount > 0 || $employeeCompetenciesCount > 0) {
+            $histCount = max($competencyHistoriesCount, $employeeCompetenciesCount);
+            $dependencies[] = "{$histCount} Riwayat Kompetensi Karyawan";
+        }
+
+        if (! empty($dependencies)) {
+            $code = $program->program_code;
+
+            return response()->json([
+                'message' => "Program kerja {$code} tidak dapat dihapus karena masih memiliki kelas atau data turunan: ".implode(', ', $dependencies).'. Hapus data turunan tersebut terlebih dahulu.',
+                'dependencies' => [
+                    'classes_count' => $classesCount,
+                    'enrollments_count' => $enrollmentsCount,
+                    'sessions_count' => $sessionsCount,
+                    'attendances_count' => $attendancesCount,
+                    'evaluations_count' => $evaluationsCount,
+                    'employee_budgets_count' => $employeeBudgetsCount,
+                    'financial_transactions_count' => $transactionsCount,
+                    'competency_histories_count' => $competencyHistoriesCount,
+                    'employee_competencies_count' => $employeeCompetenciesCount,
+                ],
             ], 422);
         }
 
@@ -1177,9 +1269,36 @@ class ProgramApiController extends Controller
         $program = TrainingProgram::findOrFail($id);
 
         $validated = $request->validate([
-            'rows' => 'required|array',
-            'rows.*.class_enrollment_id' => 'required|integer|exists:class_enrollments,id',
-            'rows.*.budgets' => 'required|array',
+            'rows' => 'nullable|array',
+            'rows.*.class_enrollment_id' => 'required_with:rows|integer|exists:class_enrollments,id',
+            'rows.*.allocation_scope' => 'nullable|in:EMPLOYEE,BULKY',
+            'rows.*.budgets' => 'required_with:rows|array',
+            'internal_facilitator_rows' => 'nullable|array',
+            'internal_facilitator_rows.*.payee_key' => 'required_with:internal_facilitator_rows|string|max:120',
+            'internal_facilitator_rows.*.training_class_id' => 'nullable|integer|exists:training_classes,id',
+            'internal_facilitator_rows.*.karyawan_id' => 'nullable|integer',
+            'internal_facilitator_rows.*.nik' => 'nullable|string|max:50',
+            'internal_facilitator_rows.*.employee_name' => 'nullable|string|max:150',
+            'internal_facilitator_rows.*.role_type' => 'nullable|string|max:40',
+            'internal_facilitator_rows.*.position' => 'nullable|string|max:120',
+            'internal_facilitator_rows.*.placement' => 'nullable|string|max:150',
+            'internal_facilitator_rows.*.grade' => 'nullable|string|max:50',
+            'internal_facilitator_rows.*.notes' => 'nullable|string|max:255',
+            'internal_facilitator_rows.*.budgets' => 'required_with:internal_facilitator_rows|array',
+            'bulky_rows' => 'nullable|array',
+            'bulky_rows.*.payee_key' => 'required_with:bulky_rows|string|max:120',
+            'bulky_rows.*.training_class_id' => 'nullable|integer|exists:training_classes,id',
+            'bulky_rows.*.karyawan_id' => 'nullable|integer',
+            'bulky_rows.*.nik' => 'nullable|string|max:50',
+            'bulky_rows.*.employee_name' => 'nullable|string|max:150',
+            'bulky_rows.*.role_type' => 'nullable|string|max:40',
+            'bulky_rows.*.position' => 'nullable|string|max:120',
+            'bulky_rows.*.placement' => 'nullable|string|max:150',
+            'bulky_rows.*.grade' => 'nullable|string|max:50',
+            'bulky_rows.*.notes' => 'nullable|string|max:255',
+            'bulky_rows.*.budgets' => 'required_with:bulky_rows|array',
+            'sync_non_enrollment_rows' => 'nullable|boolean',
+            'sync_bulky_totals' => 'nullable|boolean',
         ]);
 
         $schema = collect($this->budgetSync->getBudgetSchema($program))->keyBy('key');
@@ -1187,18 +1306,38 @@ class ProgramApiController extends Controller
             ->get()
             ->keyBy('id');
 
-        DB::transaction(function () use ($program, $validated, $schema, $enrollments) {
-            foreach ($validated['rows'] as $row) {
+        $syncNonEnroll = $request->boolean('sync_non_enrollment_rows', false);
+        $syncBulkyTotals = $request->boolean('sync_bulky_totals', false);
+
+        DB::transaction(function () use ($program, $validated, $schema, $enrollments, $syncNonEnroll, $syncBulkyTotals) {
+            $bulkySumsByKey = [];
+            $keptEnrollmentBulkyIds = [];
+
+            foreach ($validated['rows'] ?? [] as $row) {
                 $enrollId = (int) $row['class_enrollment_id'];
                 $enrollment = $enrollments->get($enrollId);
                 if (! $enrollment) {
                     continue;
                 }
 
-                $karyawanId = null;
-                if (! empty($enrollment->nik)) {
-                    $karyawanId = Karyawan::where('nik', $enrollment->nik)->value('karyawan_id');
+                $targetScope = strtoupper((string) ($row['allocation_scope'] ?? 'EMPLOYEE'));
+                if (! in_array($targetScope, ['EMPLOYEE', 'BULKY'], true)) {
+                    $targetScope = 'EMPLOYEE';
                 }
+                $oppositeScope = $targetScope === 'BULKY' ? 'EMPLOYEE' : 'BULKY';
+
+                // Clear opposite scope rows when an enrollment switches between Reimburse Mandiri (EMPLOYEE) and Payment via PIC (BULKY)
+                ProgramEmployeeBudget::where('class_enrollment_id', $enrollId)
+                    ->where('allocation_scope', $oppositeScope)
+                    ->delete();
+
+                if ($targetScope === 'BULKY') {
+                    $keptEnrollmentBulkyIds[] = $enrollId;
+                }
+
+                $kar = ! empty($enrollment->nik)
+                    ? Karyawan::where('nik', $enrollment->nik)->first()
+                    : null;
 
                 foreach ($row['budgets'] as $budgetKey => $rawAmount) {
                     if (! $schema->has($budgetKey)) {
@@ -1209,24 +1348,184 @@ class ProgramApiController extends Controller
 
                     if ($amount <= 0) {
                         ProgramEmployeeBudget::where('class_enrollment_id', $enrollId)
+                            ->where('allocation_scope', $targetScope)
                             ->where('budget_key', $budgetKey)
                             ->delete();
                     } else {
+                        if ($targetScope === 'BULKY') {
+                            $bulkySumsByKey[$budgetKey] = ($bulkySumsByKey[$budgetKey] ?? 0.0) + $amount;
+                        }
                         ProgramEmployeeBudget::updateOrCreate(
                             [
                                 'class_enrollment_id' => $enrollId,
+                                'allocation_scope' => $targetScope,
                                 'budget_key' => $budgetKey,
                             ],
                             [
                                 'training_program_id' => $program->id,
                                 'training_class_id' => $enrollment->training_class_id,
-                                'karyawan_id' => $karyawanId,
+                                'karyawan_id' => $kar?->karyawan_id,
                                 'nik' => $enrollment->nik,
                                 'employee_name' => $enrollment->participant_name ?: ($enrollment->nik ?? 'Peserta'),
+                                'role_type' => $targetScope === 'BULKY' ? 'PIC_VENDOR' : 'PARTICIPANT',
+                                'allocation_scope' => $targetScope,
+                                'payee_key' => 'enroll:'.$enrollId,
+                                'position' => $kar?->jabatan ?: $enrollment->position,
+                                'placement' => $kar?->kantor_cabang ?: $enrollment->branch,
+                                'grade' => $kar?->golongan ?: $enrollment->grade,
                                 'program_budget_item_id' => $colMeta['program_budget_item_id'] ?? null,
                                 'amount' => $amount,
                             ]
                         );
+                    }
+                }
+            }
+
+            $keptNonEnrollPayeeKeys = [];
+            $fallbackClassId = $program->classes()->value('id');
+
+            foreach ($validated['internal_facilitator_rows'] ?? [] as $facRow) {
+                $payeeKey = (string) $facRow['payee_key'];
+                $keptNonEnrollPayeeKeys[] = ['payee_key' => $payeeKey, 'scope' => 'EMPLOYEE'];
+                $positiveKeys = [];
+                foreach ($facRow['budgets'] as $budgetKey => $rawAmount) {
+                    if (! $schema->has($budgetKey)) {
+                        continue;
+                    }
+                    $colMeta = $schema->get($budgetKey);
+                    $amount = max(0, (float) ($rawAmount ?? 0));
+
+                    if ($amount <= 0) {
+                        ProgramEmployeeBudget::where('training_program_id', $program->id)
+                            ->where('payee_key', $payeeKey)
+                            ->where('allocation_scope', 'EMPLOYEE')
+                            ->where('budget_key', $budgetKey)
+                            ->delete();
+                    } else {
+                        $positiveKeys[] = $budgetKey;
+                        ProgramEmployeeBudget::updateOrCreate(
+                            [
+                                'training_program_id' => $program->id,
+                                'payee_key' => $payeeKey,
+                                'allocation_scope' => 'EMPLOYEE',
+                                'budget_key' => $budgetKey,
+                            ],
+                            [
+                                'training_class_id' => $facRow['training_class_id'] ?? $fallbackClassId,
+                                'class_enrollment_id' => null,
+                                'karyawan_id' => $facRow['karyawan_id'] ?? null,
+                                'nik' => $facRow['nik'] ?? null,
+                                'employee_name' => $facRow['employee_name'],
+                                'role_type' => $facRow['role_type'] ?? 'INTERNAL_FACILITATOR',
+                                'allocation_scope' => 'EMPLOYEE',
+                                'payee_key' => $payeeKey,
+                                'position' => $facRow['position'] ?? null,
+                                'placement' => $facRow['placement'] ?? null,
+                                'grade' => $facRow['grade'] ?? null,
+                                'notes' => $facRow['notes'] ?? 'Facilitator',
+                                'program_budget_item_id' => $colMeta['program_budget_item_id'] ?? null,
+                                'amount' => $amount,
+                            ]
+                        );
+                    }
+                }
+                if ($syncNonEnroll) {
+                    $staleQ = ProgramEmployeeBudget::where('training_program_id', $program->id)
+                        ->where('payee_key', $payeeKey)
+                        ->where('allocation_scope', 'EMPLOYEE');
+                    empty($positiveKeys) ? $staleQ->delete() : $staleQ->whereNotIn('budget_key', $positiveKeys)->delete();
+                }
+            }
+
+            foreach ($validated['bulky_rows'] ?? [] as $bRow) {
+                $payeeKey = (string) $bRow['payee_key'];
+                $keptNonEnrollPayeeKeys[] = ['payee_key' => $payeeKey, 'scope' => 'BULKY'];
+                $positiveKeys = [];
+                foreach ($bRow['budgets'] as $budgetKey => $rawAmount) {
+                    if (! $schema->has($budgetKey)) {
+                        continue;
+                    }
+                    $colMeta = $schema->get($budgetKey);
+                    $amount = max(0, (float) ($rawAmount ?? 0));
+
+                    if ($amount <= 0) {
+                        ProgramEmployeeBudget::where('training_program_id', $program->id)
+                            ->where('payee_key', $payeeKey)
+                            ->where('allocation_scope', 'BULKY')
+                            ->where('budget_key', $budgetKey)
+                            ->delete();
+                    } else {
+                        $positiveKeys[] = $budgetKey;
+                        $bulkySumsByKey[$budgetKey] = ($bulkySumsByKey[$budgetKey] ?? 0.0) + $amount;
+                        ProgramEmployeeBudget::updateOrCreate(
+                            [
+                                'training_program_id' => $program->id,
+                                'payee_key' => $payeeKey,
+                                'allocation_scope' => 'BULKY',
+                                'budget_key' => $budgetKey,
+                            ],
+                            [
+                                'training_class_id' => $bRow['training_class_id'] ?? $fallbackClassId,
+                                'class_enrollment_id' => null,
+                                'karyawan_id' => $bRow['karyawan_id'] ?? null,
+                                'nik' => $bRow['nik'] ?? null,
+                                'employee_name' => trim((string) ($bRow['employee_name'] ?? '')) ?: 'To Be Discuss',
+                                'role_type' => $bRow['role_type'] ?? 'PIC_VENDOR',
+                                'allocation_scope' => 'BULKY',
+                                'payee_key' => $payeeKey,
+                                'position' => $bRow['position'] ?? null,
+                                'placement' => $bRow['placement'] ?? null,
+                                'grade' => $bRow['grade'] ?? null,
+                                'notes' => $bRow['notes'] ?? 'PIC / Vendor',
+                                'program_budget_item_id' => $colMeta['program_budget_item_id'] ?? null,
+                                'amount' => $amount,
+                            ]
+                        );
+                    }
+                }
+                if ($syncNonEnroll) {
+                    $staleQ = ProgramEmployeeBudget::where('training_program_id', $program->id)
+                        ->where('payee_key', $payeeKey)
+                        ->where('allocation_scope', 'BULKY');
+                    empty($positiveKeys) ? $staleQ->delete() : $staleQ->whereNotIn('budget_key', $positiveKeys)->delete();
+                }
+            }
+
+            if ($syncNonEnroll) {
+                $keptEmpKeys = collect($keptNonEnrollPayeeKeys)->where('scope', 'EMPLOYEE')->pluck('payee_key')->all();
+                $delEmpQ = ProgramEmployeeBudget::where('training_program_id', $program->id)
+                    ->whereNull('class_enrollment_id')
+                    ->where('allocation_scope', 'EMPLOYEE');
+                if (empty($keptEmpKeys)) {
+                    $delEmpQ->delete();
+                } else {
+                    $delEmpQ->whereNotIn('payee_key', $keptEmpKeys)->delete();
+                }
+
+                $keptBulkyKeys = collect($keptNonEnrollPayeeKeys)->where('scope', 'BULKY')->pluck('payee_key')->all();
+                $delBulkyQ = ProgramEmployeeBudget::where('training_program_id', $program->id)
+                    ->whereNull('class_enrollment_id')
+                    ->where('allocation_scope', 'BULKY');
+                if (empty($keptBulkyKeys)) {
+                    $delBulkyQ->delete();
+                } else {
+                    $delBulkyQ->whereNotIn('payee_key', $keptBulkyKeys)->delete();
+                }
+            }
+
+            if ($syncBulkyTotals) {
+                $bulkyMap = [];
+                foreach (ProgramBudgetSyncService::STANDARD_COMPONENTS as $comp) {
+                    $k = $comp['key'];
+                    $bulkyMap[$k] = (float) ($bulkySumsByKey[$k] ?? 0.0);
+                }
+                $program->bulky_budgets = $bulkyMap;
+                $program->save();
+
+                foreach ($program->budgetItems()->get() as $bi) {
+                    if (($bi->item_type ?? 'OTHER') === 'OTHER' || empty($bi->item_type)) {
+                        $bi->bulky_amount = (float) ($bulkySumsByKey['custom_'.$bi->id] ?? 0.0);
+                        $bi->save();
                     }
                 }
             }
@@ -1243,26 +1542,102 @@ class ProgramApiController extends Controller
         ]);
 
         return response()->json(array_merge($payload, [
-            'message' => 'Anggaran per karyawan berhasil disimpan dan dirangkum ke RAB program.',
+            'message' => 'Alokasi budget berhasil disimpan dan dirangkum ke RAB program.',
             'program' => $freshProgram,
         ]));
     }
 
     /**
-     * Normalize program materials array with integer day values.
+     * POST /api/programs/{id}/import-classes
+     * Preview atau commit import Excel Class (3-Sheet: General Info, Materi, Peserta; atau flat rows) dengan validasi Master Karyawan & duplikat batch.
+     */
+    public function importClasses(Request $request, int $id): JsonResponse
+    {
+        $program = TrainingProgram::findOrFail($id);
+
+        $validated = $request->validate([
+            'mode' => 'required|in:preview,commit',
+            'class_info' => 'nullable|array',
+            'materials' => 'nullable|array',
+            'participants' => 'nullable|array',
+            'rows' => 'nullable|array',
+        ]);
+
+        if (isset($validated['class_info']) || isset($validated['participants'])) {
+            $result = $this->excelImport->processStructuredClassImport(
+                $program,
+                $validated['class_info'] ?? [],
+                $validated['materials'] ?? [],
+                $validated['participants'] ?? [],
+                $validated['mode'],
+                $request->user()
+            );
+
+            return response()->json($result);
+        }
+
+        if (empty($validated['rows'])) {
+            return response()->json([
+                'message' => 'Data import kelas (class_info / rows) tidak boleh kosong.',
+            ], 422);
+        }
+
+        $result = $this->excelImport->processClassImport(
+            $program,
+            $validated['rows'],
+            $validated['mode'],
+            $request->user()
+        );
+
+        return response()->json($result);
+    }
+
+    /**
+     * POST /api/programs/{id}/import-budgets
+     * Preview atau commit import Excel Budget (Reimburse Mandiri EMPLOYEE vs Payment via PIC BULKY).
+     */
+    public function importBudgets(Request $request, int $id): JsonResponse
+    {
+        $program = TrainingProgram::findOrFail($id);
+
+        $validated = $request->validate([
+            'mode' => 'required|in:preview,commit',
+            'replace_strategy' => 'nullable|in:replace,merge',
+            'meals_package_target' => 'nullable|in:budget_meals,budget_meeting_package',
+            'auto_enroll_missing' => 'nullable|boolean',
+            'row_overrides' => 'nullable|array',
+            'rows' => 'required|array|min:1',
+        ]);
+
+        $result = $this->excelImport->processBudgetImport(
+            $program,
+            $validated['rows'],
+            $validated['mode'],
+            $validated['replace_strategy'] ?? 'replace',
+            $validated['meals_package_target'] ?? 'budget_meals',
+            (bool) ($validated['auto_enroll_missing'] ?? true),
+            $validated['row_overrides'] ?? [],
+            $request->user()
+        );
+
+        return response()->json($result);
+    }
+
+    /**
+     * Normalize program materials array with integer day values and optional module link.
      *
      * @param  array<int, array<string, mixed>>  $materials
      * @return array<int, array<string, mixed>>
      */
     private function sanitizeProgramMaterials(array $materials): array
     {
-        return collect($materials)
-            ->filter(fn ($m) => ! empty($m['material_name']) || ! empty($m['material_code']))
+        $enriched = collect($materials)
+            ->filter(fn ($m) => ! empty($m['material_name']) || ! empty($m['topic']) || ! empty($m['material_code']))
             ->values()
             ->map(function ($m, $idx) {
                 $trainingMaterialId = ! empty($m['training_material_id']) ? (int) $m['training_material_id'] : null;
                 $materialCode = trim((string) ($m['material_code'] ?? ('MAT-'.str_pad((string) ($idx + 1), 3, '0', STR_PAD_LEFT))));
-                $materialName = trim((string) ($m['material_name'] ?? ''));
+                $materialName = trim((string) ($m['material_name'] ?? $m['topic'] ?? ''));
 
                 if (! $trainingMaterialId && $materialName !== '') {
                     $existing = TrainingMaterial::whereRaw('LOWER(name) = ?', [mb_strtolower($materialName)])->first();
@@ -1286,15 +1661,17 @@ class ProgramApiController extends Controller
                     $materialCode = $existing->code;
                 }
 
-                return [
+                return array_merge($m, [
                     'training_material_id' => $trainingMaterialId,
                     'material_code' => $materialCode,
                     'material_name' => $materialName,
                     'day' => max(1, (int) ($m['day'] ?? 1)),
                     'trainer_name' => ! empty($m['trainer_name']) ? trim((string) $m['trainer_name']) : null,
-                ];
+                ]);
             })
             ->all();
+
+        return $this->materialSync->normalizeProgramMaterials($enriched);
     }
 
     /**
@@ -1437,6 +1814,7 @@ class ProgramApiController extends Controller
                     continue;
                 }
                 ClassEnrollment::create([
+                    'participant_code' => $p['participant_code'] ?? app(\App\Services\ParticipantScoringService::class)->generateParticipantCode(),
                     'training_class_id' => $existingClass->id,
                     'user_id' => $p['user_id'] ?? null,
                     'nik' => $p['nik'] ?? null,
@@ -1481,6 +1859,9 @@ class ProgramApiController extends Controller
      */
     private function syncProgramMaterialsToSingleClass(TrainingProgram $program, TrainingClass $class): void
     {
+        if ($class->sessions()->exists()) {
+            return;
+        }
         $progMaterials = is_array($program->materials) ? $program->materials : [];
         $existingSessions = $class->sessions()->orderBy('session_number')->get();
 
@@ -1526,6 +1907,24 @@ class ProgramApiController extends Controller
                 'day' => $day,
                 'trainer_name' => $trainerName,
                 'location_or_url' => $matchedExisting?->location_or_url ?? $class->location_or_url,
+            ]);
+        }
+    }
+
+    /**
+     * Ensure program end date is not earlier than start date when both are specified.
+     */
+    private function validateDatePeriod(?string $startDate, ?string $endDate): void
+    {
+        if (empty($startDate) || empty($endDate)) {
+            return;
+        }
+
+        if (Carbon::parse($endDate)->startOfDay()->lt(Carbon::parse($startDate)->startOfDay())) {
+            throw ValidationException::withMessages([
+                'end_date' => [
+                    'Tanggal selesai program tidak boleh lebih awal dari tanggal mulai (Date Period).',
+                ],
             ]);
         }
     }

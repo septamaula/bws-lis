@@ -38,6 +38,8 @@ import {
 import apiClient from '@/api/client'
 import { useAuthStore } from '@/stores/auth'
 import SubpageHeader from '@/components/SubpageHeader.vue'
+import ClassAttendanceTab from '@/components/modules/classes/ClassAttendanceTab.vue'
+import { downloadClassAttachment, fetchClassAttachmentBlobUrl } from '@/utils/classAttachment'
 import { useI18n } from '@/i18n'
 import { useConfirm } from '@/composables/useConfirm'
 
@@ -74,6 +76,9 @@ const allPrograms = ref([])
 const masterFacilitators = ref([])
 const masterPegawai = ref([])
 const masterLocations = ref([])
+const otherBatchEnrollments = ref([])
+const loadedClassDetail = ref(null)
+const loadedClassStats = ref({})
 
 // Master Pegawai Modal & Selection State
 const showPegawaiModal = ref(false)
@@ -169,12 +174,40 @@ const filteredFacilitatorsForNewMaterial = computed(() => {
   return active.filter(f => f.name?.toLowerCase().includes(q) || f.code?.toLowerCase().includes(q))
 })
 
-function onMaterialSelected(item, matId) {
-  const mat = masterMaterials.value.find(m => Number(m.id) === Number(matId))
-  if (!mat) return
-  item.training_material_id = mat.id
-  item.topic = mat.name
-  item.trainer_name = mat.default_facilitator || mat.facilitators?.[0]?.name || form.value.trainer_name || ''
+function onMaterialSelected(item, val) {
+  if (val === '' || val === null || val === undefined) {
+    item.training_material_id = ''
+    item.topic = ''
+    return
+  }
+  const mat = masterMaterials.value.find(m => String(m.id) === String(val))
+  if (mat) {
+    item.training_material_id = mat.id
+    item.material_code = mat.code || item.material_code
+    item.topic = mat.name
+    if (!item.trainer_name) {
+      item.trainer_name = mat.default_facilitator || mat.facilitators?.[0]?.name || form.value.trainer_name || ''
+    }
+  } else {
+    item.training_material_id = ''
+    item.topic = String(val).trim()
+  }
+}
+
+function sanitizeDayKeydown(e) {
+  if (['.', ',', 'e', 'E', '-', '+'].includes(e.key)) {
+    e.preventDefault()
+  }
+}
+
+function normalizeDayValue(row) {
+  const n = parseInt(String(row.day ?? '').replace(/[^0-9]/g, ''), 10)
+  row.day = Number.isNaN(n) || n < 1 ? 1 : n
+}
+
+function clearMaterialFile(item) {
+  item.material_file_name = ''
+  item.material_file_path = ''
 }
 
 function openQuickMaterialModal(rowIdx = null) {
@@ -375,6 +408,33 @@ const isOpenForAllClass = computed(() =>
   Boolean(selectedProgram.value?.execution_type === 'OPEN_FOR_ALL' || form.value.is_unlimited)
 )
 
+const programPeriodStart = computed(() =>
+  selectedProgram.value?.start_date ? String(selectedProgram.value.start_date).substring(0, 10) : ''
+)
+const programPeriodEnd = computed(() =>
+  selectedProgram.value?.end_date ? String(selectedProgram.value.end_date).substring(0, 10) : ''
+)
+
+const datePeriodViolation = computed(() => {
+  const s = form.value.start_date ? String(form.value.start_date).substring(0, 10) : ''
+  const e = form.value.end_date ? String(form.value.end_date).substring(0, 10) : ''
+  if (s && e && e < s) {
+    return {
+      en: 'Hard Warning: Class End Date cannot be earlier than Start Date.',
+      id: 'Peringatan Keras: Tanggal selesai kelas tidak boleh lebih awal dari tanggal mulai.'
+    }
+  }
+  const ps = programPeriodStart.value
+  const pe = programPeriodEnd.value
+  if ((ps && s && s < ps) || (pe && e && e > pe) || (ps && e && e < ps) || (pe && s && s > pe)) {
+    const label = `${ps || '...'} s.d. ${pe || '...'}`
+    return {
+      en: `Hard Warning: Class schedule dates must fall within the Program Date Period (${label}).`,
+      id: `Peringatan Keras: Tanggal pelaksanaan kelas wajib masuk dalam Date Period Program (${label}).`
+    }
+  }
+  return null
+})
 // Available Nominations from Selected Program
 const availableNominations = computed(() => {
   return selectedProgram.value?.participants || []
@@ -472,22 +532,58 @@ function populateMaterialsFromProgram(prog) {
       const matchedMat = pm.training_material_id
         ? masterMaterials.value.find(m => Number(m.id) === Number(pm.training_material_id))
         : masterMaterials.value.find(m => m.code === pm.material_code || m.name?.toLowerCase() === (pm.material_name || '').toLowerCase())
+      const modulePath = pm.location_or_url || ''
+      const hasModule = Boolean(modulePath && (String(modulePath).includes('attachments') || String(modulePath).startsWith('http')))
       return {
         session_number: idx + 1,
-        training_material_id: pm.training_material_id || matchedMat?.id || null,
-        material_code: pm.material_code || matchedMat?.code || '',
+        training_material_id: pm.training_material_id || matchedMat?.id || '',
+        material_code: pm.material_code || matchedMat?.code || `MAT-${String(idx + 1).padStart(3, '0')}`,
         topic: pm.material_name || matchedMat?.name || `Materi ${idx + 1}`,
         day: Math.max(1, parseInt(pm.day ?? 1, 10) || 1),
         session_date: form.value.start_date || new Date().toISOString().substring(0, 10),
         duration_hours: 2,
         trainer_name: pm.trainer_name || matchedMat?.default_facilitator || matchedMat?.facilitators?.[0]?.name || prog.facilitator || form.value.trainer_name || '',
-        material_file_name: '',
-        material_file_path: ''
+        material_file_name: pm.material_file_name || (hasModule ? String(modulePath).split('/').pop() : ''),
+        material_file_path: hasModule ? modulePath : ''
       }
     })
   } else {
     form.value.sessions = []
   }
+}
+
+function mapApiSessionsToForm(c) {
+  if (c?.sessions && c.sessions.length > 0) {
+    const progMats = Array.isArray(c.program?.materials) ? c.program.materials : []
+    return c.sessions.map((s, idx) => {
+      const matchedMat = s.training_material_id
+        ? masterMaterials.value.find(m => Number(m.id) === Number(s.training_material_id))
+        : masterMaterials.value.find(m => m.name?.toLowerCase() === (s.topic || s.session_name || '').toLowerCase())
+      const matchedProgMat = progMats.find((pm, pIdx) =>
+        (pm.training_material_id && s.training_material_id && Number(pm.training_material_id) === Number(s.training_material_id)) ||
+        (pm.material_code && s.material_code && pm.material_code.toLowerCase() === s.material_code.toLowerCase()) ||
+        (pm.material_name && s.topic && pm.material_name.toLowerCase() === s.topic.toLowerCase()) ||
+        pIdx === idx
+      )
+      const modLoc = (s.location_or_url && (String(s.location_or_url).includes('attachments') || String(s.location_or_url).startsWith('http')))
+        ? s.location_or_url
+        : (matchedProgMat?.location_or_url || '')
+      return {
+        id: s.id,
+        session_number: s.session_number || idx + 1,
+        training_material_id: matchedMat?.id || s.training_material_id || '',
+        material_code: s.material_code || matchedProgMat?.material_code || matchedMat?.code || `MAT-${String(idx + 1).padStart(3, '0')}`,
+        topic: s.topic || s.session_name || matchedMat?.name || `Materi ${idx + 1}`,
+        day: Math.max(1, parseInt(s.day ?? matchedProgMat?.day ?? 1, 10) || 1),
+        session_date: s.session_date ? s.session_date.substring(0, 10) : (c.start_date ? c.start_date.substring(0, 10) : ''),
+        duration_hours: Number(s.duration_hours || 2),
+        trainer_name: s.trainer_name || matchedProgMat?.trainer_name || c.trainer_name || '',
+        material_file_name: s.material_file_name || matchedProgMat?.material_file_name || (modLoc ? String(modLoc).split('/').pop() : ''),
+        material_file_path: modLoc
+      }
+    })
+  }
+  return []
 }
 
 // Add Document (ss2: Add Document [+])
@@ -536,7 +632,9 @@ function addMaterialRow() {
   form.value.sessions.push({
     session_number: nextNum,
     training_material_id: firstMat?.id || '',
+    material_code: firstMat?.code || `MAT-${String(nextNum).padStart(3, '0')}`,
     topic: firstMat?.name || '',
+    day: 1,
     session_date: form.value.start_date || new Date().toISOString().substring(0, 10),
     duration_hours: 2,
     trainer_name: firstMat?.default_facilitator || firstMat?.facilitators?.[0]?.name || form.value.trainer_name || '',
@@ -552,9 +650,21 @@ function removeMaterialRow(idx) {
   })
 }
 
-// Mock/Upload file for Training Material
+async function handleAttachmentDownload(filePath, fileName) {
+  if (!filePath) return
+  try {
+    await downloadClassAttachment(filePath, fileName)
+  } catch (err) {
+    feedback.value = {
+      type: 'error',
+      message: err.response?.data?.message || l('Failed to download attachment file.', 'Gagal mengunduh file lampiran.')
+    }
+  }
+}
+
+// Upload file for Training Material
 async function handleMaterialFileUpload(e, session) {
-  const file = e.target.files[0]
+  const file = e.target.files?.[0]
   if (!file) return
   try {
     const formData = new FormData()
@@ -566,14 +676,18 @@ async function handleMaterialFileUpload(e, session) {
     session.material_file_name = data.file_name
     session.material_file_path = data.file_path
   } catch (err) {
-    // Fallback: save client-side file name
-    session.material_file_name = file.name
+    feedback.value = {
+      type: 'error',
+      message: err.response?.data?.message || l('Failed to upload module file.', 'Gagal mengunggah berkas modul.')
+    }
+  } finally {
+    if (e.target) e.target.value = ''
   }
 }
 
-// Mock/Upload file for Document
+// Upload file for Document
 async function handleDocumentFileUpload(e, doc) {
-  const file = e.target.files[0]
+  const file = e.target.files?.[0]
   if (!file) return
   try {
     const formData = new FormData()
@@ -586,8 +700,12 @@ async function handleDocumentFileUpload(e, doc) {
     doc.file_path = data.file_path
     doc.file_size = data.file_size
   } catch (err) {
-    doc.file_name = file.name
-    doc.file_size = file.size
+    feedback.value = {
+      type: 'error',
+      message: err.response?.data?.message || l('Failed to upload document file.', 'Gagal mengunggah berkas dokumen.')
+    }
+  } finally {
+    if (e.target) e.target.value = ''
   }
 }
 
@@ -918,11 +1036,20 @@ const filteredMasterPegawai = computed(() => {
   return list
 })
 
+function getOtherBatchForPegawai(k) {
+  const hit = otherBatchEnrollments.value.find(e =>
+    (e.nik && k.nik && e.nik.toLowerCase() === k.nik.toLowerCase()) ||
+    (e.participant_name && k.nama && e.participant_name.toLowerCase() === k.nama.toLowerCase())
+  )
+  return hit ? (hit.batch_name || hit.class_code || l('Other Batch', 'Kelas Lain')) : null
+}
+
 function isPegawaiEnrolled(k) {
-  return form.value.enrolled_participants.some(p =>
+  const inCurrent = form.value.enrolled_participants.some(p =>
     (p.nik && k.nik && p.nik.toLowerCase() === k.nik.toLowerCase()) ||
     (p.name && k.nama && p.name.toLowerCase() === k.nama.toLowerCase())
   )
+  return Boolean(inCurrent || getOtherBatchForPegawai(k))
 }
 
 function toggleSelectPegawai(k) {
@@ -1036,6 +1163,9 @@ async function loadData() {
     if (isEditMode.value && resClassDetail?.data) {
       const { data } = resClassDetail
       const c = data.class
+      loadedClassDetail.value = c
+      loadedClassStats.value = data.stats || {}
+      otherBatchEnrollments.value = data.other_batch_enrollments || []
       loadedClassStatus.value = c.dual_control_status || 'APPROVED'
       form.value.tna_id = c.tna_proposal_id || c.program?.tna_proposal_id || null
       form.value.program_id = c.program_id
@@ -1056,31 +1186,9 @@ async function loadData() {
       form.value.description = c.description || ''
       form.value.notes = c.notes || ''
 
-      // Training Materials (carry day & material_code from Program / saved session)
+      // Training Materials (carry day, material_code, facilitator, and uploaded module)
       if (c.sessions && c.sessions.length > 0) {
-        const progMats = Array.isArray(c.program?.materials) ? c.program.materials : []
-        form.value.sessions = c.sessions.map((s, idx) => {
-          const matchedMat = s.training_material_id
-            ? masterMaterials.value.find(m => Number(m.id) === Number(s.training_material_id))
-            : masterMaterials.value.find(m => m.name?.toLowerCase() === (s.topic || s.session_name || '').toLowerCase())
-          const matchedProgMat = progMats.find((pm, pIdx) =>
-            (pm.training_material_id && s.training_material_id && Number(pm.training_material_id) === Number(s.training_material_id)) ||
-            (pm.material_name && s.topic && pm.material_name.toLowerCase() === s.topic.toLowerCase()) ||
-            pIdx === idx
-          )
-          return {
-            session_number: s.session_number || idx + 1,
-            training_material_id: matchedMat?.id || s.training_material_id || '',
-            material_code: matchedProgMat?.material_code || matchedMat?.code || '',
-            topic: s.topic || s.session_name || matchedMat?.name || `Materi ${idx + 1}`,
-            day: Math.max(1, parseInt(s.day ?? matchedProgMat?.day ?? 1, 10) || 1),
-            session_date: s.session_date ? s.session_date.substring(0, 10) : (c.start_date ? c.start_date.substring(0, 10) : ''),
-            duration_hours: s.duration_hours || 2,
-            trainer_name: s.trainer_name || matchedProgMat?.trainer_name || c.trainer_name,
-            material_file_name: s.location_or_url?.includes('attachments') ? s.location_or_url.split('/').pop() : '',
-            material_file_path: s.location_or_url || ''
-          }
-        })
+        form.value.sessions = mapApiSessionsToForm(c)
       } else if (c.program) {
         populateMaterialsFromProgram(c.program)
       } else {
@@ -1103,6 +1211,15 @@ async function loadData() {
           if (form.value.documentation_photos[idx]) {
             form.value.documentation_photos[idx].file_name = cp.file_name || ''
             form.value.documentation_photos[idx].file_path = cp.file_path || ''
+            if (cp.file_path && !form.value.documentation_photos[idx].preview_url) {
+              fetchClassAttachmentBlobUrl(cp.file_path)
+                .then(url => {
+                  if (form.value.documentation_photos[idx]) {
+                    form.value.documentation_photos[idx].preview_url = url
+                  }
+                })
+                .catch(() => {})
+            }
           }
         })
       }
@@ -1115,6 +1232,7 @@ async function loadData() {
       // Enrollments
       if (c.enrollments && c.enrollments.length > 0) {
         form.value.enrolled_participants = c.enrollments.map(e => ({
+          id: e.id,
           user_id: e.user_id,
           nik: e.nik,
           name: e.participant_name || e.user?.name || 'Peserta',
@@ -1167,6 +1285,33 @@ onMounted(() => {
 })
 
 // Submit Form
+async function reloadLoadedClassDetail() {
+  if (!isEditMode.value || !props.editClassId) return
+  try {
+    const { data } = await apiClient.get(`/classes/${props.editClassId}`)
+    const c = data.class
+    loadedClassDetail.value = c
+    loadedClassStats.value = data.stats || {}
+    otherBatchEnrollments.value = data.other_batch_enrollments || []
+    if (c?.sessions) {
+      form.value.sessions = mapApiSessionsToForm(c)
+    }
+    if (c?.enrollments) {
+      form.value.enrolled_participants = c.enrollments.map(e => ({
+        id: e.id,
+        user_id: e.user_id,
+        nik: e.nik,
+        name: e.participant_name || e.user?.name || 'Peserta',
+        department: e.department,
+        branch: e.branch,
+        position: e.position
+      }))
+    }
+  } catch (err) {
+    console.error('Failed to reload class detail:', err)
+  }
+}
+
 async function submitForm() {
   if (!form.value.program_id) {
     activeTab.value = 'overview'
@@ -1189,6 +1334,12 @@ async function submitForm() {
   if (!form.value.start_date || !form.value.end_date) {
     activeTab.value = 'overview'
     feedback.value = { type: 'error', message: l('Class start date and end date are required.', 'Tanggal mulai dan selesai kelas wajib diisi.') }
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+    return
+  }
+  if (datePeriodViolation.value) {
+    activeTab.value = 'overview'
+    feedback.value = { type: 'error', message: l(datePeriodViolation.value.en, datePeriodViolation.value.id) }
     window.scrollTo({ top: 0, behavior: 'smooth' })
     return
   }
@@ -1245,15 +1396,18 @@ async function submitForm() {
       notes: form.value.notes,
       auto_approve: true,
       sessions: form.value.sessions.map((s, idx) => ({
+        id: s.id || undefined,
         session_number: idx + 1,
         training_material_id: s.training_material_id || null,
+        material_code: s.material_code || `MAT-${String(idx + 1).padStart(3, '0')}`,
         session_name: s.topic || `Materi ${idx + 1}`,
         session_date: s.session_date || form.value.start_date,
         topic: s.topic,
-        day: s.day || 1,
-        duration_hours: s.duration_hours || 2,
+        day: Math.max(1, parseInt(s.day ?? 1, 10) || 1),
+        duration_hours: Number(s.duration_hours || 2),
         trainer_name: s.trainer_name || form.value.trainer_name,
-        location_or_url: s.material_file_path || undefined
+        location_or_url: s.material_file_path || null,
+        material_file_name: s.material_file_name || null
       })),
       documents: form.value.documents,
       documentation_photos: form.value.documentation_photos.map(p => ({
@@ -1268,6 +1422,7 @@ async function submitForm() {
 
     if (isEditMode.value) {
       await apiClient.put(`/classes/${props.editClassId}`, payload)
+      await reloadLoadedClassDetail()
       feedback.value = { type: 'success', message: l('Class batch data has been saved.', 'Data kelas berhasil disimpan.') }
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } else {
@@ -1420,6 +1575,20 @@ async function submitForm() {
           <span>{{ $l('Participant Roster', 'Daftar Peserta') }}</span>
           <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="activeTab === 'roster' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'">
             {{ form.enrolled_participants.length }}
+          </span>
+        </button>
+
+        <button
+          v-if="isEditMode"
+          type="button"
+          @click="activeTab = 'attendance'"
+          class="px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 shrink-0 cursor-pointer"
+          :class="activeTab === 'attendance' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'"
+        >
+          <Clock class="w-3.5 h-3.5" />
+          <span>{{ $l('Attendance (Absen)', 'Absen / Presensi') }}</span>
+          <span class="px-1.5 py-0.2 rounded-full text-[10px]" :class="activeTab === 'attendance' ? 'bg-white/20 text-white' : 'bg-gray-200 text-gray-700'">
+            {{ loadedClassDetail?.enrollments?.length ?? form.enrolled_participants.length }}
           </span>
         </button>
       </div>
@@ -1613,10 +1782,13 @@ async function submitForm() {
             </label>
             <input
               v-model="form.start_date"
+              :min="programPeriodStart || undefined"
+              :max="programPeriodEnd || undefined"
               @change="onDatesChanged"
               type="date"
               required
-              class="w-full bg-white text-xs font-mono text-gray-900 rounded-xl px-3.5 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none transition shadow-2xs"
+              class="w-full bg-white text-xs font-mono rounded-xl px-3.5 py-2.5 border focus:border-[#0067AC] focus:outline-none transition shadow-2xs"
+              :class="datePeriodViolation ? 'border-rose-500 bg-rose-50/40 text-rose-900' : 'border-gray-300 text-gray-900'"
             />
           </div>
 
@@ -1627,11 +1799,29 @@ async function submitForm() {
             </label>
             <input
               v-model="form.end_date"
+              :min="form.start_date || programPeriodStart || undefined"
+              :max="programPeriodEnd || undefined"
               @change="onDatesChanged"
               type="date"
               required
-              class="w-full bg-white text-xs font-mono text-gray-900 rounded-xl px-3.5 py-2.5 border border-gray-300 focus:border-[#0067AC] focus:outline-none transition shadow-2xs"
+              class="w-full bg-white text-xs font-mono rounded-xl px-3.5 py-2.5 border focus:border-[#0067AC] focus:outline-none transition shadow-2xs"
+              :class="datePeriodViolation ? 'border-rose-500 bg-rose-50/40 text-rose-900' : 'border-gray-300 text-gray-900'"
             />
+          </div>
+
+          <div
+            v-if="programPeriodStart || programPeriodEnd || datePeriodViolation"
+            class="md:col-span-2 lg:col-span-3 rounded-2xl px-3.5 py-2.5 border text-[11px] flex items-center gap-2"
+            :class="datePeriodViolation ? 'bg-rose-50 border-rose-300 text-rose-800 font-bold' : 'bg-[#EBF4FC]/70 border-blue-200/80 text-[#002855] font-semibold'"
+          >
+            <AlertCircle class="w-4 h-4 shrink-0" :class="datePeriodViolation ? 'text-rose-600' : 'text-[#0067AC]'" />
+            <span v-if="datePeriodViolation">{{ $l(datePeriodViolation.en, datePeriodViolation.id) }}</span>
+            <span v-else>
+              {{ $l(
+                `Allowed Program Date Period: ${programPeriodStart || '...'} to ${programPeriodEnd || '...'}`,
+                `Batas Date Period Program: ${programPeriodStart || '...'} s.d. ${programPeriodEnd || '...'}`
+              ) }}
+            </span>
           </div>
 
           <!-- Daily Schedule -->
@@ -1781,35 +1971,47 @@ async function submitForm() {
               <h3 class="text-sm font-extrabold text-gray-900">{{ $l('Training Materials', 'Materi Pelatihan') }}</h3>
               <p class="text-[11px] text-gray-500">
                 {{ isOpenForAllClass
-                  ? $l('Open for All program — materials are configured once at the Program menu and synced automatically to this single class.', 'Program Open for All — materi cukup diatur sekali di menu Program dan disinkronkan otomatis ke kelas tunggal ini.')
-                  : $l('Auto-filled from selected Program (Materials & Day are read-only; Facilitator is editable and syncs back to Program)', 'Terisi otomatis dari Program (Materi & Hari bersifat read-only; Fasilitator dapat diubah & otomatis tersinkron ke Program)')
+                  ? $l('Open for All program — materials are customizable independently per class (date, hours, facilitator, and module).', 'Program Open for All — materi dapat dibedakan dan dikustomisasi mandiri per kelas (tanggal, jam, fasilitator, dan modul).')
+                  : $l('Material, Day, Facilitator, and Module uploads sync two-way with parent Program & all batches (each batch keeps its own Date & Hours).', 'Materi, Hari, Fasilitator & unggah Modul tersinkron otomatis ke Program & semua batch lain (Tanggal & Jam tetap per batch).')
                 }}
               </p>
             </div>
           </div>
 
-          <span class="px-3 py-1.5 rounded-full bg-blue-50 text-[#0067AC] text-[11px] font-bold border border-blue-100">
-            {{ form.sessions.length }} {{ $l('Materials from Program', 'Materi dari Program') }}
-          </span>
+          <div class="flex items-center gap-2">
+            <span class="px-3 py-1.5 rounded-full bg-blue-50 text-[#0067AC] text-[11px] font-bold border border-blue-100">
+              {{ form.sessions.length }} {{ $l('Materials', 'Materi') }}
+            </span>
+            <button
+              type="button"
+              @click="addMaterialRow"
+              class="px-3.5 py-1.5 bg-[#0067AC] hover:bg-[#00558F] text-white rounded-xl text-xs font-bold shadow-xs transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <Plus class="w-3.5 h-3.5" />
+              <span>{{ $l('Add Material', 'Tambah Materi') }}</span>
+            </button>
+          </div>
         </div>
 
         <div class="overflow-x-auto lg:overflow-visible rounded-2xl border border-gray-100">
-          <table class="w-full table-fixed text-left border-collapse text-xs">
+          <table class="w-full text-left border-collapse text-xs">
             <thead>
               <tr class="bg-gray-50 text-[11px] font-extrabold text-gray-600 uppercase tracking-wider border-b border-gray-200">
                 <th class="py-3 px-2 w-10 text-center">No</th>
-                <th class="py-3 px-2.5 w-[31%]">{{ $l('Material (Read-Only)', 'Materi (Topik)') }}</th>
+                <th class="py-3 px-2 w-28">{{ $l('Code', 'Kode') }}</th>
+                <th class="py-3 px-2.5 min-w-[200px]">{{ $l('Material (Topic)', 'Materi (Topik)') }}</th>
                 <th class="py-3 px-2 w-20 text-center">{{ $l('Day', 'Hari') }}</th>
                 <th class="py-3 px-2.5 w-36">{{ $l('Date', 'Tanggal') }}</th>
                 <th class="py-3 px-2 w-16 text-center">{{ $l('Hours', 'Jam') }}</th>
-                <th class="py-3 px-2.5 w-[24%]">{{ $l('Facilitator', 'Fasilitator') }}</th>
-                <th class="py-3 px-2.5 w-36">{{ $l('Module', 'Modul') }}</th>
+                <th class="py-3 px-2.5 min-w-[180px]">{{ $l('Facilitator', 'Fasilitator') }}</th>
+                <th class="py-3 px-2.5 w-52">{{ $l('Module', 'Modul') }}</th>
+                <th class="py-3 px-2 w-12 text-center">{{ $l('Act', 'Aksi') }}</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
               <tr v-if="form.sessions.length === 0">
-                <td colspan="7" class="py-8 text-center text-gray-400 font-semibold">
-                  {{ $l('No materials configured in the selected Program yet. Please add materials in the Program menu first.', 'Belum ada materi pada Program yang dipilih. Silakan isi materi di menu Program terlebih dahulu.') }}
+                <td colspan="9" class="py-8 text-center text-gray-400 font-semibold">
+                  {{ $l('No materials added yet. Click "Add Material" above or add in the Program menu.', 'Belum ada materi. Klik "Tambah Materi" di atas atau tambahkan di menu Program.') }}
                 </td>
               </tr>
               <tr
@@ -1821,16 +2023,39 @@ async function submitForm() {
                   {{ idx + 1 }}
                 </td>
 
+                <td class="py-2.5 px-2">
+                  <input
+                    v-model="item.material_code"
+                    type="text"
+                    :placeholder="`MAT-${String(idx + 1).padStart(3, '0')}`"
+                    class="w-full bg-white rounded-xl px-2.5 py-1.5 border border-gray-300 font-mono font-bold text-[#0067AC] text-[11px] focus:border-[#0067AC] focus:outline-none"
+                  />
+                </td>
+
                 <td class="py-2.5 px-2.5">
-                  <div class="w-full bg-gray-50 rounded-xl px-3 py-2 border border-gray-200 text-xs font-semibold text-gray-800 select-none">
-                    <span>{{ item.topic }}</span>
-                  </div>
+                  <AppSearchableSelect
+                    :model-value="item.training_material_id ? item.training_material_id : (item.topic || '')"
+                    :options="materialOptions"
+                    allow-custom
+                    :custom-action-label="$l('Use material title', 'Gunakan nama materi')"
+                    :placeholder="$l('-- Select or Type Material --', '-- Pilih atau Ketik Materi --')"
+                    :search-placeholder="$l('Search or type material title...', 'Cari atau ketik judul materi...')"
+                    input-class="bg-white border-gray-300 text-xs font-semibold text-gray-900 py-1.5"
+                    @update:model-value="onMaterialSelected(item, $event)"
+                  />
                 </td>
 
                 <td class="py-2.5 px-2 text-center">
-                  <span class="inline-flex items-center justify-center px-2.5 py-1 rounded-xl bg-gray-100 border border-gray-200 font-mono font-bold text-gray-700 text-[11px]">
-                    {{ $l(`Day ${item.day || 1}`, `Hari ${item.day || 1}`) }}
-                  </span>
+                  <input
+                    v-model.number="item.day"
+                    type="number"
+                    step="1"
+                    min="1"
+                    inputmode="numeric"
+                    @keydown="sanitizeDayKeydown"
+                    @blur="normalizeDayValue(item)"
+                    class="w-16 bg-white rounded-xl px-2 py-1.5 border border-gray-300 text-center font-mono font-bold text-gray-900 focus:border-[#0067AC] focus:outline-none"
+                  />
                 </td>
 
                 <td class="py-2.5 px-2.5">
@@ -1845,7 +2070,8 @@ async function submitForm() {
                   <input
                     v-model.number="item.duration_hours"
                     type="number"
-                    min="1"
+                    min="0.5"
+                    step="0.5"
                     max="24"
                     class="w-14 bg-white rounded-xl px-2 py-1.5 border border-gray-300 text-center font-semibold text-gray-900 focus:border-[#0067AC] focus:outline-none"
                   />
@@ -1855,6 +2081,8 @@ async function submitForm() {
                   <AppSearchableSelect
                     v-model="item.trainer_name"
                     :options="facilitatorOptions"
+                    allow-custom
+                    :custom-action-label="$l('Use facilitator name', 'Gunakan nama fasilitator')"
                     :placeholder="$l('-- Select Facilitator --', '-- Pilih Fasilitator --')"
                     :search-placeholder="$l('Search facilitator...', 'Cari fasilitator...')"
                     input-class="bg-white border-gray-300 text-xs font-semibold text-gray-900 py-1.5"
@@ -1862,7 +2090,7 @@ async function submitForm() {
                 </td>
 
                 <td class="py-2.5 px-2.5">
-                  <div class="flex items-center gap-1.5">
+                  <div class="flex items-center gap-1.5 flex-wrap">
                     <label class="px-2.5 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#0067AC] rounded-lg text-[11px] font-bold cursor-pointer transition shrink-0 flex items-center gap-1 border border-blue-200">
                       <Upload class="w-3 h-3" />
                       <span>{{ $l('Upload', 'Unggah') }}</span>
@@ -1872,13 +2100,42 @@ async function submitForm() {
                         @change="handleMaterialFileUpload($event, item)"
                       />
                     </label>
+                    <button
+                      v-if="item.material_file_path && (String(item.material_file_path).includes('attachments') || String(item.material_file_path).startsWith('http'))"
+                      type="button"
+                      @click="handleAttachmentDownload(item.material_file_path, item.material_file_name)"
+                      class="px-2 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-[11px] font-bold cursor-pointer transition shrink-0 flex items-center gap-1 border border-emerald-200"
+                      :title="$l('Download Module File', 'Unduh Berkas Modul')"
+                    >
+                      <Download class="w-3 h-3" />
+                    </button>
+                    <button
+                      v-if="item.material_file_path"
+                      type="button"
+                      @click="clearMaterialFile(item)"
+                      class="p-1 text-gray-400 hover:text-rose-600 rounded transition cursor-pointer shrink-0"
+                      :title="$l('Remove Module File', 'Hapus Berkas Modul')"
+                    >
+                      <X class="w-3 h-3" />
+                    </button>
                     <span
-                      class="text-[11px] truncate max-w-[52px] text-gray-600 font-medium"
+                      class="text-[11px] truncate max-w-[100px] text-gray-600 font-medium"
                       :title="item.material_file_name || $l('No module file yet', 'Belum ada berkas modul')"
                     >
-                      {{ item.material_file_name || $l('PDF', 'PDF') }}
+                      {{ item.material_file_name || '-' }}
                     </span>
                   </div>
+                </td>
+
+                <td class="py-2.5 px-2 text-center">
+                  <button
+                    type="button"
+                    @click="removeMaterialRow(idx)"
+                    class="p-1.5 text-gray-400 hover:text-rose-600 rounded-lg transition cursor-pointer"
+                    :title="$l('Delete Material', 'Hapus Materi')"
+                  >
+                    <Trash2 class="w-4 h-4" />
+                  </button>
                 </td>
               </tr>
             </tbody>
@@ -1951,9 +2208,9 @@ async function submitForm() {
                   />
                 </td>
 
-                <!-- Action Browse/Upload -->
+                <!-- Action Browse/Upload & Download -->
                 <td class="py-3 px-4">
-                  <div class="flex items-center gap-2">
+                  <div class="flex items-center gap-2 flex-wrap">
                     <label class="px-3 py-1.5 bg-blue-50 hover:bg-blue-100 text-[#0067AC] rounded-lg text-[11px] font-bold cursor-pointer transition shrink-0 flex items-center gap-1 border border-blue-200">
                       <Upload class="w-3 h-3" />
                       <span>{{ $l('Browse / Replace', 'Pilih / Ganti') }}</span>
@@ -1963,8 +2220,18 @@ async function submitForm() {
                         @change="handleDocumentFileUpload($event, doc)"
                       />
                     </label>
+                    <button
+                      v-if="doc.file_path"
+                      type="button"
+                      @click="handleAttachmentDownload(doc.file_path, doc.file_name)"
+                      class="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-[11px] font-bold cursor-pointer transition shrink-0 flex items-center gap-1 border border-emerald-200"
+                      :title="$l('Download Document', 'Unduh Dokumen')"
+                    >
+                      <Download class="w-3 h-3" />
+                      <span>{{ $l('Download', 'Unduh') }}</span>
+                    </button>
                     <span
-                      class="text-[11px] truncate text-gray-600 font-semibold"
+                      class="text-[11px] truncate max-w-[140px] text-gray-600 font-semibold"
                       :title="doc.file_name || $l('No file selected yet', 'Belum ada berkas terpilih')"
                     >
                       {{ doc.file_name || $l('No file uploaded yet', 'Belum ada berkas diunggah') }}
@@ -2032,7 +2299,7 @@ async function submitForm() {
               </div>
             </div>
 
-            <!-- Upload / Clear Buttons -->
+            <!-- Upload / Download / Clear Buttons -->
             <div class="flex items-center gap-1 w-full justify-center">
               <label class="px-2 py-1 bg-white hover:bg-gray-100 border border-gray-300 rounded-lg text-[10px] font-bold text-gray-700 cursor-pointer shadow-2xs transition flex items-center gap-1">
                 <Upload class="w-2.5 h-2.5" />
@@ -2044,6 +2311,15 @@ async function submitForm() {
                   @change="handlePhotoUpload($event, photo)"
                 />
               </label>
+              <button
+                v-if="photo.file_path"
+                type="button"
+                @click="handleAttachmentDownload(photo.file_path, photo.file_name)"
+                class="p-1 text-emerald-700 hover:bg-emerald-100 rounded-lg cursor-pointer"
+                :title="$l('Download Photo', 'Unduh Foto')"
+              >
+                <Download class="w-3 h-3" />
+              </button>
               <button
                 v-if="photo.file_name || photo.preview_url"
                 type="button"
@@ -2277,7 +2553,7 @@ async function submitForm() {
       <!-- ========================================== -->
       <!-- BOTTOM ACTIONS: SUBMIT & CANCEL            -->
       <!-- ========================================== -->
-      <div class="flex items-center justify-end gap-3 pt-4 border-t border-gray-200">
+      <div v-if="activeTab !== 'attendance'" class="flex items-center justify-end gap-3 pt-4 border-t border-gray-200">
         <button
           type="button"
           @click="emit('back')"
@@ -2296,6 +2572,19 @@ async function submitForm() {
       </div>
 
     </form>
+
+    <!-- ========================================== -->
+    <!-- TAB 6: ATTENDANCE (ABSENSI + EXCEL + MOVE) -->
+    <!-- ========================================== -->
+    <div v-if="isEditMode && activeTab === 'attendance'">
+      <ClassAttendanceTab
+        :class-id="props.editClassId"
+        :training-class="loadedClassDetail"
+        :other-batch-enrollments="otherBatchEnrollments"
+        :class-stats="loadedClassStats"
+        @refresh-class="reloadLoadedClassDetail"
+      />
+    </div>
     </template>
 
     <!-- Modal Pilih dari Master Pegawai -->
@@ -2405,7 +2694,7 @@ async function submitForm() {
                     v-if="isPegawaiEnrolled(k)"
                     class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-gray-100 text-gray-600 border border-gray-200"
                   >
-                    {{ $l('Enrolled', 'Terdaftar') }}
+                    {{ getOtherBatchForPegawai(k) ? `${$l('In:', 'Di:')} ${getOtherBatchForPegawai(k)}` : $l('Enrolled', 'Terdaftar') }}
                   </span>
                   <span
                     v-else
