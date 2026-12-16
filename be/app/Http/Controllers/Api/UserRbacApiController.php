@@ -37,9 +37,19 @@ class UserRbacApiController extends Controller
                 'description' => 'Training Needs Analysis dan pagu anggaran tahunan',
                 'permissions' => [
                     ['key' => 'tna/view', 'name' => 'Lihat Daftar TNA', 'desc' => 'Melihat daftar usulan TNA tahunan unit kerja'],
+                    ['key' => 'tna/monitoring', 'name' => 'Monitoring TNA (Full Inheritance)', 'desc' => 'Monitoring 1 TNA sampai program, kelas, evaluasi & sertifikat'],
                     ['key' => 'tna/create', 'name' => 'Ajukan Usulan TNA', 'desc' => 'Input kebutuhan diklat dan estimasi biaya unit'],
                     ['key' => 'tna/review', 'name' => 'Review & Validasi HCBP', 'desc' => 'Validasi dan kurasi kebutuhan diklat oleh HCBP'],
                     ['key' => 'tna/approve', 'name' => 'Approval Pagu Anggaran (Checker)', 'desc' => 'Otorisasi akhir alokasi anggaran pelatihan'],
+                ],
+            ],
+            [
+                'code' => 'competency',
+                'name' => 'Kompetensi & Kamus Jabatan',
+                'description' => 'Dashboard gap kompetensi, kamus jabatan, dan histori bobot karyawan',
+                'permissions' => [
+                    ['key' => 'competency/view', 'name' => 'Lihat Kompetensi & Agregasi', 'desc' => 'Mengakses dashboard & progres kompetensi karyawan'],
+                    ['key' => 'competency/manage', 'name' => 'Kelola Kamus & Master Kompetensi', 'desc' => 'Mengatur standar jabatan, master kompetensi & sinkronisasi'],
                 ],
             ],
             [
@@ -95,6 +105,8 @@ class UserRbacApiController extends Controller
                     ['key' => 'task/submit', 'name' => 'Upload Tugas (Peserta)', 'desc' => 'Mengunggah laporan atau tugas akhir diklat'],
                     ['key' => 'task/review', 'name' => 'Review Tugas PIC/Spv', 'desc' => 'Memeriksa berkas tugas yang diunggah'],
                     ['key' => 'task/grade', 'name' => 'Beri Nilai & Approval Akhir', 'desc' => 'Approval tugas oleh Manager / Kadiv'],
+                    ['key' => 'memo/view', 'name' => 'Lihat Memo Kedinasan', 'desc' => 'Melihat daftar memo internal & eksternal'],
+                    ['key' => 'memo/manage', 'name' => 'Kelola Memo Kedinasan', 'desc' => 'Membuat, mengubah, dan menerbitkan surat memo'],
                 ],
             ],
             [
@@ -188,18 +200,34 @@ class UserRbacApiController extends Controller
             'username' => 'nullable|string|max:100|unique:users,email',
             'email' => 'required|email|max:100|unique:users,email',
             'password' => 'required|string|min:6',
-            'level_id' => 'required|exists:user_level,level_id',
+            'level_id' => 'nullable|exists:user_level,level_id',
             'karyawan_id' => 'nullable|exists:karyawan,karyawan_id',
             'department' => 'nullable|string|max:100',
             'branch' => 'nullable|string|max:100',
             'phone' => 'nullable|string|max:50',
+            'can_access_employee_portal' => 'nullable|boolean',
+            'can_access_superapp' => 'nullable|boolean',
         ]);
 
-        $level = UserLevel::findOrFail($validated['level_id']);
+        $canEmployee = array_key_exists('can_access_employee_portal', $validated) ? (bool) $validated['can_access_employee_portal'] : true;
+        $canSuperapp = array_key_exists('can_access_superapp', $validated) ? (bool) $validated['can_access_superapp'] : false;
+
+        $level = ! empty($validated['level_id'])
+            ? UserLevel::find($validated['level_id'])
+            : UserLevel::where('level', 'Employee / Participant')->first();
         $username = $validated['username'] ?? explode('@', $validated['email'])[0];
         $hashedPassword = Hash::make($validated['password']);
 
         $karyawanId = $validated['karyawan_id'] ?? null;
+        if (empty($karyawanId)) {
+            $matchedKaryawan = Karyawan::where('email', $validated['email'])
+                ->orWhereRaw('LOWER(TRIM(nama)) = LOWER(TRIM(?))', [$validated['name']])
+                ->when($request->filled('nik'), fn ($q) => $q->orWhere('nik', $request->nik))
+                ->first();
+            if ($matchedKaryawan) {
+                $karyawanId = $matchedKaryawan->karyawan_id;
+            }
+        }
         $nik = $request->nik ?? ($karyawanId ? Karyawan::find($karyawanId)?->nik : null) ?? ('BWS-'.rand(1000, 9999));
 
         // 1. Simpan di tabel users (Laravel standard)
@@ -208,39 +236,47 @@ class UserRbacApiController extends Controller
             'name' => $validated['name'],
             'email' => $validated['email'],
             'password' => $hashedPassword,
-            'role_name' => $level->level,
-            'level_id' => $level->level_id,
+            'role_name' => $level?->level ?? 'Employee / Participant',
+            'level_id' => $level?->level_id,
             'karyawan_id' => $karyawanId,
             'department' => $validated['department'] ?? 'Head Office Sudirman',
             'branch' => $validated['branch'] ?? 'Kantor Pusat Sudirman',
             'phone' => $validated['phone'] ?? '+62 811-0000-000',
             'is_active' => true,
+            'can_access_employee_portal' => $canEmployee,
+            'can_access_superapp' => $canSuperapp,
         ]);
 
         // 2. Simpan di tabel "user" (LDMS schema compatibility)
-        DB::table('user')->insert([
-            'username' => $username,
-            'password' => $hashedPassword,
-            'nama' => $validated['name'],
-            'telpon' => $validated['phone'] ?? null,
-            'email' => $validated['email'],
-            'level_id' => $level->level_id,
-            'karyawan_id' => $validated['karyawan_id'] ?? null,
-            'is_active' => true,
-            'created_at' => now(),
-            'updated_at' => now(),
-        ]);
+        if ($level?->level_id) {
+            DB::table('user')->insert([
+                'username' => $username,
+                'password' => $hashedPassword,
+                'nama' => $validated['name'],
+                'telpon' => $validated['phone'] ?? null,
+                'email' => $validated['email'],
+                'level_id' => $level->level_id,
+                'karyawan_id' => $validated['karyawan_id'] ?? null,
+                'is_active' => true,
+                'can_access_employee_portal' => $canEmployee,
+                'can_access_superapp' => $canSuperapp,
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        }
 
         AuditLog::record('CREATE_USER', $user, null, [
             'name' => $user->name,
             'email' => $user->email,
             'nik' => $user->nik,
-            'level' => $level->level,
+            'level' => $user->role_name,
             'department' => $user->department,
+            'can_access_employee_portal' => $canEmployee,
+            'can_access_superapp' => $canSuperapp,
         ]);
 
         return response()->json([
-            'message' => "Pengguna {$user->name} ({$level->level}) berhasil didaftarkan.",
+            'message' => "Pengguna {$user->name} ({$user->role_name}) berhasil didaftarkan.",
             'user' => $user->load(['level', 'karyawan']),
         ], 201);
     }
@@ -252,16 +288,18 @@ class UserRbacApiController extends Controller
     public function updateUser(Request $request, int $id): JsonResponse
     {
         $user = User::findOrFail($id);
-        $oldUser = $user->only(['name', 'level_id', 'role_name', 'karyawan_id', 'department', 'branch', 'phone', 'is_active']);
+        $oldUser = $user->only(['name', 'level_id', 'role_name', 'karyawan_id', 'department', 'branch', 'phone', 'is_active', 'can_access_employee_portal', 'can_access_superapp']);
 
         $rules = [
             'name' => 'required|string|max:150',
-            'level_id' => 'required|exists:user_level,level_id',
+            'level_id' => 'nullable|exists:user_level,level_id',
             'karyawan_id' => 'nullable|exists:karyawan,karyawan_id',
             'department' => 'nullable|string|max:100',
             'branch' => 'nullable|string|max:100',
             'phone' => 'nullable|string|max:50',
             'is_active' => 'required|boolean',
+            'can_access_employee_portal' => 'nullable|boolean',
+            'can_access_superapp' => 'nullable|boolean',
         ];
 
         if ($request->filled('password')) {
@@ -270,16 +308,35 @@ class UserRbacApiController extends Controller
 
         $validated = $request->validate($rules);
 
-        $level = UserLevel::findOrFail($validated['level_id']);
+        $level = ! empty($validated['level_id'])
+            ? UserLevel::find($validated['level_id'])
+            : UserLevel::where('level', 'Employee / Participant')->first();
+
+        $karyawanId = $validated['karyawan_id'] ?? $user->karyawan_id;
+        if (empty($karyawanId)) {
+            $matchedKaryawan = Karyawan::where('email', $user->email)
+                ->orWhereRaw('LOWER(TRIM(nama)) = LOWER(TRIM(?))', [$validated['name']])
+                ->when(! empty($user->nik), fn ($q) => $q->orWhere('nik', $user->nik))
+                ->first();
+            if ($matchedKaryawan) {
+                $karyawanId = $matchedKaryawan->karyawan_id;
+            }
+        }
 
         $user->name = $validated['name'];
-        $user->level_id = $level->level_id;
-        $user->role_name = $level->level;
-        $user->karyawan_id = $validated['karyawan_id'] ?? null;
+        $user->level_id = $level?->level_id;
+        $user->role_name = $level?->level ?? $user->role_name;
+        $user->karyawan_id = $karyawanId ?: null;
         $user->department = $validated['department'] ?? $user->department;
         $user->branch = $validated['branch'] ?? $user->branch;
         $user->phone = $validated['phone'] ?? $user->phone;
         $user->is_active = $validated['is_active'];
+        if (array_key_exists('can_access_employee_portal', $validated)) {
+            $user->can_access_employee_portal = (bool) $validated['can_access_employee_portal'];
+        }
+        if (array_key_exists('can_access_superapp', $validated)) {
+            $user->can_access_superapp = (bool) $validated['can_access_superapp'];
+        }
 
         if ($request->filled('password')) {
             $user->password = Hash::make($request->password);
@@ -289,19 +346,23 @@ class UserRbacApiController extends Controller
         // Update di tabel "user" (LDMS schema compatibility)
         $ldmsUserData = [
             'nama' => $user->name,
-            'level_id' => $user->level_id,
+            'level_id' => $user->level_id ?? $user->getAttribute('level_id'),
             'karyawan_id' => $user->karyawan_id,
             'telpon' => $user->phone,
             'is_active' => $user->is_active,
+            'can_access_employee_portal' => (bool) $user->can_access_employee_portal,
+            'can_access_superapp' => (bool) $user->can_access_superapp,
             'updated_at' => now(),
         ];
         if ($request->filled('password')) {
             $ldmsUserData['password'] = $user->password;
         }
 
-        DB::table('user')->where('email', $user->email)->update($ldmsUserData);
+        if (! empty($ldmsUserData['level_id'])) {
+            DB::table('user')->where('email', $user->email)->update($ldmsUserData);
+        }
 
-        AuditLog::record('UPDATE_USER', $user, $oldUser, $user->only(['name', 'level_id', 'role_name', 'karyawan_id', 'department', 'branch', 'phone', 'is_active']));
+        AuditLog::record('UPDATE_USER', $user, $oldUser, $user->only(['name', 'level_id', 'role_name', 'karyawan_id', 'department', 'branch', 'phone', 'is_active', 'can_access_employee_portal', 'can_access_superapp']));
 
         return response()->json([
             'message' => "Data pengguna {$user->name} berhasil diperbarui.",
@@ -445,12 +506,139 @@ class UserRbacApiController extends Controller
     }
 
     /**
+     * POST /api/rbac/levels
+     * Membuat Role / Rules baru beserta daftar permission yang dicentang
+     */
+    public function storeLevel(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'level' => 'required|string|max:100|unique:user_level,level',
+            'role' => 'nullable|string|max:30',
+            'keterangan' => 'nullable|string|max:255',
+            'is_admin' => 'nullable|boolean',
+            'controller_keys' => 'nullable|array',
+            'controller_keys.*' => 'string',
+        ]);
+
+        $levelName = trim($validated['level']);
+        $roleCode = strtoupper(trim((string) ($validated['role'] ?? ''))) ?: strtoupper(substr(preg_replace('/[^A-Za-z0-9]/', '', $levelName), 0, 5) ?: 'ROLE');
+        $isAdmin = (bool) ($validated['is_admin'] ?? false);
+        $keys = array_values(array_unique($validated['controller_keys'] ?? []));
+
+        $created = DB::transaction(function () use ($levelName, $roleCode, $validated, $isAdmin, $keys) {
+            $lvl = UserLevel::create([
+                'level' => $levelName,
+                'role' => $roleCode,
+                'keterangan' => $validated['keterangan'] ?? null,
+                'is_admin' => $isAdmin,
+                'is_active' => true,
+            ]);
+
+            if (! $isAdmin && ! empty($keys)) {
+                $now = now();
+                $rows = array_map(fn ($k) => [
+                    'level_id' => $lvl->level_id,
+                    'controller_key' => $k,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ], $keys);
+                UserAccess::insert($rows);
+            }
+
+            return $lvl;
+        });
+
+        AuditLog::record('CREATE_RBAC_ROLE', $created, null, [
+            'level' => $created->level,
+            'role' => $created->role,
+            'is_admin' => $isAdmin,
+            'keys_count' => count($keys),
+        ]);
+
+        return response()->json([
+            'message' => "Role & Rules '{$created->level}' berhasil dibuat.",
+            'level' => $created->load('accesses')->loadCount(['users', 'accesses']),
+        ], 201);
+    }
+
+    /**
+     * PUT /api/rbac/levels/{id}
+     * Memperbarui nama/kode/keterangan Role RBAC
+     */
+    public function updateLevel(Request $request, int $id): JsonResponse
+    {
+        $level = UserLevel::findOrFail($id);
+        $oldName = $level->level;
+
+        $validated = $request->validate([
+            'level' => "required|string|max:100|unique:user_level,level,{$id},level_id",
+            'role' => 'nullable|string|max:30',
+            'keterangan' => 'nullable|string|max:255',
+            'is_admin' => 'nullable|boolean',
+            'is_active' => 'nullable|boolean',
+        ]);
+
+        $oldData = $level->toArray();
+        $level->level = trim($validated['level']);
+        if (! empty($validated['role'])) {
+            $level->role = strtoupper(trim($validated['role']));
+        }
+        if (array_key_exists('keterangan', $validated)) {
+            $level->keterangan = $validated['keterangan'];
+        }
+        if (array_key_exists('is_admin', $validated)) {
+            $level->is_admin = (bool) $validated['is_admin'];
+        }
+        if (array_key_exists('is_active', $validated)) {
+            $level->is_active = (bool) $validated['is_active'];
+        }
+        $level->save();
+
+        if ($oldName !== $level->level) {
+            User::where('level_id', $level->level_id)->update(['role_name' => $level->level]);
+        }
+
+        AuditLog::record('UPDATE_RBAC_ROLE', $level, $oldData, $level->toArray());
+
+        return response()->json([
+            'message' => "Role '{$level->level}' berhasil diperbarui.",
+            'level' => $level->loadCount(['users', 'accesses']),
+        ]);
+    }
+
+    /**
+     * DELETE /api/rbac/levels/{id}
+     */
+    public function destroyLevel(int $id): JsonResponse
+    {
+        $level = UserLevel::withCount('users')->findOrFail($id);
+        if ($level->is_admin && $level->level === 'Super Admin') {
+            return response()->json(['message' => 'Role Super Admin utama tidak dapat dihapus.'], 422);
+        }
+        if ($level->users_count > 0) {
+            return response()->json([
+                'message' => "Role '{$level->level}' masih dipakai oleh {$level->users_count} pengguna. Pindahkan pengguna terlebih dahulu.",
+            ], 422);
+        }
+
+        $old = $level->toArray();
+        UserAccess::where('level_id', $level->level_id)->delete();
+        $level->delete();
+
+        AuditLog::record('DELETE_RBAC_ROLE', null, $old, null);
+
+        return response()->json([
+            'message' => "Role '{$old['level']}' berhasil dihapus.",
+        ]);
+    }
+
+    /**
      * GET /api/karyawan
      * Mengambil daftar master data karyawan Bank Woori Saudara
      */
     public function indexKaryawan(Request $request): JsonResponse
     {
-        $query = Karyawan::with('user');
+        $query = Karyawan::with(['user.level']);
 
         if ($request->filled('search')) {
             $s = trim($request->search);
@@ -510,6 +698,10 @@ class UserRbacApiController extends Controller
             'st_kerja' => 'required|string|max:30',
             'tgl_masuk' => 'nullable|date',
             'target_jam_pelatihan' => 'nullable|integer|min:1',
+            'can_access_employee_portal' => 'nullable|boolean',
+            'can_access_superapp' => 'nullable|boolean',
+            'level_id' => 'nullable|exists:user_level,level_id',
+            'password' => 'nullable|string|min:6',
         ]);
 
         $karyawan = Karyawan::create([
@@ -532,11 +724,13 @@ class UserRbacApiController extends Controller
             'is_active' => ($validated['st_kerja'] === 'AKTIF'),
         ]);
 
+        $this->syncLinkedUserFromKaryawan($karyawan, $validated);
+
         AuditLog::record('CREATE_KARYAWAN', $karyawan, null, $karyawan->toArray());
 
         return response()->json([
             'message' => "Data karyawan {$karyawan->nama} ({$karyawan->nik}) berhasil ditambahkan.",
-            'karyawan' => $karyawan->load('user'),
+            'karyawan' => $karyawan->load('user.level'),
         ], 201);
     }
 
@@ -566,6 +760,10 @@ class UserRbacApiController extends Controller
             'st_kerja' => 'required|string|max:30',
             'tgl_masuk' => 'nullable|date',
             'target_jam_pelatihan' => 'nullable|integer|min:1',
+            'can_access_employee_portal' => 'nullable|boolean',
+            'can_access_superapp' => 'nullable|boolean',
+            'level_id' => 'nullable|exists:user_level,level_id',
+            'password' => 'nullable|string|min:6',
         ]);
 
         $karyawan->update([
@@ -588,21 +786,109 @@ class UserRbacApiController extends Controller
             'is_active' => ($validated['st_kerja'] === 'AKTIF'),
         ]);
 
-        // Sinkronisasi data ke user account terkait (jika ada)
-        User::where('karyawan_id', $karyawan->karyawan_id)->orWhere('nik', $karyawan->nik)->update([
-            'name' => $karyawan->nama,
-            'department' => $karyawan->departemen,
-            'branch' => $karyawan->kantor_cabang,
-            'phone' => $karyawan->hp,
-            'is_active' => $karyawan->is_active,
-        ]);
+        $this->syncLinkedUserFromKaryawan($karyawan, $validated);
 
         AuditLog::record('UPDATE_KARYAWAN', $karyawan, $oldKaryawan, $karyawan->fresh()->toArray());
 
         return response()->json([
             'message' => "Data karyawan {$karyawan->nama} ({$karyawan->nik}) berhasil diperbarui.",
-            'karyawan' => $karyawan->fresh(['user']),
+            'karyawan' => $karyawan->fresh(['user.level']),
         ]);
+    }
+
+    /**
+     * Synchronize or provision unified User account for a Karyawan with portal flags & RBAC Role.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function syncLinkedUserFromKaryawan(Karyawan $karyawan, array $validated): void
+    {
+        $existingUser = User::where('karyawan_id', $karyawan->karyawan_id)
+            ->orWhere('nik', $karyawan->nik)
+            ->orWhere('email', $karyawan->email)
+            ->orWhereRaw('LOWER(TRIM(name)) = LOWER(TRIM(?))', [$karyawan->nama])
+            ->first();
+
+        $canEmployee = array_key_exists('can_access_employee_portal', $validated)
+            ? (bool) $validated['can_access_employee_portal']
+            : ($existingUser ? (bool) $existingUser->can_access_employee_portal : true);
+
+        $canSuperapp = array_key_exists('can_access_superapp', $validated)
+            ? (bool) $validated['can_access_superapp']
+            : ($existingUser ? (bool) $existingUser->can_access_superapp : false);
+
+        $levelId = $validated['level_id'] ?? $existingUser?->level_id;
+        $level = $levelId ? UserLevel::find($levelId) : UserLevel::where('level', 'Employee / Participant')->first();
+        $resolvedPassword = null;
+
+        if ($existingUser) {
+            $existingUser->nik = $karyawan->nik;
+            $existingUser->name = $karyawan->nama;
+            $existingUser->email = $karyawan->email;
+            $existingUser->karyawan_id = $karyawan->karyawan_id;
+            $existingUser->department = $karyawan->departemen;
+            $existingUser->branch = $karyawan->kantor_cabang;
+            $existingUser->phone = $karyawan->hp;
+            $existingUser->is_active = (bool) $karyawan->is_active;
+            $existingUser->can_access_employee_portal = $canEmployee;
+            $existingUser->can_access_superapp = $canSuperapp;
+            if ($level) {
+                $existingUser->level_id = $level->level_id;
+                $existingUser->role_name = $level->level;
+            }
+            if (! empty($validated['password'])) {
+                $existingUser->password = Hash::make($validated['password']);
+            }
+            $existingUser->save();
+            $resolvedPassword = $existingUser->password;
+        } else {
+            $resolvedPassword = Hash::make($validated['password'] ?? 'password123');
+            $existingUser = User::create([
+                'nik' => $karyawan->nik,
+                'name' => $karyawan->nama,
+                'email' => $karyawan->email,
+                'password' => $resolvedPassword,
+                'role_name' => $level?->level ?? 'Employee / Participant',
+                'level_id' => $level?->level_id,
+                'karyawan_id' => $karyawan->karyawan_id,
+                'department' => $karyawan->departemen,
+                'branch' => $karyawan->kantor_cabang,
+                'phone' => $karyawan->hp,
+                'is_active' => (bool) $karyawan->is_active,
+                'can_access_employee_portal' => $canEmployee,
+                'can_access_superapp' => $canSuperapp,
+            ]);
+        }
+
+        // Sync LDMS compatibility "user" table too
+        if ($level?->level_id && DB::getSchemaBuilder()->hasTable('user')) {
+            $username = explode('@', $karyawan->email)[0];
+            $ldmsExists = DB::table('user')->where('karyawan_id', $karyawan->karyawan_id)
+                ->orWhere('email', $karyawan->email)
+                ->first();
+            $ldmsPayload = [
+                'username' => $username,
+                'nama' => $karyawan->nama,
+                'telpon' => $karyawan->hp,
+                'email' => $karyawan->email,
+                'level_id' => $level->level_id,
+                'karyawan_id' => $karyawan->karyawan_id,
+                'is_active' => (bool) $karyawan->is_active,
+                'can_access_employee_portal' => $canEmployee,
+                'can_access_superapp' => $canSuperapp,
+                'updated_at' => now(),
+            ];
+            if ($ldmsExists) {
+                if (! empty($validated['password'])) {
+                    $ldmsPayload['password'] = $resolvedPassword;
+                }
+                DB::table('user')->where('user_id', $ldmsExists->user_id)->update($ldmsPayload);
+            } else {
+                $ldmsPayload['password'] = $resolvedPassword;
+                $ldmsPayload['created_at'] = now();
+                DB::table('user')->insert($ldmsPayload);
+            }
+        }
     }
 
     /**

@@ -235,7 +235,8 @@ function onCompetencySelected(id) {
       name: comp.name,
       level: comp.level,
       level_label: comp.level_label || `Level ${comp.level}`,
-      cluster: comp.cluster || null
+      cluster: comp.cluster || null,
+      weight: 100
     })
   }
   competencyPicker.value = ''
@@ -947,7 +948,7 @@ async function loadData() {
       }
 
       selectedPositions.value = Array.isArray(p.target_positions) ? [...p.target_positions] : []
-      selectedCompetencies.value = Array.isArray(p.competencies) ? p.competencies.map(c => ({ ...c })) : []
+      selectedCompetencies.value = Array.isArray(p.competencies) ? p.competencies.map(c => ({ ...c, weight: Number(c.weight ?? 100) })) : []
       hydrateOpenClassMaterials(p)
     } else {
       // Auto-select the first active TNA
@@ -1092,6 +1093,7 @@ async function submitProgram() {
       if (c.name) formData.append(`competencies[${idx}][name]`, c.name)
       formData.append(`competencies[${idx}][level]`, String(c.level || 1))
       if (c.level_label) formData.append(`competencies[${idx}][level_label]`, c.level_label)
+      formData.append(`competencies[${idx}][weight]`, String(Math.max(1, Math.min(100, Number(c.weight ?? 100)))))
     })
 
     // Custom Additional Budget items (Fleksibel) - contiguous indices for valid rows
@@ -1184,7 +1186,7 @@ async function submitProgram() {
         form.value.budget_miscellaneous = Number(bb.budget_miscellaneous ?? p.budget_miscellaneous ?? 0)
 
         selectedPositions.value = Array.isArray(p.target_positions) ? [...p.target_positions] : []
-        selectedCompetencies.value = Array.isArray(p.competencies) ? p.competencies.map(c => ({ ...c })) : []
+        selectedCompetencies.value = Array.isArray(p.competencies) ? p.competencies.map(c => ({ ...c, weight: Number(c.weight ?? 100) })) : []
         hydrateOpenClassMaterials(p)
         if (Array.isArray(p.materials)) {
           programMaterials.value = p.materials.map((m, idx) => ({
@@ -1754,9 +1756,9 @@ async function submitProgram() {
               <div
                 v-for="(comp, idx) in selectedCompetencies"
                 :key="comp.id || comp.code || idx"
-                class="flex items-center justify-between gap-2 bg-white px-3.5 py-2.5 rounded-xl border border-gray-200 shadow-2xs"
+                class="flex items-center justify-between gap-3 bg-white px-3.5 py-2.5 rounded-xl border border-gray-200 shadow-2xs"
               >
-                <div class="min-w-0">
+                <div class="min-w-0 flex-1">
                   <div class="flex flex-wrap items-center gap-2">
                     <span v-if="comp.code" class="font-mono text-[11px] font-bold text-[#0067AC]">{{ comp.code }}</span>
                     <span
@@ -1767,6 +1769,19 @@ async function submitProgram() {
                     </span>
                   </div>
                   <p class="text-xs font-bold text-gray-900 mt-0.5 truncate">{{ comp.name }}</p>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <label class="text-[10px] font-bold text-gray-500 uppercase">{{ $l('Weight', 'Bobot') }}</label>
+                  <div class="relative flex items-center">
+                    <input
+                      v-model.number="comp.weight"
+                      type="number"
+                      min="1"
+                      max="100"
+                      class="w-16 pl-2 pr-5 py-1 rounded-lg border border-gray-300 text-xs font-mono font-bold text-right text-[#002855] focus:border-[#0067AC] focus:outline-none"
+                    />
+                    <span class="absolute right-1.5 text-[10px] font-bold text-gray-400">%</span>
+                  </div>
                 </div>
                 <button
                   type="button"

@@ -30,6 +30,8 @@ class User extends Authenticatable
         'phone',
         'avatar',
         'is_active',
+        'can_access_employee_portal',
+        'can_access_superapp',
         'last_login_at',
         'last_login_ip',
     ];
@@ -46,6 +48,8 @@ class User extends Authenticatable
             'last_login_at' => 'datetime',
             'password' => 'hashed',
             'is_active' => 'boolean',
+            'can_access_employee_portal' => 'boolean',
+            'can_access_superapp' => 'boolean',
         ];
     }
 
@@ -81,5 +85,19 @@ class User extends Authenticatable
         }
 
         return $this->level ? $this->level->hasAccess($controllerKey) : false;
+    }
+
+    /**
+     * Resolve effective RBAC permission keys attached to this user via their UserLevel.
+     *
+     * @return array<int, string>
+     */
+    public function resolveAccessKeys(): array
+    {
+        if ($this->role_name === 'Super Admin' || ($this->level && $this->level->is_admin)) {
+            return ['*'];
+        }
+
+        return $this->level ? $this->level->getAccessKeys() : [];
     }
 }

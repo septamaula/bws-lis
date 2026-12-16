@@ -20,6 +20,17 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAuthenticated = computed(() => Boolean(token.value && user.value));
 
+  function hasPermission(controllerKey) {
+    if (!user.value) return false;
+    if (user.value.is_admin || user.value.role_name === 'Super Admin') return true;
+    const keys = user.value.access_keys;
+    if (Array.isArray(keys)) {
+      if (keys.includes('*')) return true;
+      return keys.includes(controllerKey);
+    }
+    return true;
+  }
+
   function setSession(userData, newToken, rememberMe = true) {
     user.value = userData;
     token.value = newToken;
@@ -44,8 +55,10 @@ export const useAuthStore = defineStore('auth', () => {
     sessionStorage.removeItem('bws_fe_token');
   }
 
-  async function login(email, password, rememberMe = true) {
-    const { data } = await apiClient.post('/auth/login', { email, password });
+  async function login(email, password, rememberMe = true, targetApp = null) {
+    const payload = { email, password };
+    if (targetApp) payload.target_app = targetApp;
+    const { data } = await apiClient.post('/auth/login', payload);
     setSession(data.user, data.token, rememberMe);
     return data;
   }
@@ -91,6 +104,7 @@ export const useAuthStore = defineStore('auth', () => {
     user,
     token,
     isAuthenticated,
+    hasPermission,
     setSession,
     clearSession,
     login,

@@ -286,7 +286,11 @@ router.beforeEach(async (to) => {
   if (to.meta.requiresAuth && !auth.isAuthenticated) {
     return { name: 'login' };
   }
-  if (to.meta.guest && auth.isAuthenticated) {
+  if (to.meta.requiresAuth && auth.isAuthenticated && auth.user?.can_access_superapp === false) {
+    auth.clearSession();
+    return { name: 'login' };
+  }
+  if (to.meta.guest && auth.isAuthenticated && auth.user?.can_access_superapp !== false) {
     return { name: 'dashboard' };
   }
   return true;

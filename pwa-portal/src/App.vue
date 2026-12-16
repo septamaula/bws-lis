@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref } from 'vue';
+import apiClient from '@/api/client';
 import LoginPage from '@/pages/LoginPage.vue';
 import LearnerDashboard from '@/pages/LearnerDashboard.vue';
 import { resetLearnerPortalCache } from '@/composables/useLearnerData';
@@ -22,8 +23,27 @@ function onUnauthorized() {
   user.value = null;
 }
 
-onMounted(() => {
+onMounted(async () => {
   window.addEventListener('bws-pwa-unauthorized', onUnauthorized);
+
+  // Seamless SSO handoff from Superapps Login selector
+  const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''));
+  const ssoToken = hashParams.get('sso_token');
+  if (ssoToken) {
+    try {
+      const { data } = await apiClient.get('/auth/me', {
+        headers: { Authorization: `Bearer ${ssoToken}` },
+      });
+      if (data?.user && data.user.can_access_employee_portal !== false) {
+        sessionStorage.setItem('bws_pwa_token', ssoToken);
+        sessionStorage.setItem('bws_pwa_user', JSON.stringify(data.user));
+        user.value = data.user;
+      }
+    } catch {
+      // Fall back to login form
+    }
+    window.history.replaceState(null, '', window.location.pathname);
+  }
 });
 
 onUnmounted(() => {

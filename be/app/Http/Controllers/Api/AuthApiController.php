@@ -15,7 +15,7 @@ class AuthApiController extends Controller
     public function demoUsers(): JsonResponse
     {
         $users = User::query()
-            ->select('id', 'nik', 'name', 'email', 'role_name', 'department', 'branch')
+            ->select('id', 'nik', 'name', 'email', 'role_name', 'department', 'branch', 'can_access_employee_portal', 'can_access_superapp')
             ->orderBy('id')
             ->get();
 
@@ -24,11 +24,38 @@ class AuthApiController extends Controller
         ]);
     }
 
+    /**
+     * Format sanitized auth payload including portal flags & RBAC access keys.
+     *
+     * @return array<string, mixed>
+     */
+    private function formatAuthUser(User $user): array
+    {
+        $user->loadMissing('level.accesses');
+
+        return [
+            'id' => $user->id,
+            'nik' => $user->nik,
+            'name' => $user->name,
+            'email' => $user->email,
+            'role_name' => $user->role_name,
+            'department' => $user->department,
+            'branch' => $user->branch,
+            'level_id' => $user->level_id,
+            'karyawan_id' => $user->karyawan_id,
+            'can_access_employee_portal' => (bool) ($user->can_access_employee_portal ?? true),
+            'can_access_superapp' => (bool) ($user->can_access_superapp ?? false),
+            'is_admin' => (bool) ($user->level?->is_admin ?? ($user->role_name === 'Super Admin')),
+            'access_keys' => $user->resolveAccessKeys(),
+        ];
+    }
+
     public function login(Request $request): JsonResponse
     {
         $credentials = $request->validate([
             'email' => ['required', 'string'],
             'password' => ['required', 'string'],
+            'target_app' => ['nullable', 'string', 'in:superapp,employee'],
         ]);
 
         $throttleKey = 'api-login-attempt:'.$request->ip();
@@ -45,9 +72,10 @@ class AuthApiController extends Controller
         }
 
         $loginInput = trim($credentials['email']);
-        $user = User::with('level')
-            ->where('email', $loginInput)
-            ->orWhere('nik', $loginInput)
+        $user = User::with('level.accesses')
+            ->where(function ($q) use ($loginInput) {
+                $q->where('email', $loginInput)->orWhere('nik', $loginInput);
+            })
             ->first();
 
         if (! $user || ! Hash::check($credentials['password'], $user->password)) {
@@ -68,9 +96,47 @@ class AuthApiController extends Controller
 
         if (! $user->is_active) {
             return response()->json([
+                'code' => 'ACCOUNT_INACTIVE',
                 'message' => 'Akun pengguna dinonaktifkan. Silakan hubungi Administrator Human Capital.',
                 'errors' => [
                     'email' => ['Akun pengguna sedang dalam status tidak aktif.'],
+                ],
+            ], 403);
+        }
+
+        $canEmployee = (bool) ($user->can_access_employee_portal ?? true);
+        $canSuperapp = (bool) ($user->can_access_superapp ?? false);
+        $targetApp = $credentials['target_app'] ?? null;
+
+        if (! $canEmployee && ! $canSuperapp) {
+            return response()->json([
+                'code' => 'NO_APP_ACCESS',
+                'message' => 'Akun Anda belum diberikan akses untuk masuk ke Portal Employee maupun Superapps. Silakan hubungi Administrator RBAC.',
+                'allowed_apps' => [
+                    'employee' => false,
+                    'superapp' => false,
+                ],
+            ], 403);
+        }
+
+        if ($targetApp === 'superapp' && ! $canSuperapp) {
+            return response()->json([
+                'code' => 'NO_SUPERAPP_ACCESS',
+                'message' => 'Akun Anda tidak memiliki akses ke aplikasi Superapps (LIS Admin). Anda hanya dapat masuk melalui Portal Employee atau silakan minta akses Superapps ke Admin RBAC.',
+                'allowed_apps' => [
+                    'employee' => $canEmployee,
+                    'superapp' => false,
+                ],
+            ], 403);
+        }
+
+        if ($targetApp === 'employee' && ! $canEmployee) {
+            return response()->json([
+                'code' => 'NO_EMPLOYEE_PORTAL_ACCESS',
+                'message' => 'Akun Anda tidak memiliki akses ke Portal Employee. Silakan pilih tujuan Superapps (LIS Admin) atau hubungi Admin RBAC.',
+                'allowed_apps' => [
+                    'employee' => false,
+                    'superapp' => $canSuperapp,
                 ],
             ], 403);
         }
@@ -88,19 +154,22 @@ class AuthApiController extends Controller
             'email' => $user->email,
             'role' => $user->role_name,
             'branch' => $user->branch,
+            'target_app' => $targetApp ?? ($canSuperapp ? 'superapp' : 'employee'),
         ]);
 
         return response()->json([
             'message' => 'Otentikasi perbankan berhasil.',
-            'user' => $user->only(['id', 'nik', 'name', 'email', 'role_name', 'department', 'branch', 'level_id']),
+            'user' => $this->formatAuthUser($user),
             'token' => $token,
         ]);
     }
 
     public function me(Request $request): JsonResponse
     {
+        $user = $request->user();
+
         return response()->json([
-            'user' => $request->user()?->only(['id', 'nik', 'name', 'email', 'role_name', 'department', 'branch']),
+            'user' => $user ? $this->formatAuthUser($user) : null,
         ]);
     }
 
@@ -110,7 +179,7 @@ class AuthApiController extends Controller
             'role_name' => ['required', 'string'],
         ]);
 
-        $targetUser = User::where('role_name', $validated['role_name'])->firstOrFail();
+        $targetUser = User::with('level.accesses')->where('role_name', $validated['role_name'])->firstOrFail();
 
         if ($request->user()?->currentAccessToken()) {
             $request->user()->currentAccessToken()->delete();
@@ -125,7 +194,7 @@ class AuthApiController extends Controller
 
         return response()->json([
             'message' => "Role aktif berhasil beralih ke: {$targetUser->role_name}",
-            'user' => $targetUser->only(['id', 'nik', 'name', 'email', 'role_name', 'department', 'branch']),
+            'user' => $this->formatAuthUser($targetUser),
             'token' => $token,
         ]);
     }

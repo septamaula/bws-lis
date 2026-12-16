@@ -475,7 +475,10 @@ class CompetencyApiController extends Controller
                 'previous_level' => $h->previous_level,
                 'previous_level_label' => $h->previous_level ? Competency::resolveLevelLabel((int) $h->previous_level) : 'Belum Dimiliki',
                 'new_level' => $h->new_level,
-                'new_level_label' => Competency::resolveLevelLabel((int) $h->new_level),
+                'new_level_label' => $h->new_level > 0 ? Competency::resolveLevelLabel((int) $h->new_level) : 'Dalam Progres',
+                'target_level' => $h->target_level ?? $h->new_level,
+                'weight_gained' => (float) ($h->weight_gained ?? 0),
+                'total_weight_after' => $h->total_weight_after !== null ? (float) $h->total_weight_after : 100.0,
                 'source' => $h->source,
                 'program_title' => $h->trainingProgram?->title,
                 'class_code' => $h->trainingClass?->class_code,
@@ -505,18 +508,22 @@ class CompetencyApiController extends Controller
         $validated = $request->validate([
             'competency_id' => 'required|exists:competencies,id',
             'current_level' => 'required|integer|min:1|max:4',
+            'progress_weight' => 'nullable|numeric|min:1|max:100',
             'source' => 'nullable|string|in:MANUAL,ASSESSMENT,TRAINING,CERTIFICATION',
             'notes' => 'nullable|string',
         ]);
 
         $competencyId = (int) $validated['competency_id'];
-        $newLevel = (int) $validated['current_level'];
+        $targetLevel = (int) $validated['current_level'];
+        $progressWeight = round(max(1.0, min(100.0, (float) ($validated['progress_weight'] ?? 100))), 2);
+        $isCleared = $progressWeight >= 100.0;
         $source = $validated['source'] ?? 'MANUAL';
 
         $existing = EmployeeCompetency::where('karyawan_id', $karyawan->karyawan_id)
             ->where('competency_id', $competencyId)
             ->first();
         $prevLevel = $existing?->current_level;
+        $savedClearedLevel = $isCleared ? $targetLevel : (int) ($prevLevel ?? 0);
 
         $empComp = EmployeeCompetency::updateOrCreate(
             [
@@ -524,7 +531,10 @@ class CompetencyApiController extends Controller
                 'competency_id' => $competencyId,
             ],
             [
-                'current_level' => $newLevel,
+                'current_level' => $savedClearedLevel,
+                'target_level' => $targetLevel,
+                'progress_weight' => $progressWeight,
+                'is_cleared' => $isCleared,
                 'source' => $source,
                 'achieved_at' => now(),
                 'notes' => $validated['notes'] ?? null,
@@ -535,9 +545,12 @@ class CompetencyApiController extends Controller
             'karyawan_id' => $karyawan->karyawan_id,
             'competency_id' => $competencyId,
             'previous_level' => $prevLevel,
-            'new_level' => $newLevel,
+            'new_level' => $savedClearedLevel,
+            'target_level' => $targetLevel,
+            'weight_gained' => $progressWeight,
+            'total_weight_after' => $progressWeight,
             'source' => $source,
-            'notes' => $validated['notes'] ?? 'Pembaruan kompetensi karyawan secara manual/asesmen.',
+            'notes' => $validated['notes'] ?? ($isCleared ? "Penetapan kompetensi Lv.{$targetLevel} (100% Cleared)." : "Pembaruan progres kompetensi Lv.{$targetLevel} ({$progressWeight}%)."),
             'recorded_by' => $request->user()?->id,
             'recorded_at' => now(),
         ]);

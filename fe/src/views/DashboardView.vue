@@ -933,16 +933,23 @@ function getInitials(name) {
   return name.split(' ').map(n => n[0]).slice(0, 2).join('').toUpperCase()
 }
 
+function canAccessModule(keys = []) {
+  if (!keys || keys.length === 0) return true
+  if (auth.user?.is_admin || auth.user?.role_name === 'Super Admin') return true
+  if (!Array.isArray(auth.user?.access_keys)) return true
+  return keys.some((k) => auth.hasPermission(k))
+}
+
 const isCheckerRole = computed(() => {
-  return auth.user?.role_name === 'HC Learning Head (Checker)' || auth.user?.role_name === 'Super Admin'
+  return auth.hasPermission('class/checker_approve') || auth.hasPermission('transaction/checker_approve') || auth.user?.role_name === 'HC Learning Head (Checker)' || auth.user?.role_name === 'Super Admin'
 })
 
 const canCreateClass = computed(() => {
-  return auth.user?.role_name === 'HC Training (Maker)' || auth.user?.role_name === 'Super Admin'
+  return auth.hasPermission('class/create') || auth.user?.role_name === 'HC Training (Maker)' || auth.user?.role_name === 'Super Admin'
 })
 
 const canManageTna = computed(() => {
-  return auth.user?.role_name === 'Dept Head' || auth.user?.role_name === 'HCBP' || auth.user?.role_name === 'Super Admin'
+  return auth.hasPermission('tna/create') || auth.hasPermission('tna/review') || auth.hasPermission('tna/approve') || auth.user?.role_name === 'Dept Head' || auth.user?.role_name === 'HCBP' || auth.user?.role_name === 'Super Admin'
 })
 
 // Dynamic Multi-Approval Queue breakdown by User Role
@@ -1239,7 +1246,7 @@ const totalPendingApprovalsForUser = computed(() => {
               </div>
 
               <!-- TNA / Training Plan -->
-              <div class="relative group">
+              <div v-if="canAccessModule(['tna/view', 'tna/create', 'tna/review', 'tna/approve'])" class="relative group">
                 <button
                   @click="activeTab = 'tna'"
                   id="side-tna"
@@ -1346,7 +1353,7 @@ const totalPendingApprovalsForUser = computed(() => {
               </div>
 
               <!-- Program L&D -->
-              <div class="relative group">
+              <div v-if="canAccessModule(['program/view', 'program/create', 'program/edit'])" class="relative group">
                 <button
                   @click="activeTab = 'program'; programViewMode = 'list'"
                   id="side-program"
@@ -1414,7 +1421,7 @@ const totalPendingApprovalsForUser = computed(() => {
               </div>
 
               <!-- Class Implementation -->
-              <div class="relative group">
+              <div v-if="canAccessModule(['class/view', 'class/create', 'class/maker_submit', 'class/checker_approve'])" class="relative group">
                 <button
                   @click="activeTab = 'class'; classViewMode = 'list'"
                   id="side-class"
@@ -1495,7 +1502,7 @@ const totalPendingApprovalsForUser = computed(() => {
               </div>
 
               <!-- Participants, Evaluation & Tracking -->
-              <div class="relative group">
+              <div v-if="canAccessModule(['participants/view', 'eval/view', 'eval/input_score'])" class="relative group">
                 <button
                   @click="activeTab = 'participants'"
                   id="side-participants"
@@ -1547,7 +1554,7 @@ const totalPendingApprovalsForUser = computed(() => {
               </div>
 
               <!-- Competency Management (Dashboard, Kamus Jabatan, Karyawan, Master) -->
-              <div class="relative group">
+              <div v-if="canAccessModule(['competency/view', 'competency/manage', 'program/view', 'participants/view'])" class="relative group">
                 <button
                   @click="activeTab = 'competency'; competencyViewMode = 'dashboard'"
                   id="side-competency"
@@ -1627,7 +1634,7 @@ const totalPendingApprovalsForUser = computed(() => {
             <div class="bg-white rounded-full p-2 flex flex-col gap-2 shadow-sm items-center border border-gray-100">
 
               <!-- Tasks & Official Memos (Combined) -->
-              <div class="relative group">
+              <div v-if="canAccessModule(['task/view', 'task/create', 'task/review', 'task/grade', 'memo/view', 'memo/manage'])" class="relative group">
                 <button
                   @click="activeTab = 'task'; taskViewMode = 'monitoring'"
                   id="side-task"
@@ -1679,7 +1686,7 @@ const totalPendingApprovalsForUser = computed(() => {
               </div>
 
               <!-- Transaction & Reimbursement -->
-              <div class="relative group">
+              <div v-if="canAccessModule(['transaction/view', 'transaction/claim', 'transaction/checker_approve'])" class="relative group">
                 <button
                   @click="activeTab = 'transaction'; selectedTransactionId = null; transactionViewMode = 'monitoring'"
                   id="side-transaction"
@@ -1745,7 +1752,7 @@ const totalPendingApprovalsForUser = computed(() => {
               </div>
 
               <!-- Certification (Risk, SKSP, Treasury) -->
-              <div class="relative group">
+              <div v-if="canAccessModule(['certification/view', 'certification/input_target', 'certification/verify'])" class="relative group">
                 <button
                   @click="activeTab = 'certification'"
                   id="side-certification"
@@ -1786,7 +1793,7 @@ const totalPendingApprovalsForUser = computed(() => {
               </div>
 
               <!-- Reporting Center -->
-              <div class="relative group">
+              <div v-if="canAccessModule(['reporting/view', 'reporting/export', 'reporting/audit_trail'])" class="relative group">
                 <button
                   @click="activeTab = 'reporting'"
                   id="side-reporting"
@@ -1831,7 +1838,7 @@ const totalPendingApprovalsForUser = computed(() => {
           </div>
 
           <!-- Pill Group 3: User & RBAC Management -->
-          <div class="bg-white rounded-full p-2 flex flex-col gap-2 shadow-sm items-center mt-3 border border-gray-100">
+          <div v-if="canAccessModule(['users/manage', 'rbac/manage', 'karyawan/manage'])" class="bg-white rounded-full p-2 flex flex-col gap-2 shadow-sm items-center mt-3 border border-gray-100">
             <div class="relative group">
               <button
                 @click="activeTab = 'rbac'"

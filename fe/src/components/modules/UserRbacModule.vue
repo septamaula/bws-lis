@@ -4,6 +4,7 @@ import { useAuthStore } from '@/stores/auth'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
 import { useConfirm } from '@/composables/useConfirm'
+import EmployeeFormPage from '@/components/modules/rbac/EmployeeFormPage.vue'
 const AuditTrailPanel = defineAsyncComponent(() => import('@/components/AuditTrailPanel.vue'))
 import {
   Users,
@@ -35,7 +36,9 @@ import {
   Calendar,
   Award,
   Clock,
-  Sparkles
+  Sparkles,
+  Plus,
+  Smartphone
 } from 'lucide-vue-next'
 
 const { l } = useI18n()
@@ -92,12 +95,14 @@ const userForm = ref({
   username: '',
   email: '',
   password: '',
-  level_id: 1,
+  level_id: null,
   karyawan_id: '',
   department: '',
   branch: 'Kantor Pusat Sudirman',
   phone: '',
-  is_active: true
+  is_active: true,
+  can_access_employee_portal: true,
+  can_access_superapp: false
 })
 
 // Delete User Modal State
@@ -119,31 +124,23 @@ const karyawanStats = ref({
   target_jam_avg: 20
 })
 
-const showKaryawanModal = ref(false)
+const karyawanViewMode = ref('list') // 'list' | 'create' | 'edit'
 const editingKaryawan = ref(null)
-const savingKaryawan = ref(false)
 
 const showDeleteKaryawanModal = ref(false)
 const karyawanToDelete = ref(null)
 const deletingKaryawan = ref(false)
 
-const karyawanForm = ref({
-  nik: '',
-  nama: '',
-  nama_panggilan: '',
-  jk: 'L',
-  email: '',
-  hp: '+62 811-',
-  departemen: 'Human Capital',
-  jabatan: 'Officer',
-  kantor_cabang: 'Kantor Pusat Sudirman',
-  golongan: 'Officer',
-  st_kerja: 'AKTIF',
-  tgl_masuk: new Date().toISOString().split('T')[0],
-  target_jam_pelatihan: 20,
-  bank_name: '',
-  account_number: '',
-  account_name: ''
+// RBAC Role / Rules Create & Edit Modal State
+const showLevelModal = ref(false)
+const editingLevel = ref(null)
+const savingLevel = ref(false)
+const levelForm = ref({
+  level: '',
+  role: '',
+  keterangan: '',
+  is_admin: false,
+  controller_keys: []
 })
 
 // RBAC Matrix State
@@ -266,6 +263,9 @@ async function fetchRbacData() {
     karyawans.value = data.karyawans || []
     permissionModules.value = data.permissionModules || []
     stats.value = data.stats || stats.value
+    if (levels.value.length > 0 && !levels.value.some(l => l.level_id === selectedLevelId.value)) {
+      selectedLevelId.value = levels.value[0].level_id
+    }
   } catch (err) {
     console.error('Error fetching RBAC data:', err)
   } finally {
@@ -368,20 +368,111 @@ async function savePermissionMatrix() {
   }
 }
 
+function openCreateLevelModal() {
+  editingLevel.value = null
+  levelForm.value = {
+    level: '',
+    role: '',
+    keterangan: '',
+    is_admin: false,
+    controller_keys: ['dashboard/view']
+  }
+  showLevelModal.value = true
+}
+
+function openEditLevelModal(lvl) {
+  editingLevel.value = lvl
+  levelForm.value = {
+    level: lvl.level,
+    role: lvl.role || '',
+    keterangan: lvl.keterangan || '',
+    is_admin: Boolean(lvl.is_admin),
+    controller_keys: []
+  }
+  showLevelModal.value = true
+}
+
+function toggleLevelFormPermission(key) {
+  const idx = levelForm.value.controller_keys.indexOf(key)
+  if (idx >= 0) {
+    levelForm.value.controller_keys.splice(idx, 1)
+  } else {
+    levelForm.value.controller_keys.push(key)
+  }
+}
+
+async function submitLevelForm() {
+  savingLevel.value = true
+  feedbackMsg.value = ''
+  try {
+    if (editingLevel.value) {
+      await apiClient.put(`/rbac/levels/${editingLevel.value.level_id}`, {
+        level: levelForm.value.level,
+        role: levelForm.value.role,
+        keterangan: levelForm.value.keterangan,
+        is_admin: levelForm.value.is_admin
+      })
+      feedbackType.value = 'success'
+      feedbackMsg.value = l('RBAC Role updated successfully.', 'Role RBAC berhasil diperbarui.')
+      showLevelModal.value = false
+      await fetchRbacData()
+    } else {
+      const { data } = await apiClient.post('/rbac/levels', levelForm.value)
+      feedbackType.value = 'success'
+      feedbackMsg.value = data.message || l('New RBAC Role & Rules created.', 'Role & Rules RBAC baru berhasil dibuat.')
+      showLevelModal.value = false
+      await fetchRbacData()
+      if (data.level?.level_id) {
+        await loadLevelPermissions(data.level.level_id)
+      }
+    }
+  } catch (err) {
+    feedbackType.value = 'error'
+    feedbackMsg.value = err.response?.data?.message || l('Failed to save RBAC Role.', 'Gagal menyimpan Role RBAC.')
+  } finally {
+    savingLevel.value = false
+  }
+}
+
+async function deleteLevelItem(lvl) {
+  const ok = await confirmAction({
+    title: l('Delete RBAC Role?', 'Hapus Role RBAC?'),
+    message: l(`Delete role "${lvl.level}"? Make sure no users are still assigned to this role.`, `Hapus role "${lvl.level}"? Pastikan tidak ada user yang masih memakai role ini.`),
+    confirmText: l('Yes, Delete', 'Ya, Hapus'),
+    variant: 'danger'
+  })
+  if (!ok) return
+  try {
+    await apiClient.delete(`/rbac/levels/${lvl.level_id}`)
+    feedbackType.value = 'success'
+    feedbackMsg.value = l('RBAC Role deleted.', 'Role RBAC berhasil dihapus.')
+    await fetchRbacData()
+    if (levels.value.length > 0) {
+      await loadLevelPermissions(levels.value[0].level_id)
+    }
+  } catch (err) {
+    feedbackType.value = 'error'
+    feedbackMsg.value = err.response?.data?.message || l('Failed to delete role.', 'Gagal menghapus role.')
+  }
+}
+
 // User Modal Handlers
 function openCreateUserModal() {
   editingUser.value = null
+  const empLevel = levels.value.find(lv => lv.level === 'Employee / Participant')
   userForm.value = {
     name: '',
     username: '',
     email: '',
     password: 'password123',
-    level_id: levels.value[0]?.level_id || 1,
+    level_id: empLevel?.level_id || levels.value[0]?.level_id || null,
     karyawan_id: '',
     department: 'HC Learning & Development',
     branch: 'Kantor Pusat Sudirman',
     phone: '+62 811-',
-    is_active: true
+    is_active: true,
+    can_access_employee_portal: true,
+    can_access_superapp: false
   }
   showUserModal.value = true
 }
@@ -393,12 +484,14 @@ function openEditUserModal(user) {
     username: user.email.split('@')[0],
     email: user.email,
     password: '',
-    level_id: user.level_id || (user.level ? user.level.level_id : 1),
+    level_id: user.level_id || (user.level ? user.level.level_id : null),
     karyawan_id: user.karyawan_id || '',
     department: user.department || '',
     branch: user.branch || 'Kantor Pusat Sudirman',
     phone: user.phone || '',
-    is_active: user.is_active
+    is_active: user.is_active,
+    can_access_employee_portal: user.can_access_employee_portal !== undefined ? Boolean(user.can_access_employee_portal) : true,
+    can_access_superapp: Boolean(user.can_access_superapp)
   }
   showUserModal.value = true
 }
@@ -474,83 +567,29 @@ async function confirmDeleteUser() {
   }
 }
 
-// Master Karyawan Handlers
-function openCreateKaryawanModal() {
+// Master Karyawan Handlers (Dedicated Form Page)
+function openCreateKaryawanPage() {
   editingKaryawan.value = null
-  karyawanForm.value = {
-    nik: 'BWS-EMP-' + Math.floor(1000 + Math.random() * 9000),
-    nama: '',
-    nama_panggilan: '',
-    jk: 'L',
-    email: '',
-    hp: '+62 811-',
-    departemen: 'Human Capital',
-    jabatan: 'Staff Diklat',
-    kantor_cabang: 'Kantor Pusat Sudirman',
-    golongan: 'Officer',
-    st_kerja: 'AKTIF',
-    tgl_masuk: new Date().toISOString().split('T')[0],
-    target_jam_pelatihan: 20,
-    bank_name: '',
-    account_number: '',
-    account_name: ''
-  }
-  showKaryawanModal.value = true
+  karyawanViewMode.value = 'create'
 }
 
-function openEditKaryawanModal(k) {
+function openEditKaryawanPage(k) {
   editingKaryawan.value = k
-  karyawanForm.value = {
-    nik: k.nik,
-    nama: k.nama,
-    nama_panggilan: k.nama_panggilan || '',
-    jk: k.jk || 'L',
-    email: k.email,
-    hp: k.hp || '',
-    departemen: k.departemen || '',
-    jabatan: k.jabatan || '',
-    kantor_cabang: k.kantor_cabang || 'Kantor Pusat Sudirman',
-    golongan: k.golongan || 'Officer',
-    st_kerja: k.st_kerja || 'AKTIF',
-    tgl_masuk: k.tgl_masuk ? k.tgl_masuk.split('T')[0] : '',
-    target_jam_pelatihan: k.target_jam_pelatihan || 20,
-    bank_name: k.bank_name || '',
-    account_number: k.account_number || '',
-    account_name: k.account_name || ''
-  }
-  showKaryawanModal.value = true
+  karyawanViewMode.value = 'edit'
 }
 
-async function submitKaryawanForm() {
-  const ok = await confirmAction({
-    title: editingKaryawan.value ? l('Update Employee?', 'Perbarui Karyawan?') : l('Save Employee?', 'Simpan Karyawan?'),
-    message: l('Are you sure you want to save this employee master data?', 'Apakah Anda yakin ingin menyimpan data master karyawan ini?'),
-    confirmText: l('Yes, Save', 'Ya, Simpan'),
-    variant: 'primary'
-  })
-  if (!ok) return
+async function handleKaryawanFormSaved(message) {
+  karyawanViewMode.value = 'list'
+  editingKaryawan.value = null
+  feedbackType.value = 'success'
+  feedbackMsg.value = message
+  await fetchKaryawanList()
+  await fetchRbacData()
+}
 
-  savingKaryawan.value = true
-  feedbackMsg.value = ''
-  try {
-    if (editingKaryawan.value) {
-      await apiClient.put(`/karyawan/${editingKaryawan.value.karyawan_id}`, karyawanForm.value)
-      feedbackType.value = 'success'
-      feedbackMsg.value = l('Employee record updated successfully.', 'Data karyawan berhasil diperbarui.')
-    } else {
-      await apiClient.post('/karyawan', karyawanForm.value)
-      feedbackType.value = 'success'
-      feedbackMsg.value = l('New employee added successfully.', 'Karyawan baru berhasil ditambahkan.')
-    }
-    showKaryawanModal.value = false
-    await fetchKaryawanList()
-    await fetchRbacData()
-  } catch (err) {
-    feedbackType.value = 'error'
-    feedbackMsg.value = l('Failed to save employee data.', err.response?.data?.message || 'Gagal menyimpan data karyawan.')
-  } finally {
-    savingKaryawan.value = false
-  }
+function handleKaryawanFormCancel() {
+  karyawanViewMode.value = 'list'
+  editingKaryawan.value = null
 }
 
 function openDeleteKaryawanModal(k) {
@@ -610,6 +649,10 @@ async function ensureSubTabData(tab) {
 }
 
 watch(activeSubTab, (tab) => {
+  if (tab !== 'karyawan') {
+    karyawanViewMode.value = 'list'
+    editingKaryawan.value = null
+  }
   ensureSubTabData(tab)
 })
 
@@ -637,8 +680,8 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- Quick Metrics Counters (Dynamic per active tab) -->
-    <div v-if="activeSubTab === 'karyawan'" class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+    <!-- Quick Metrics Counters (Dynamic per active tab, hidden in full-page form) -->
+    <div v-if="activeSubTab === 'karyawan' && karyawanViewMode === 'list'" class="grid grid-cols-2 sm:grid-cols-4 gap-4">
       <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl bg-blue-50 text-[#0067AC] flex items-center justify-center font-bold">
           <BadgeCheck class="w-5 h-5" />
@@ -680,7 +723,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <div v-else class="grid grid-cols-2 sm:grid-cols-4 gap-4">
+    <div v-else-if="activeSubTab !== 'karyawan'" class="grid grid-cols-2 sm:grid-cols-4 gap-4">
       <div class="bg-white rounded-2xl p-4 shadow-sm border border-gray-100 flex items-center gap-3">
         <div class="w-10 h-10 rounded-xl bg-blue-50 text-[#0067AC] flex items-center justify-center font-bold">
           <Users class="w-5 h-5" />
@@ -769,7 +812,8 @@ onMounted(async () => {
             <tr class="bg-[#f8faf9] text-gray-500 font-bold uppercase tracking-wider text-[10px] border-b border-gray-100">
               <th class="py-3 px-4">{{ l('User & Account', 'Pengguna & Akun') }}</th>
               <th class="py-3 px-4">{{ l('Employee & NIK', 'Karyawan & NIK') }}</th>
-              <th class="py-3 px-4">{{ l('Role (User Level)', 'Peran (Tingkat Pengguna)') }}</th>
+              <th class="py-3 px-4">{{ l('Role (User Level)', 'Peran (Role RBAC)') }}</th>
+              <th class="py-3 px-4">{{ l('App Access', 'Akses Aplikasi') }}</th>
               <th class="py-3 px-4">{{ l('Department & Branch', 'Departemen & Cabang') }}</th>
               <th class="py-3 px-4">{{ l('Status', 'Status') }}</th>
               <th class="py-3 px-4 text-right">{{ l('Actions', 'Aksi') }}</th>
@@ -815,6 +859,28 @@ onMounted(async () => {
                   <ShieldCheck v-else class="w-3 h-3" />
                   <span>{{ u.level?.level || u.role_name }}</span>
                 </span>
+              </td>
+
+              <!-- App Access Flags -->
+              <td class="py-3 px-4">
+                <div class="flex flex-wrap items-center gap-1">
+                  <span
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                    :class="(u.can_access_employee_portal ?? true) ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-100 text-gray-400 border-gray-200'"
+                  >
+                    <Check v-if="u.can_access_employee_portal ?? true" class="w-2.5 h-2.5" />
+                    <X v-else class="w-2.5 h-2.5" />
+                    <span>Employee</span>
+                  </span>
+                  <span
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border"
+                    :class="u.can_access_superapp ? 'bg-[#EBF4FC] text-[#0067AC] border-blue-200' : 'bg-gray-100 text-gray-400 border-gray-200'"
+                  >
+                    <Check v-if="u.can_access_superapp" class="w-2.5 h-2.5" />
+                    <X v-else class="w-2.5 h-2.5" />
+                    <span>Superapps</span>
+                  </span>
+                </div>
               </td>
 
               <!-- Department -->
@@ -882,6 +948,17 @@ onMounted(async () => {
     <!-- ============================================================= -->
     <!-- TAB 2: MASTER KARYAWAN (BANK WOORI SAUDARA EMPLOYEE MASTER)   -->
     <!-- ============================================================= -->
+    <EmployeeFormPage
+      v-if="activeSubTab === 'karyawan' && karyawanViewMode !== 'list'"
+      :editing-karyawan="editingKaryawan"
+      :levels="levels"
+      :jk-options="jkOptions"
+      :employee-st-kerja-options="employeeStKerjaOptions"
+      :level-select-options="levelSelectOptions"
+      @saved="handleKaryawanFormSaved"
+      @cancel="handleKaryawanFormCancel"
+    />
+
     <div v-else-if="activeSubTab === 'karyawan'" class="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 flex flex-col gap-4">
       
       <!-- Action & Search Bar -->
@@ -924,7 +1001,7 @@ onMounted(async () => {
           variant="primary"
           pill
           icon="user-plus"
-          @click="openCreateKaryawanModal"
+          @click="openCreateKaryawanPage"
         >
           {{ l('Add New Employee', 'Tambah Karyawan Baru') }}
         </AppButton>
@@ -999,20 +1076,35 @@ onMounted(async () => {
                 </div>
               </td>
 
-              <!-- Linked User Account -->
+              <!-- Linked User Account & Portal Flags -->
               <td class="py-3 px-4">
-                <span
-                  v-if="k.user"
-                  class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-full bg-[#EBF4FC] text-[#0067AC] border border-blue-200"
-                >
-                  <UserCheck class="w-3 h-3" />
-                  <span>{{ l('Active Account', 'Akun Aktif') }}</span>
-                </span>
+                <div v-if="k.user" class="space-y-1">
+                  <div class="flex flex-wrap items-center gap-1">
+                    <span
+                      class="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full border"
+                      :class="(k.user.can_access_employee_portal ?? true) ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-gray-100 text-gray-400 border-gray-200'"
+                    >
+                      <Check v-if="k.user.can_access_employee_portal ?? true" class="w-2.5 h-2.5" />
+                      <X v-else class="w-2.5 h-2.5" />
+                      <span>Emp</span>
+                    </span>
+                    <span
+                      class="inline-flex items-center gap-0.5 text-[10px] font-bold px-2 py-0.5 rounded-full border"
+                      :class="k.user.can_access_superapp ? 'bg-[#EBF4FC] text-[#0067AC] border-blue-200' : 'bg-gray-100 text-gray-400 border-gray-200'"
+                    >
+                      <Check v-if="k.user.can_access_superapp" class="w-2.5 h-2.5" />
+                      <X v-else class="w-2.5 h-2.5" />
+                      <span>Superapp</span>
+                    </span>
+                  </div>
+                  <span class="text-[10px] font-semibold text-gray-600 block">{{ k.user.level?.level || k.user.role_name }}</span>
+                  <span class="text-[10px] font-mono text-gray-400 block truncate max-w-[160px]">{{ k.user.email }}</span>
+                </div>
                 <span
                   v-else
-                  class="text-[10px] text-gray-400 italic"
+                  class="text-[10px] text-amber-600 font-semibold italic"
                 >
-                  {{ l('No account linked', 'Belum ada akun') }}
+                  {{ l('Auto-sync on save', 'Otomatis sinkron saat simpan') }}
                 </span>
               </td>
 
@@ -1020,7 +1112,7 @@ onMounted(async () => {
               <td class="py-3 px-4 text-right">
                 <div class="flex items-center justify-end gap-1.5">
                   <button
-                    @click="openEditKaryawanModal(k)"
+                    @click="openEditKaryawanPage(k)"
                     class="p-1.5 rounded-lg text-gray-500 hover:text-[#0067AC] hover:bg-blue-50 transition"
                     :title="l('Edit Employee Data', 'Ubah Data Karyawan')"
                   >
@@ -1047,7 +1139,21 @@ onMounted(async () => {
     <!-- TAB 3: TINGKAT PERAN (USER LEVEL MANAGEMENT)                   -->
     <!-- ============================================================= -->
     <div v-else-if="activeSubTab === 'levels'" class="flex flex-col gap-4">
-      
+      <div class="flex items-center justify-between bg-white rounded-3xl p-4 border border-gray-100 shadow-xs">
+        <div>
+          <h3 class="text-sm font-extrabold text-gray-900">{{ l('RBAC Roles & Rule Profiles', 'Daftar Role & Profil Rules RBAC') }}</h3>
+          <p class="text-[11px] text-gray-500">{{ l('Create new roles/rules and configure their checklist permissions in the Access Matrix.', 'Buat role/rules baru dan centang hak aksesnya pada Matriks Hak Akses.') }}</p>
+        </div>
+        <button
+          type="button"
+          @click="openCreateLevelModal"
+          class="bg-[#0067AC] hover:bg-[#00528c] text-white px-4 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
+        >
+          <Plus class="w-3.5 h-3.5" />
+          <span>{{ l('Create Role / Rule', 'Buat Role / Rule') }}</span>
+        </button>
+      </div>
+
       <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <div
           v-for="lvl in levels"
@@ -1075,21 +1181,40 @@ onMounted(async () => {
             </p>
           </div>
 
-          <div class="mt-5 pt-3 border-t border-gray-100 flex items-center justify-between">
+          <div class="mt-5 pt-3 border-t border-gray-100 flex items-center justify-between gap-2">
             <div class="leading-tight">
-              <span class="text-xs font-bold text-gray-900 block">{{ lvl.users_count || 1 }} {{ l('Users', 'Pengguna') }}</span>
+              <span class="text-xs font-bold text-gray-900 block">{{ lvl.users_count || 0 }} {{ l('Users', 'Pengguna') }}</span>
               <span class="text-[10px] text-gray-400 font-medium">
-                {{ lvl.is_admin ? l('Full Access (All)', 'Akses Penuh (Semua)') : (lvl.accesses_count || (lvl.accesses ? lvl.accesses.length : 0)) + ' ' + l('Permissions', 'Izin Akses') }}
+                {{ lvl.is_admin ? l('Full Access (All)', 'Akses Penuh (Semua)') : (lvl.accesses_count || (lvl.accesses ? lvl.accesses.length : 0)) + ' ' + l('Rules', 'Rules') }}
               </span>
             </div>
 
-            <button
-              @click="selectLevelForMatrix(lvl)"
-              class="px-3 py-1.5 rounded-full text-xs font-bold bg-[#EBF4FC] text-[#0067AC] hover:bg-[#0067AC] hover:text-white transition flex items-center gap-1 shadow-2xs"
-            >
-              <span>{{ l('Configure RBAC', 'Atur RBAC') }}</span>
-              <ChevronRight class="w-3 h-3" />
-            </button>
+            <div class="flex items-center gap-1">
+              <button
+                type="button"
+                @click="openEditLevelModal(lvl)"
+                class="p-1.5 rounded-full text-gray-400 hover:text-[#0067AC] hover:bg-blue-50 transition cursor-pointer"
+                :title="l('Edit Role', 'Ubah Role')"
+              >
+                <Edit2 class="w-3.5 h-3.5" />
+              </button>
+              <button
+                v-if="!(lvl.is_admin && lvl.level === 'Super Admin')"
+                type="button"
+                @click="deleteLevelItem(lvl)"
+                class="p-1.5 rounded-full text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                :title="l('Delete Role', 'Hapus Role')"
+              >
+                <Trash2 class="w-3.5 h-3.5" />
+              </button>
+              <button
+                @click="selectLevelForMatrix(lvl)"
+                class="px-3 py-1.5 rounded-full text-xs font-bold bg-[#EBF4FC] text-[#0067AC] hover:bg-[#0067AC] hover:text-white transition flex items-center gap-1 shadow-2xs cursor-pointer"
+              >
+                <span>{{ l('Rules', 'Rules') }}</span>
+                <ChevronRight class="w-3 h-3" />
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -1105,17 +1230,25 @@ onMounted(async () => {
       <div class="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         
         <div>
-          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1">{{ l('Select Role to Configure', 'Pilih Peran untuk Dikonfigurasi') }}</span>
+          <span class="text-[10px] font-bold text-gray-400 uppercase tracking-wider block mb-1">{{ l('Select Role / Rule Profile to Configure', 'Pilih Role / Profil Rules untuk Dikonfigurasi') }}</span>
           <div class="flex flex-wrap items-center gap-1.5">
             <button
               v-for="lvl in levels"
               :key="lvl.level_id"
               @click="loadLevelPermissions(lvl.level_id)"
-              class="px-3.5 py-1.5 rounded-full text-xs font-bold transition flex items-center gap-1.5"
+              class="px-3.5 py-1.5 rounded-full text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
               :class="selectedLevelId === lvl.level_id ? 'bg-[#0067AC] text-white shadow-xs' : 'bg-[#f4f6f5] text-gray-700 hover:bg-gray-200'"
             >
               <Crown v-if="lvl.is_admin" class="w-3 h-3 text-amber-300" />
               <span>{{ lvl.level }}</span>
+            </button>
+            <button
+              type="button"
+              @click="openCreateLevelModal"
+              class="px-3 py-1.5 rounded-full text-xs font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 flex items-center gap-1 cursor-pointer"
+            >
+              <Plus class="w-3.5 h-3.5" />
+              <span>{{ l('Create Role / Rule', 'Buat Role / Rule') }}</span>
             </button>
           </div>
         </div>
@@ -1282,16 +1415,48 @@ onMounted(async () => {
             </div>
           </div>
 
-          <!-- Tingkat Peran / Level RBAC -->
-          <div>
-            <label class="font-bold text-gray-700 block mb-1">{{ l('Role & Authority Level (RBAC Level) *', 'Peran & Tingkat Otoritas (Tingkat RBAC) *') }}</label>
-            <AppSearchableSelect
-              v-model="userForm.level_id"
-              :options="levelSelectOptions"
-              :placeholder="l('Select Role & Authority Level...', 'Pilih Peran & Tingkat Otoritas...')"
-              :search-placeholder="l('Search RBAC level...', 'Cari tingkat RBAC...')"
-              input-class="bg-[#f4f6f5] rounded-xl px-3 py-2 border-gray-200 font-bold text-gray-800"
-            />
+          <!-- 3 Pengaturan Utama User: Portal Employee, Superapps, & Pilih Role / Rules -->
+          <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-200 space-y-3">
+            <div class="text-[11px] font-extrabold text-[#002855] uppercase tracking-wider">
+              {{ l('Application Access & RBAC Role', 'Akses Aplikasi & Pilih Role / Rules') }}
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border cursor-pointer transition" :class="userForm.can_access_employee_portal ? 'border-emerald-300 ring-1 ring-emerald-200' : 'border-gray-200'">
+                <input
+                  v-model="userForm.can_access_employee_portal"
+                  type="checkbox"
+                  class="mt-0.5 w-4 h-4 rounded border-gray-300 text-emerald-600 focus:ring-emerald-500"
+                />
+                <div>
+                  <span class="font-bold text-gray-900 block">{{ l('Portal Employee', 'Aplikasi Portal Employee') }}</span>
+                  <span class="text-[10px] text-gray-500">{{ l('Self-service: Classes, Attendance, Certs, Claims', 'Akses mandiri peserta/karyawan') }}</span>
+                </div>
+              </label>
+
+              <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-white border cursor-pointer transition" :class="userForm.can_access_superapp ? 'border-[#0067AC] ring-1 ring-blue-200' : 'border-gray-200'">
+                <input
+                  v-model="userForm.can_access_superapp"
+                  type="checkbox"
+                  class="mt-0.5 w-4 h-4 rounded border-gray-300 text-[#0067AC] focus:ring-[#0067AC]"
+                />
+                <div>
+                  <span class="font-bold text-gray-900 block">{{ l('Superapps (LIS Admin)', 'Aplikasi Superapps (LIS Admin)') }}</span>
+                  <span class="text-[10px] text-gray-500">{{ l('Operational L&D portal based on RBAC Role', 'Portal operasional sesuai Role RBAC') }}</span>
+                </div>
+              </label>
+            </div>
+
+            <div>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Select Role / Rules (RBAC Level)', 'Pilih Role / Rules (Tingkat RBAC)') }}</label>
+              <AppSearchableSelect
+                v-model="userForm.level_id"
+                :options="levelSelectOptions"
+                :placeholder="l('Select Role & Authority Level...', 'Pilih Peran & Rules RBAC...')"
+                :search-placeholder="l('Search RBAC role...', 'Cari role RBAC...')"
+                input-class="bg-white rounded-xl px-3 py-2 border-gray-200 font-bold text-gray-800"
+              />
+            </div>
           </div>
 
           <!-- Departemen & Cabang -->
@@ -1436,227 +1601,7 @@ onMounted(async () => {
       </div>
     </div>
 
-    <!-- ============================================================= -->
-    <!-- MODAL 3: TAMBAH / EDIT KARYAWAN (MASTER KARYAWAN MODAL)       -->
-    <!-- ============================================================= -->
-    <div
-      v-if="showKaryawanModal"
-      class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
-    >
-      <div class="bg-white rounded-3xl w-full max-w-lg shadow-2xl border border-gray-100 overflow-hidden animate-scaleIn max-h-[90vh] flex flex-col">
-        
-        <div class="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-[#f8faf9] shrink-0">
-          <div class="flex items-center gap-2">
-            <BadgeCheck class="w-4 h-4 text-[#0067AC]" />
-            <h3 class="font-extrabold text-sm text-gray-900">
-              {{ editingKaryawan ? l('Edit Employee Master Data', 'Ubah Data Master Karyawan') : l('Add New BWS Employee', 'Tambah Karyawan Baru BWS') }}
-            </h3>
-          </div>
-          <button @click="showKaryawanModal = false" class="text-gray-400 hover:text-gray-600 font-bold">&times;</button>
-        </div>
-
-        <form @submit.prevent="submitKaryawanForm" class="p-5 space-y-4 text-xs overflow-y-auto flex-1">
-          
-          <!-- NIK & Nama Lengkap -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Employee ID (NIK) *', 'NIK Pegawai *') }}</label>
-              <input
-                v-model="karyawanForm.nik"
-                type="text"
-                required
-                :placeholder="l('e.g. BWS-EMP-1020', 'Contoh: BWS-EMP-1020')"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none font-mono"
-              />
-            </div>
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Full Name *', 'Nama Lengkap *') }}</label>
-              <input
-                v-model="karyawanForm.nama"
-                type="text"
-                required
-                :placeholder="l('e.g. Hendro Santoso', 'Contoh: Hendro Santoso')"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <!-- Panggilan & Gender -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Preferred Name', 'Nama Panggilan') }}</label>
-              <input
-                v-model="karyawanForm.nama_panggilan"
-                type="text"
-                :placeholder="l('e.g. Hendro', 'Contoh: Hendro')"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-              />
-            </div>
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Gender', 'Jenis Kelamin') }}</label>
-              <AppSearchableSelect
-                v-model="karyawanForm.jk"
-                :options="jkOptions"
-                :placeholder="l('Select gender...', 'Pilih jenis kelamin...')"
-                :search-placeholder="l('Search...', 'Cari...')"
-                input-class="bg-[#f4f6f5] rounded-xl px-3 py-2 border-gray-200"
-              />
-            </div>
-          </div>
-
-          <!-- Email & No HP -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Corporate Email *', 'Email Korporat *') }}</label>
-              <input
-                v-model="karyawanForm.email"
-                type="email"
-                required
-                placeholder="hendro@bws.co.id"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-              />
-            </div>
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Mobile Number', 'No. Ponsel') }}</label>
-              <input
-                v-model="karyawanForm.hp"
-                type="text"
-                placeholder="+62 811-xxx"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <!-- Departemen & Jabatan -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Department / Division *', 'Departemen / Divisi *') }}</label>
-              <input
-                v-model="karyawanForm.departemen"
-                type="text"
-                required
-                :placeholder="l('e.g. Information Technology', 'Contoh: Teknologi Informasi')"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-              />
-            </div>
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Job Title *', 'Jabatan *') }}</label>
-              <input
-                v-model="karyawanForm.jabatan"
-                type="text"
-                required
-                :placeholder="l('e.g. IT Senior Officer', 'Contoh: Pejabat Senior TI')"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <!-- Kantor Cabang & Golongan -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Branch Office / Work Unit *', 'Kantor Cabang / Unit Kerja *') }}</label>
-              <input
-                v-model="karyawanForm.kantor_cabang"
-                type="text"
-                required
-                :placeholder="l('e.g. Sudirman Head Office', 'Contoh: Kantor Pusat Sudirman')"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-              />
-            </div>
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Grade / Rank', 'Golongan / Pangkat') }}</label>
-              <input
-                v-model="karyawanForm.golongan"
-                type="text"
-                :placeholder="l('e.g. Senior Officer / AVP', 'Contoh: Pejabat Senior / AVP')"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <!-- Status Kerja & Target Jam Pelatihan -->
-          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Employment Status *', 'Status Kepegawaian *') }}</label>
-              <AppSearchableSelect
-                v-model="karyawanForm.st_kerja"
-                :options="employeeStKerjaOptions"
-                :placeholder="l('Select status...', 'Pilih status...')"
-                :search-placeholder="l('Search status...', 'Cari status...')"
-                input-class="bg-[#f4f6f5] rounded-xl px-3 py-2 border-gray-200"
-              />
-            </div>
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Annual Training Hour Target', 'Target Jam Pelatihan Tahunan') }}</label>
-              <input
-                v-model.number="karyawanForm.target_jam_pelatihan"
-                type="number"
-                min="1"
-                placeholder="20"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-              />
-            </div>
-          </div>
-
-          <!-- Rekening Bank Karyawan (Auto-fill Reimbursement) -->
-          <div class="p-3 bg-sky-50/70 border border-sky-200 rounded-xl space-y-2">
-            <div class="text-[11px] font-bold text-[#0067AC] uppercase tracking-wider">
-              {{ l('Bank Account (Auto-fill Reimbursement)', 'Rekening Bank Karyawan (Auto-fill Klaim / Pembayaran)') }}
-            </div>
-            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label class="font-bold text-gray-700 block mb-1">{{ l('Bank Name', 'Nama Bank') }}</label>
-                <input
-                  v-model="karyawanForm.bank_name"
-                  type="text"
-                  placeholder="Bank BWS / Mandiri"
-                  class="w-full bg-white rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label class="font-bold text-gray-700 block mb-1">{{ l('Account Number', 'No. Rekening') }}</label>
-                <input
-                  v-model="karyawanForm.account_number"
-                  type="text"
-                  placeholder="1001-2002-3003"
-                  class="w-full bg-white rounded-xl px-3 py-2 border border-gray-200 font-mono focus:border-[#0067AC] focus:outline-none"
-                />
-              </div>
-              <div>
-                <label class="font-bold text-gray-700 block mb-1">{{ l('Account Name', 'Nama Rekening') }}</label>
-                <input
-                  v-model="karyawanForm.account_name"
-                  type="text"
-                  placeholder="Nama Pemilik Rekening"
-                  class="w-full bg-white rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:outline-none"
-                />
-              </div>
-            </div>
-          </div>
-
-          <!-- Footer Action Buttons -->
-          <div class="pt-4 flex items-center justify-end gap-2 border-t border-gray-100 shrink-0">
-            <button
-              type="button"
-              @click="showKaryawanModal = false"
-              class="px-4 py-2 rounded-full text-xs font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700 transition"
-            >
-              {{ l('Cancel', 'Batal') }}
-            </button>
-            <button
-              type="submit"
-              :disabled="savingKaryawan"
-              class="bg-[#0067AC] hover:bg-[#00528c] text-white px-5 py-2 rounded-full text-xs font-bold transition flex items-center gap-1.5 shadow-xs disabled:opacity-50"
-            >
-              <RefreshCw v-if="savingKaryawan" class="w-3.5 h-3.5 animate-spin" />
-              <span>{{ editingKaryawan ? l('Save Changes', 'Simpan Perubahan') : l('Save Employee', 'Simpan Karyawan') }}</span>
-            </button>
-          </div>
-
-        </form>
-
-      </div>
-    </div>
+    <!-- Employee Master now uses dedicated full-page form (EmployeeFormPage.vue) -->
 
     <!-- ============================================================= -->
     <!-- MODAL 4: KONFIRMASI HAPUS KARYAWAN (DELETE KARYAWAN MODAL)    -->
@@ -1720,6 +1665,101 @@ onMounted(async () => {
           </div>
         </div>
 
+      </div>
+    </div>
+
+    <!-- ============================================================= -->
+    <!-- MODAL 5: CREATE / EDIT RBAC ROLE & RULES MATRIX               -->
+    <!-- ============================================================= -->
+    <div
+      v-if="showLevelModal"
+      class="fixed inset-0 z-50 bg-black/40 backdrop-blur-xs flex items-center justify-center p-4"
+    >
+      <div class="bg-white rounded-3xl w-full max-w-2xl shadow-2xl border border-gray-100 overflow-hidden max-h-[90vh] flex flex-col animate-scaleIn">
+        <div class="px-6 py-4 bg-[#f8faf9] border-b border-gray-100 flex items-center justify-between shrink-0">
+          <div class="flex items-center gap-2">
+            <KeyRound class="w-4 h-4 text-[#0067AC]" />
+            <h3 class="font-bold text-sm text-gray-900">
+              {{ editingLevel ? l('Edit RBAC Role', 'Ubah Role RBAC') : l('Create New RBAC Role & Rules', 'Buat Role & Checklist Rules RBAC Baru') }}
+            </h3>
+          </div>
+          <button type="button" @click="showLevelModal = false" class="text-gray-400 hover:text-gray-600 font-bold cursor-pointer">&times;</button>
+        </div>
+
+        <form @submit.prevent="submitLevelForm" class="p-5 space-y-4 text-xs overflow-y-auto flex-1">
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div class="sm:col-span-2">
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Role / Rule Name *', 'Nama Role / Rules *') }}</label>
+              <input
+                v-model="levelForm.level"
+                type="text"
+                required
+                :placeholder="l('e.g. L&D Finance Verifier', 'Mis. Verifikator Keuangan L&D')"
+                class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
+              />
+            </div>
+            <div>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Short Code', 'Kode Singkat') }}</label>
+              <input
+                v-model="levelForm.role"
+                type="text"
+                :placeholder="l('e.g. FIN', 'Mis. FIN')"
+                class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 font-mono uppercase focus:border-[#0067AC] focus:bg-white focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label class="font-bold text-gray-700 block mb-1">{{ l('Description / Notes', 'Deskripsi / Keterangan') }}</label>
+            <input
+              v-model="levelForm.keterangan"
+              type="text"
+              :placeholder="l('Describe authorities granted by this role...', 'Jelaskan kewenangan yang melekat pada role ini...')"
+              class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
+            />
+          </div>
+
+          <label class="flex items-center gap-2.5 p-3 rounded-xl bg-amber-50/70 border border-amber-200 cursor-pointer">
+            <input v-model="levelForm.is_admin" type="checkbox" class="w-4 h-4 rounded border-gray-300 text-[#0067AC]" />
+            <div>
+              <span class="font-bold text-amber-900 block">{{ l('Full Administrator Access (Bypass Checklist)', 'Akses Administrator Penuh (Bypass Matrix)') }}</span>
+              <span class="text-[10px] text-amber-700">{{ l('Enable only for top Super Admin roles.', 'Aktifkan hanya untuk Super Admin penuh.') }}</span>
+            </div>
+          </label>
+
+          <!-- Checklist Rules on Create -->
+          <div v-if="!editingLevel && !levelForm.is_admin" class="space-y-2">
+            <div class="font-bold text-gray-700">{{ l('Checklist Access Rules for This Role:', 'Ceklist Rules Hak Akses untuk Role ini:') }}</div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-64 overflow-y-auto p-1">
+              <div v-for="mod in permissionModules" :key="mod.code" class="p-3 rounded-2xl bg-[#F8FAFC] border border-gray-200 space-y-1.5">
+                <p class="font-extrabold text-[11px] text-[#002855] border-b border-gray-200 pb-1">{{ mod.name }}</p>
+                <label
+                  v-for="perm in mod.permissions"
+                  :key="perm.key"
+                  class="flex items-start gap-2 py-0.5 cursor-pointer"
+                >
+                  <input
+                    type="checkbox"
+                    :checked="levelForm.controller_keys.includes(perm.key)"
+                    @change="toggleLevelFormPermission(perm.key)"
+                    class="mt-0.5 w-3.5 h-3.5 rounded border-gray-300 text-[#0067AC]"
+                  />
+                  <span class="text-[11px] text-gray-700 leading-tight">{{ perm.name }}</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="pt-4 flex items-center justify-end gap-2 border-t border-gray-100 shrink-0">
+            <button type="button" @click="showLevelModal = false" class="px-4 py-2 rounded-full text-xs font-semibold bg-gray-100 hover:bg-gray-200 text-gray-700 cursor-pointer">
+              {{ l('Cancel', 'Batal') }}
+            </button>
+            <button type="submit" :disabled="savingLevel" class="bg-[#0067AC] hover:bg-[#00528c] text-white px-5 py-2 rounded-full text-xs font-bold flex items-center gap-1.5 cursor-pointer disabled:opacity-50">
+              <RefreshCw v-if="savingLevel" class="w-3.5 h-3.5 animate-spin" />
+              <span>{{ editingLevel ? l('Save Changes', 'Simpan Perubahan') : l('Create Role & Rules', 'Simpan Role & Rules') }}</span>
+            </button>
+          </div>
+        </form>
       </div>
     </div>
 

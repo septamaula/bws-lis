@@ -85,54 +85,80 @@ class CompetencyAggregationService
                 continue;
             }
 
-            $achievedLevel = max(1, min(4, (int) ($item['level'] ?? $comp->level ?? 1)));
-
-            $existing = EmployeeCompetency::where('karyawan_id', $karyawan->karyawan_id)
-                ->where('competency_id', $comp->id)
-                ->first();
-
-            $prevLevel = $existing?->current_level;
-            $newLevel = $prevLevel !== null ? max((int) $prevLevel, $achievedLevel) : $achievedLevel;
-
             $alreadyLoggedForEnrollment = EmployeeCompetencyHistory::where('karyawan_id', $karyawan->karyawan_id)
                 ->where('competency_id', $comp->id)
                 ->where('class_enrollment_id', $enrollment->id)
                 ->exists();
 
-            if (! $existing || $newLevel > (int) $prevLevel || ! $alreadyLoggedForEnrollment) {
-                EmployeeCompetency::updateOrCreate(
-                    [
-                        'karyawan_id' => $karyawan->karyawan_id,
-                        'competency_id' => $comp->id,
-                    ],
-                    [
-                        'current_level' => $newLevel,
-                        'source' => 'TRAINING',
-                        'last_training_program_id' => $program->id,
-                        'last_training_class_id' => $class->id,
-                        'achieved_at' => now(),
-                        'notes' => "Lulus pelatihan {$program->title} ({$class->class_code})",
-                    ]
-                );
-
-                if (! $alreadyLoggedForEnrollment) {
-                    EmployeeCompetencyHistory::create([
-                        'karyawan_id' => $karyawan->karyawan_id,
-                        'competency_id' => $comp->id,
-                        'previous_level' => $prevLevel,
-                        'new_level' => $newLevel,
-                        'source' => 'TRAINING',
-                        'training_program_id' => $program->id,
-                        'training_class_id' => $class->id,
-                        'class_enrollment_id' => $enrollment->id,
-                        'notes' => "Diperoleh setelah lulus kelas {$class->class_code} — {$program->title}",
-                        'recorded_by' => $actorUserId,
-                        'recorded_at' => now(),
-                    ]);
-                }
-
-                $synced++;
+            if ($alreadyLoggedForEnrollment) {
+                continue;
             }
+
+            $programLevel = max(1, min(4, (int) ($item['level'] ?? $comp->level ?? 1)));
+            $gainedWeight = round(max(1.0, min(100.0, (float) ($item['weight'] ?? 100))), 2);
+
+            $existing = EmployeeCompetency::where('karyawan_id', $karyawan->karyawan_id)
+                ->where('competency_id', $comp->id)
+                ->first();
+
+            $prevClearedLevel = (int) ($existing?->current_level ?? 0);
+            $prevTargetLevel = (int) ($existing?->target_level ?? $prevClearedLevel);
+            $prevWeight = (float) ($existing?->progress_weight ?? ($prevClearedLevel > 0 ? 100.0 : 0.0));
+            $wasCleared = (bool) ($existing?->is_cleared ?? ($prevClearedLevel > 0 && $prevWeight >= 100.0));
+
+            // Already cleared at or above this program's target level -> nothing more to accumulate
+            if ($prevClearedLevel >= $programLevel && ($wasCleared || $prevTargetLevel <= $programLevel)) {
+                continue;
+            }
+
+            $newTargetLevel = max($prevTargetLevel, $programLevel);
+
+            // If starting a higher level after clearing a lower level, weight starts fresh toward the higher level
+            $startingWeight = ($wasCleared && $prevTargetLevel < $newTargetLevel) ? 0.0 : $prevWeight;
+            $newTotalWeight = min(100.0, round($startingWeight + $gainedWeight, 2));
+            $isClearedNow = $newTotalWeight >= 100.0;
+            $newClearedLevel = $isClearedNow ? max($prevClearedLevel, $newTargetLevel) : $prevClearedLevel;
+
+            $statusNote = $isClearedNow
+                ? "Lulus {$program->title} ({$class->class_code}) • +{$gainedWeight}% -> 100% CLEARED Lv.{$newTargetLevel}"
+                : "Lulus {$program->title} ({$class->class_code}) • +{$gainedWeight}% -> Progres {$newTotalWeight}% (Target Lv.{$newTargetLevel})";
+
+            EmployeeCompetency::updateOrCreate(
+                [
+                    'karyawan_id' => $karyawan->karyawan_id,
+                    'competency_id' => $comp->id,
+                ],
+                [
+                    'current_level' => $newClearedLevel,
+                    'target_level' => $newTargetLevel,
+                    'progress_weight' => $newTotalWeight,
+                    'is_cleared' => $isClearedNow,
+                    'source' => 'TRAINING',
+                    'last_training_program_id' => $program->id,
+                    'last_training_class_id' => $class->id,
+                    'achieved_at' => now(),
+                    'notes' => $statusNote,
+                ]
+            );
+
+            EmployeeCompetencyHistory::create([
+                'karyawan_id' => $karyawan->karyawan_id,
+                'competency_id' => $comp->id,
+                'previous_level' => $prevClearedLevel > 0 ? $prevClearedLevel : null,
+                'new_level' => $newClearedLevel,
+                'target_level' => $newTargetLevel,
+                'weight_gained' => $gainedWeight,
+                'total_weight_after' => $newTotalWeight,
+                'source' => 'TRAINING',
+                'training_program_id' => $program->id,
+                'training_class_id' => $class->id,
+                'class_enrollment_id' => $enrollment->id,
+                'notes' => $statusNote,
+                'recorded_by' => $actorUserId,
+                'recorded_at' => now(),
+            ]);
+
+            $synced++;
         }
 
         return $synced;
@@ -223,6 +249,7 @@ class CompetencyAggregationService
                         'title' => $prog->title,
                         'status' => $prog->status,
                         'program_level' => (int) ($pc['level'] ?? 1),
+                        'weight' => round(max(1.0, min(100.0, (float) ($pc['weight'] ?? 100))), 2),
                     ];
                 }
             }
@@ -253,9 +280,12 @@ class CompetencyAggregationService
                 $actual = $actualByCompId->get($comp->id);
                 $reqLevel = (int) $req->required_level;
                 $actLevel = $actual ? (int) $actual->current_level : 0;
+                $progTargetLevel = $actual ? (int) ($actual->target_level ?? $actLevel) : 0;
+                $progWeight = $actual ? (float) ($actual->progress_weight ?? ($actLevel > 0 ? 100.0 : 0.0)) : 0.0;
+                $isCleared = $actual ? (bool) ($actual->is_cleared ?? ($actLevel > 0 && $progWeight >= 100.0)) : false;
                 $gap = $actLevel - $reqLevel;
 
-                if (! $actual) {
+                if (! $actual || ($actLevel === 0 && $progWeight <= 0)) {
                     $status = 'MISSING';
                     $missingCount++;
                 } elseif ($actLevel < $reqLevel) {
@@ -296,6 +326,9 @@ class CompetencyAggregationService
                     'required_level_label' => Competency::resolveLevelLabel($reqLevel),
                     'actual_level' => $actLevel,
                     'actual_level_label' => $actLevel > 0 ? Competency::resolveLevelLabel($actLevel) : 'Belum Dimiliki',
+                    'target_level' => $progTargetLevel,
+                    'progress_weight' => $progWeight,
+                    'is_cleared' => $isCleared,
                     'gap' => $gap,
                     'status' => $status,
                     'source' => $actual?->source,
@@ -316,7 +349,10 @@ class CompetencyAggregationService
                     'name' => $ec->competency?->name,
                     'cluster' => $ec->competency?->cluster,
                     'actual_level' => (int) $ec->current_level,
-                    'actual_level_label' => Competency::resolveLevelLabel((int) $ec->current_level),
+                    'actual_level_label' => (int) $ec->current_level > 0 ? Competency::resolveLevelLabel((int) $ec->current_level) : 'Dalam Progres',
+                    'target_level' => (int) ($ec->target_level ?? $ec->current_level),
+                    'progress_weight' => (float) ($ec->progress_weight ?? ((int) $ec->current_level > 0 ? 100.0 : 0.0)),
+                    'is_cleared' => (bool) ($ec->is_cleared ?? ((int) $ec->current_level > 0)),
                     'source' => $ec->source,
                     'achieved_at' => $ec->achieved_at?->toIso8601String(),
                 ])

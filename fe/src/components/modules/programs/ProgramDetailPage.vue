@@ -719,12 +719,17 @@ onMounted(() => {
                 <span v-if="comp.code" class="font-mono text-[11px] font-bold text-[#0067AC] mr-1.5">{{ comp.code }}</span>
                 <span class="font-bold text-gray-900">{{ comp.name }}</span>
               </div>
-              <span
-                class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border shrink-0"
-                :class="competencyLevelBadgeClass(comp.level)"
-              >
-                {{ comp.level_label || `Level ${comp.level}` }}
-              </span>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-extrabold bg-blue-50 text-[#0067AC] border border-blue-200">
+                  +{{ comp.weight ?? 100 }}%
+                </span>
+                <span
+                  class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold border"
+                  :class="competencyLevelBadgeClass(comp.level)"
+                >
+                  {{ comp.level_label || `Level ${comp.level}` }}
+                </span>
+              </div>
             </div>
           </div>
           <p v-else class="text-xs text-gray-400 italic">

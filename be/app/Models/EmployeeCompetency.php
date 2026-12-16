@@ -11,6 +11,9 @@ class EmployeeCompetency extends Model
         'karyawan_id',
         'competency_id',
         'current_level',
+        'target_level',
+        'progress_weight',
+        'is_cleared',
         'source',
         'last_training_program_id',
         'last_training_class_id',
@@ -20,6 +23,9 @@ class EmployeeCompetency extends Model
 
     protected $casts = [
         'current_level' => 'integer',
+        'target_level' => 'integer',
+        'progress_weight' => 'float',
+        'is_cleared' => 'boolean',
         'achieved_at' => 'datetime',
     ];
 

@@ -299,6 +299,7 @@ class ProgramApiController extends Controller
             'competencies.*.name' => 'nullable|string|max:180',
             'competencies.*.level' => 'nullable|integer|min:1|max:4',
             'competencies.*.level_label' => 'nullable|string|max:80',
+            'competencies.*.weight' => 'nullable|numeric|min:1|max:100',
         ]);
 
         $this->validateDatePeriod($validated['start_date'] ?? null, $validated['end_date'] ?? null);
@@ -661,6 +662,7 @@ class ProgramApiController extends Controller
             'competencies.*.name' => 'nullable|string|max:180',
             'competencies.*.level' => 'nullable|integer|min:1|max:4',
             'competencies.*.level_label' => 'nullable|string|max:80',
+            'competencies.*.weight' => 'nullable|numeric|min:1|max:100',
         ]);
 
         $effectiveStart = array_key_exists('start_date', $validated) ? $validated['start_date'] : $program->start_date?->toDateString();
@@ -1710,6 +1712,7 @@ class ProgramApiController extends Controller
                 $master = $id ? $masterMap->get($id) : null;
                 $level = (int) ($master?->level ?? $c['level'] ?? 1);
                 $level = max(1, min(4, $level));
+                $weight = round(max(1.0, min(100.0, (float) ($c['weight'] ?? 100))), 2);
 
                 return [
                     'id' => $id,
@@ -1718,6 +1721,7 @@ class ProgramApiController extends Controller
                     'level' => $level,
                     'level_label' => trim((string) ($master?->level_label ?? $c['level_label'] ?? Competency::resolveLevelLabel($level))),
                     'cluster' => $master?->cluster ?? ($c['cluster'] ?? null),
+                    'weight' => $weight,
                 ];
             })
             ->unique(fn ($c) => $c['id'] ? 'id_'.$c['id'] : 'code_'.$c['code'].'_'.$c['name'])

@@ -11,6 +11,8 @@ import {
   Building2,
   Smartphone,
   CheckCircle2,
+  ShieldAlert,
+  X,
 } from 'lucide-vue-next';
 import apiClient from '@/api/client';
 import type { LearnerUser } from '@/types/learner';
@@ -26,9 +28,43 @@ const baseUrl = import.meta.env.BASE_URL || '/';
 const demoUsers = ref<LearnerUser[]>([]);
 const email = ref<string>('peserta@bws.co.id');
 const password = ref<string>('password123');
+const targetApp = ref<'employee' | 'superapp'>('employee');
 const showPassword = ref<boolean>(false);
 const loading = ref<boolean>(false);
 const error = ref<string>('');
+const noAccessModal = ref<{
+  open: boolean;
+  code: string;
+  title: string;
+  message: string;
+  canSwitchEmployee: boolean;
+  canSwitchSuperapp: boolean;
+}>({
+  open: false,
+  code: '',
+  title: '',
+  message: '',
+  canSwitchEmployee: false,
+  canSwitchSuperapp: false,
+});
+
+function resolveSuperappUrl(token: string): string {
+  const configured = import.meta.env.VITE_OPS_URL;
+  if (configured) {
+    return `${String(configured).replace(/\/+$/, '')}/login#sso_token=${encodeURIComponent(token)}`;
+  }
+  const { protocol, hostname, port, pathname, origin } = window.location;
+  if (port === '5175') {
+    return `${protocol}//${hostname}:5174/login#sso_token=${encodeURIComponent(token)}`;
+  }
+  if (port === '5174') {
+    return `${protocol}//${hostname}:5173/login#sso_token=${encodeURIComponent(token)}`;
+  }
+  if (pathname.includes('/mobile')) {
+    return `${origin}${pathname.replace(/\/mobile.*$/, '/admin/login')}#sso_token=${encodeURIComponent(token)}`;
+  }
+  return `${origin}/admin/login#sso_token=${encodeURIComponent(token)}`;
+}
 
 const quickDemoUsers = computed(() =>
   demoUsers.value.filter((u) =>
@@ -55,19 +91,57 @@ onMounted(() => {
 async function handleSubmit() {
   loading.value = true;
   error.value = '';
+  noAccessModal.value.open = false;
   try {
     const { data } = await apiClient.post('/auth/login', {
       email: email.value,
       password: password.value,
+      target_app: targetApp.value,
     });
+    if (targetApp.value === 'superapp') {
+      window.location.href = resolveSuperappUrl(data.token);
+      return;
+    }
     sessionStorage.setItem('bws_pwa_token', data.token);
     sessionStorage.setItem('bws_pwa_user', JSON.stringify(data.user));
     emit('login-success', data.user, data.token);
   } catch (err: unknown) {
-    const axiosErr = err as { response?: { data?: { errors?: { email?: string[] }; message?: string } } };
+    const axiosErr = err as {
+      response?: {
+        status?: number;
+        data?: {
+          code?: string;
+          allowed_apps?: { employee?: boolean; superapp?: boolean };
+          errors?: { email?: string[] };
+          message?: string;
+        };
+      };
+    };
+    const status = axiosErr.response?.status;
+    const resp = axiosErr.response?.data;
+    if (
+      status === 403 &&
+      resp?.code &&
+      ['NO_SUPERAPP_ACCESS', 'NO_EMPLOYEE_PORTAL_ACCESS', 'NO_APP_ACCESS', 'ACCOUNT_INACTIVE'].includes(resp.code)
+    ) {
+      noAccessModal.value = {
+        open: true,
+        code: resp.code,
+        title:
+          resp.code === 'ACCOUNT_INACTIVE'
+            ? l('Account Inactive', 'Akun Tidak Aktif')
+            : l('Portal Access Restricted', 'Akses Portal Dibatasi'),
+        message:
+          resp.message ||
+          l('You do not have permission to enter the selected portal.', 'Anda tidak memiliki akses masuk ke portal tersebut.'),
+        canSwitchEmployee: Boolean(resp.allowed_apps?.employee) && targetApp.value !== 'employee',
+        canSwitchSuperapp: Boolean(resp.allowed_apps?.superapp) && targetApp.value !== 'superapp',
+      };
+      return;
+    }
     error.value =
-      axiosErr.response?.data?.errors?.email?.[0] ||
-      axiosErr.response?.data?.message ||
+      resp?.errors?.email?.[0] ||
+      resp?.message ||
       l(
         'Failed to connect to Bank Woori Saudara authentication server.',
         'Gagal terhubung ke server autentikasi Bank Woori Saudara.'
@@ -75,6 +149,12 @@ async function handleSubmit() {
   } finally {
     loading.value = false;
   }
+}
+
+function switchDestinationAndRetry(nextApp: 'employee' | 'superapp') {
+  noAccessModal.value.open = false;
+  targetApp.value = nextApp;
+  void handleSubmit();
 }
 
 function getDemoLabel(roleName: string) {
@@ -199,12 +279,49 @@ function getDemoLabel(roleName: string) {
             </div>
           </div>
 
+          <div class="space-y-1.5">
+            <label class="block text-xs font-bold text-gray-700">
+              {{ l('Destination Portal', 'Pilih Tujuan Aplikasi') }}
+            </label>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                @click="targetApp = 'employee'"
+                class="p-3 rounded-2xl border text-left transition flex items-start gap-2 cursor-pointer"
+                :class="targetApp === 'employee'
+                  ? 'bg-emerald-50 border-emerald-600 ring-2 ring-emerald-500/20 text-emerald-950'
+                  : 'bg-[#F8FAFC] border-gray-200 text-gray-600 hover:border-gray-300'"
+              >
+                <Smartphone class="w-4 h-4 shrink-0 mt-0.5" :class="targetApp === 'employee' ? 'text-emerald-600' : 'text-gray-400'" />
+                <div>
+                  <span class="block text-xs font-extrabold leading-tight">Portal Employee</span>
+                  <span class="block text-[10px] text-gray-500 mt-0.5 leading-tight">{{ l('Self-Service', 'Mandiri Pegawai') }}</span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                @click="targetApp = 'superapp'"
+                class="p-3 rounded-2xl border text-left transition flex items-start gap-2 cursor-pointer"
+                :class="targetApp === 'superapp'
+                  ? 'bg-[#EBF4FC] border-[#0067AC] ring-2 ring-[#0067AC]/20 text-[#002855]'
+                  : 'bg-[#F8FAFC] border-gray-200 text-gray-600 hover:border-gray-300'"
+              >
+                <ShieldCheck class="w-4 h-4 shrink-0 mt-0.5" :class="targetApp === 'superapp' ? 'text-[#0067AC]' : 'text-gray-400'" />
+                <div>
+                  <span class="block text-xs font-extrabold leading-tight">Superapps</span>
+                  <span class="block text-[10px] text-gray-500 mt-0.5 leading-tight">{{ l('LIS Admin Ops', 'Portal Admin') }}</span>
+                </div>
+              </button>
+            </div>
+          </div>
+
           <button
             type="submit"
             :disabled="loading"
             class="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-[#002855] via-[#003876] to-[#0067AC] hover:opacity-95 text-white font-bold text-sm shadow-lg shadow-[#003876]/25 transition transform active:scale-[0.98] flex items-center justify-center gap-2.5 disabled:opacity-50 cursor-pointer"
           >
-            <span>{{ loading ? l('Authenticating...', 'Mengautentikasi...') : l('Sign In to Employee Portal', 'Masuk ke Portal Pegawai') }}</span>
+            <span>{{ loading ? l('Authenticating...', 'Mengautentikasi...') : (targetApp === 'superapp' ? l('Sign In to Superapps', 'Masuk ke Superapps') : l('Sign In to Employee Portal', 'Masuk ke Portal Pegawai')) }}</span>
             <ArrowRight v-if="!loading" class="w-4 h-4" />
           </button>
         </form>
@@ -275,5 +392,50 @@ function getDemoLabel(roleName: string) {
         <span>Learning Integrated System (LIS) Mobile Portal</span>
       </div>
     </footer>
+
+    <!-- NO-ACCESS NOTIFICATION MODAL -->
+    <div v-if="noAccessModal.open" class="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div class="fixed inset-0 bg-slate-950/65 backdrop-blur-xs" @click="noAccessModal.open = false"></div>
+      <div class="relative z-10 bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4">
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-start gap-3">
+            <div class="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+              <ShieldAlert class="w-5 h-5" />
+            </div>
+            <div>
+              <h3 class="text-base font-extrabold text-gray-900">{{ noAccessModal.title }}</h3>
+              <p class="text-[11px] font-mono text-rose-600 font-bold mt-0.5">{{ noAccessModal.code }}</p>
+            </div>
+          </div>
+          <button type="button" @click="noAccessModal.open = false" class="p-1.5 rounded-full hover:bg-gray-100 text-gray-400 cursor-pointer">
+            <X class="w-4 h-4" />
+          </button>
+        </div>
+        <div class="p-3.5 rounded-2xl bg-rose-50/70 border border-rose-200 text-xs text-rose-900 leading-relaxed">
+          {{ noAccessModal.message }}
+        </div>
+        <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-gray-100">
+          <button type="button" @click="noAccessModal.open = false" class="px-4 py-2 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold cursor-pointer">
+            {{ l('Close', 'Tutup') }}
+          </button>
+          <button
+            v-if="noAccessModal.canSwitchEmployee"
+            type="button"
+            @click="switchDestinationAndRetry('employee')"
+            class="px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold cursor-pointer"
+          >
+            {{ l('Enter Portal Employee', 'Masuk ke Portal Employee') }}
+          </button>
+          <button
+            v-if="noAccessModal.canSwitchSuperapp"
+            type="button"
+            @click="switchDestinationAndRetry('superapp')"
+            class="px-5 py-2 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-extrabold cursor-pointer"
+          >
+            {{ l('Enter Superapps', 'Masuk ke Superapps') }}
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>

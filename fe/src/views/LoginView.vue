@@ -20,7 +20,10 @@ import {
   Building2,
   Award,
   Clock,
-  Sparkles
+  Sparkles,
+  Smartphone,
+  ShieldAlert,
+  X
 } from 'lucide-vue-next'
 
 const router = useRouter()
@@ -32,12 +35,61 @@ const selectedUser = ref(null)
 const email = ref('admin@bws.co.id')
 const password = ref('password123')
 const remember = ref(true)
+const targetApp = ref('superapp') // 'superapp' | 'employee'
 const showPassword = ref(false)
 const showAllRoles = ref(false)
 const processing = ref(false)
 const errorMessage = ref('')
 
+// Access Denied Notification Modal
+const noAccessModal = ref({
+  open: false,
+  code: '',
+  title: '',
+  message: '',
+  canSwitchEmployee: false,
+  canSwitchSuperapp: false
+})
+
+function resolveEmployeePortalUrl(token) {
+  const configured = import.meta.env.VITE_EMPLOYEE_PORTAL_URL
+  if (configured) {
+    return `${configured.replace(/\/+$/, '')}/#sso_token=${encodeURIComponent(token)}`
+  }
+  const { protocol, hostname, port, pathname, origin } = window.location
+  if (port === '5173') {
+    return `${protocol}//${hostname}:5174/#sso_token=${encodeURIComponent(token)}`
+  }
+  if (port === '5174') {
+    return `${protocol}//${hostname}:5175/#sso_token=${encodeURIComponent(token)}`
+  }
+  if (pathname.includes('/admin')) {
+    return `${origin}${pathname.replace(/\/admin.*$/, '/mobile/')}` + `#sso_token=${encodeURIComponent(token)}`
+  }
+  return `${origin}/mobile/#sso_token=${encodeURIComponent(token)}`
+}
+
 onMounted(async () => {
+  // Handle SSO handoff if redirected from Employee Portal
+  const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''))
+  const ssoToken = hashParams.get('sso_token')
+  if (ssoToken) {
+    try {
+      const { data } = await apiClient.get('/auth/me', {
+        headers: { Authorization: `Bearer ${ssoToken}` }
+      })
+      if (data?.user && data.user.can_access_superapp) {
+        auth.setSession(data.user, ssoToken, true)
+        window.history.replaceState(null, '', window.location.pathname)
+        router.replace({ name: 'dashboard' })
+        return
+      }
+    } catch {
+      // Ignore invalid sso token
+    }
+    window.history.replaceState(null, '', window.location.pathname)
+  }
+
   try {
     const { data } = await apiClient.get('/demo-users')
     demoUsers.value = data.demoUsers || []
@@ -65,17 +117,43 @@ function getInitials(name) {
 async function submit() {
   processing.value = true
   errorMessage.value = ''
+  noAccessModal.value.open = false
   try {
-    await auth.login(email.value, password.value, remember.value)
+    const data = await auth.login(email.value, password.value, remember.value, targetApp.value)
+    if (targetApp.value === 'employee') {
+      window.location.href = resolveEmployeePortalUrl(data.token)
+      return
+    }
     router.push({ name: 'dashboard' })
   } catch (err) {
+    const status = err.response?.status
+    const resp = err.response?.data || {}
+    if (status === 403 && ['NO_SUPERAPP_ACCESS', 'NO_EMPLOYEE_PORTAL_ACCESS', 'NO_APP_ACCESS', 'ACCOUNT_INACTIVE'].includes(resp.code)) {
+      noAccessModal.value = {
+        open: true,
+        code: resp.code,
+        title: resp.code === 'ACCOUNT_INACTIVE'
+          ? l('Account Inactive', 'Akun Tidak Aktif')
+          : l('Portal Access Restricted', 'Akses Aplikasi Dibatasi'),
+        message: resp.message || l('You do not have permission to enter the selected portal.', 'Anda tidak memiliki akses masuk ke portal yang dipilih.'),
+        canSwitchEmployee: Boolean(resp.allowed_apps?.employee) && targetApp.value !== 'employee',
+        canSwitchSuperapp: Boolean(resp.allowed_apps?.superapp) && targetApp.value !== 'superapp'
+      }
+      return
+    }
     errorMessage.value =
-      err.response?.data?.errors?.email?.[0] ||
-      err.response?.data?.message ||
+      resp.errors?.email?.[0] ||
+      resp.message ||
       l('Invalid email or password. Please try again.', 'Email atau kata sandi tidak sesuai. Silakan coba lagi.')
   } finally {
     processing.value = false
   }
+}
+
+async function switchDestinationAndRetry(nextApp) {
+  noAccessModal.value.open = false
+  targetApp.value = nextApp
+  await submit()
 }
 </script>
 
@@ -163,6 +241,46 @@ async function submit() {
               >
                 <Eye v-if="!showPassword" class="w-4 h-4" />
                 <EyeOff v-else class="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          <!-- Destination Portal Choice (Superapps vs Portal Employee) -->
+          <div class="space-y-1.5">
+            <label class="block text-xs font-bold text-slate-700">{{ $l('Destination Application', 'Pilih Tujuan Aplikasi') }}</label>
+            <div class="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                @click="targetApp = 'superapp'"
+                class="p-3 rounded-2xl border text-left transition flex items-start gap-2.5 cursor-pointer"
+                :class="targetApp === 'superapp'
+                  ? 'bg-[#EBF4FC] border-[#0067AC] ring-2 ring-[#0067AC]/20 text-[#002855]'
+                  : 'bg-[#F8FAFC] border-slate-200 text-slate-600 hover:border-slate-300'"
+              >
+                <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0" :class="targetApp === 'superapp' ? 'bg-[#0067AC] text-white' : 'bg-white text-slate-500 border border-slate-200'">
+                  <ShieldCheck class="w-4 h-4" />
+                </div>
+                <div class="min-w-0">
+                  <span class="block text-xs font-extrabold leading-tight">{{ $l('Superapps', 'Superapps') }}</span>
+                  <span class="block text-[10px] text-slate-500 mt-0.5 leading-tight">{{ $l('LIS Admin & L&D Ops', 'Portal Admin & Ops') }}</span>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                @click="targetApp = 'employee'"
+                class="p-3 rounded-2xl border text-left transition flex items-start gap-2.5 cursor-pointer"
+                :class="targetApp === 'employee'
+                  ? 'bg-emerald-50 border-emerald-600 ring-2 ring-emerald-500/20 text-emerald-950'
+                  : 'bg-[#F8FAFC] border-slate-200 text-slate-600 hover:border-slate-300'"
+              >
+                <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0" :class="targetApp === 'employee' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-500 border border-slate-200'">
+                  <Smartphone class="w-4 h-4" />
+                </div>
+                <div class="min-w-0">
+                  <span class="block text-xs font-extrabold leading-tight">{{ $l('Portal Employee', 'Portal Employee') }}</span>
+                  <span class="block text-[10px] text-slate-500 mt-0.5 leading-tight">{{ $l('Self-Service Portal', 'Mandiri Karyawan') }}</span>
+                </div>
               </button>
             </div>
           </div>
@@ -262,6 +380,59 @@ async function submit() {
         </div>
       </div>
 
+    </div>
+
+    <!-- NO-ACCESS NOTIFICATION MODAL -->
+    <div v-if="noAccessModal.open" class="fixed inset-0 z-50 flex items-center justify-center p-4">
+      <div class="fixed inset-0 bg-slate-950/65 backdrop-blur-xs" @click="noAccessModal.open = false"></div>
+      <div class="relative z-10 bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4">
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-start gap-3">
+            <div class="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
+              <ShieldAlert class="w-5 h-5" />
+            </div>
+            <div>
+              <h3 class="text-base font-extrabold text-gray-900">{{ noAccessModal.title }}</h3>
+              <p class="text-[11px] font-mono text-rose-600 font-bold mt-0.5">{{ noAccessModal.code }}</p>
+            </div>
+          </div>
+          <button type="button" @click="noAccessModal.open = false" class="p-1.5 rounded-full hover:bg-gray-100 text-gray-400 cursor-pointer">
+            <X class="w-4 h-4" />
+          </button>
+        </div>
+
+        <div class="p-3.5 rounded-2xl bg-rose-50/70 border border-rose-200 text-xs text-rose-900 leading-relaxed">
+          {{ noAccessModal.message }}
+        </div>
+
+        <div class="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-gray-100">
+          <button
+            type="button"
+            @click="noAccessModal.open = false"
+            class="px-4 py-2 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold cursor-pointer"
+          >
+            {{ $l('Close', 'Tutup') }}
+          </button>
+          <button
+            v-if="noAccessModal.canSwitchEmployee"
+            type="button"
+            @click="switchDestinationAndRetry('employee')"
+            class="px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Smartphone class="w-3.5 h-3.5" />
+            <span>{{ $l('Enter Portal Employee', 'Masuk ke Portal Employee') }}</span>
+          </button>
+          <button
+            v-if="noAccessModal.canSwitchSuperapp"
+            type="button"
+            @click="switchDestinationAndRetry('superapp')"
+            class="px-5 py-2 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
+          >
+            <ShieldCheck class="w-3.5 h-3.5" />
+            <span>{{ $l('Enter Superapps', 'Masuk ke Superapps') }}</span>
+          </button>
+        </div>
+      </div>
     </div>
 
   </div>

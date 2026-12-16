@@ -49,6 +49,7 @@ const showModal = ref(false)
 const form = ref({
   competency_id: '',
   current_level: 1,
+  progress_weight: 100,
   source: 'ASSESSMENT',
   notes: ''
 })
@@ -145,6 +146,7 @@ function openAddModal(prefillCompId = null, prefillLevel = 1) {
   form.value = {
     competency_id: prefillCompId || '',
     current_level: Number(prefillLevel || 1),
+    progress_weight: 100,
     source: 'ASSESSMENT',
     notes: ''
   }
@@ -172,6 +174,7 @@ async function handleSaveCompetency() {
     const { data } = await apiClient.post(`/competencies/employees/${selectedKaryawanId.value}`, {
       competency_id: Number(form.value.competency_id),
       current_level: Number(form.value.current_level),
+      progress_weight: Number(form.value.progress_weight ?? 100),
       source: form.value.source,
       notes: form.value.notes?.trim() || null
     })
@@ -393,12 +396,19 @@ onMounted(() => {
                   class="p-2.5 rounded-xl border bg-white flex items-center justify-between gap-2 text-xs"
                   :class="item.status === 'MET' ? 'border-emerald-200' : item.status === 'BELOW_LEVEL' ? 'border-amber-200' : 'border-rose-200'"
                 >
-                  <div class="min-w-0">
+                  <div class="min-w-0 flex-1">
                     <span class="font-mono text-[10px] font-bold text-[#0067AC]">{{ item.code }}</span>
                     <p class="font-bold text-gray-900 truncate">{{ item.name }}</p>
                     <p class="text-[10px] text-gray-500">
                       {{ $l('Target:', 'Standar:') }} Lv.{{ item.required_level }} • {{ $l('Actual:', 'Aktual:') }} {{ item.actual_level > 0 ? `Lv.${item.actual_level}` : $l('None', 'Belum') }}
+                      <span v-if="item.status === 'MET'" class="ml-1 font-bold text-emerald-700">&bull; 100% CLEAR</span>
+                      <span v-else-if="(item.progress_weight || 0) > 0 && !item.is_cleared" class="ml-1 font-bold text-[#0067AC]">
+                        &bull; {{ item.progress_weight }}% / 100% (Lv.{{ item.target_level || item.required_level }})
+                      </span>
                     </p>
+                    <div v-if="(item.progress_weight || 0) > 0 && item.status !== 'MET'" class="w-full h-1.5 rounded-full bg-gray-100 overflow-hidden mt-1">
+                      <div class="h-full bg-[#0067AC] rounded-full transition-all" :style="{ width: Math.min(100, Number(item.progress_weight || 0)) + '%' }"></div>
+                    </div>
                   </div>
                   <button
                     v-if="item.status !== 'MET'"
@@ -429,7 +439,7 @@ onMounted(() => {
                 <thead class="bg-[#F8FAFC] text-[11px] font-bold text-gray-600 uppercase border-b border-gray-200">
                   <tr>
                     <th class="py-3 px-4">{{ $l('Competency', 'Kompetensi') }}</th>
-                    <th class="py-3 px-4 w-40">{{ $l('Achieved Level', 'Level Aktual') }}</th>
+                    <th class="py-3 px-4 w-44">{{ $l('Achieved Level & Progress', 'Level & Progres Bobot') }}</th>
                     <th class="py-3 px-4 w-44">{{ $l('Source / Program', 'Sumber / Program') }}</th>
                     <th class="py-3 px-4 w-24 text-center">{{ $l('Actions', 'Aksi') }}</th>
                   </tr>
@@ -447,9 +457,32 @@ onMounted(() => {
                       <p v-if="ec.notes" class="text-[11px] text-gray-500 mt-0.5">{{ ec.notes }}</p>
                     </td>
                     <td class="py-3 px-4">
-                      <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border" :class="levelBadgeClass(ec.current_level)">
-                        Level {{ ec.current_level }}
-                      </span>
+                      <div class="space-y-1">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                          <span
+                            v-if="ec.current_level > 0"
+                            class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border"
+                            :class="levelBadgeClass(ec.current_level)"
+                          >
+                            Level {{ ec.current_level }}
+                          </span>
+                          <span
+                            v-if="ec.is_cleared !== false && (ec.progress_weight ?? 100) >= 100"
+                            class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-emerald-50 text-emerald-700 border border-emerald-200"
+                          >
+                            100% CLEAR
+                          </span>
+                          <span
+                            v-else
+                            class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-50 text-amber-800 border border-amber-200"
+                          >
+                            {{ ec.progress_weight ?? 0 }}% / 100% (Lv.{{ ec.target_level || 1 }})
+                          </span>
+                        </div>
+                        <div v-if="(ec.progress_weight ?? 100) < 100" class="w-32 h-1.5 rounded-full bg-gray-100 overflow-hidden">
+                          <div class="h-full bg-[#0067AC] rounded-full" :style="{ width: Math.min(100, Number(ec.progress_weight || 0)) + '%' }"></div>
+                        </div>
+                      </div>
                     </td>
                     <td class="py-3 px-4">
                       <span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">{{ ec.source }}</span>
@@ -511,7 +544,7 @@ onMounted(() => {
                           :key="idx"
                           class="px-2 py-0.5 rounded-full bg-blue-50 text-[#0067AC] border border-blue-200 text-[10px] font-bold"
                         >
-                          {{ pc.code || pc.name }} (Lv.{{ pc.level }})
+                          {{ pc.code || pc.name }} (Lv.{{ pc.level }} • +{{ pc.weight ?? 100 }}%)
                         </span>
                       </div>
                       <span v-else class="text-[11px] text-gray-400 italic">-</span>
@@ -563,9 +596,20 @@ onMounted(() => {
 
                 <div class="text-right shrink-0 space-y-0.5">
                   <div class="inline-flex items-center gap-1.5 font-mono font-bold text-[11px]">
+                    <span v-if="Number(h.weight_gained || 0) > 0" class="px-2 py-0.5 rounded-full bg-blue-50 text-[#0067AC] border border-blue-200">
+                      +{{ h.weight_gained }}% &rarr; {{ h.total_weight_after ?? 100 }}%
+                    </span>
                     <span class="text-gray-500">{{ h.previous_level ? `Lv.${h.previous_level}` : $l('None', 'Baru') }}</span>
                     <ArrowRight class="w-3 h-3 text-[#0067AC]" />
-                    <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Lv.{{ h.new_level }}</span>
+                    <span
+                      v-if="(h.total_weight_after ?? 100) >= 100 && h.new_level > 0"
+                      class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"
+                    >
+                      Lv.{{ h.new_level }} CLEAR
+                    </span>
+                    <span v-else class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">
+                      {{ $l('Target', 'Target') }} Lv.{{ h.target_level || 1 }} ({{ h.total_weight_after ?? 0 }}%)
+                    </span>
                   </div>
                   <p class="text-[10px] text-gray-400">{{ formatDateTime(h.recorded_at) }} • {{ h.recorded_by_name }}</p>
                 </div>
@@ -617,6 +661,17 @@ onMounted(() => {
               >
                 <option v-for="s in sourceOptions" :key="s.value" :value="s.value">{{ s.label }}</option>
               </select>
+            </div>
+
+            <div class="sm:col-span-2">
+              <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Progress Weight (%) — 100% = Clear', 'Bobot Progres (%) — 100% = Clear') }}</label>
+              <input
+                v-model.number="form.progress_weight"
+                type="number"
+                min="1"
+                max="100"
+                class="w-full px-3.5 py-2 rounded-xl border border-gray-300 font-mono font-bold text-gray-900 focus:border-[#0067AC] focus:outline-none"
+              />
             </div>
           </div>
 

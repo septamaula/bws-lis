@@ -259,6 +259,9 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // RBAC Roles & Matrix
     Route::get('/rbac/levels', [UserRbacApiController::class, 'indexLevels']);
+    Route::post('/rbac/levels', [UserRbacApiController::class, 'storeLevel']);
+    Route::put('/rbac/levels/{id}', [UserRbacApiController::class, 'updateLevel']);
+    Route::delete('/rbac/levels/{id}', [UserRbacApiController::class, 'destroyLevel']);
     Route::get('/rbac/levels/{id}/access', [UserRbacApiController::class, 'getLevelAccess']);
     Route::post('/rbac/levels/{id}/access', [UserRbacApiController::class, 'updateLevelAccess']);
 
