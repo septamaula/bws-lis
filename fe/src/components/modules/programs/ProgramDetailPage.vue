@@ -910,19 +910,19 @@ onMounted(() => {
 
       <!-- BUDGET BREAKDOWN (RAB) -->
       <div v-if="standardBudgetSum > 0 || program.total_budget > 0" class="bg-white rounded-3xl p-6 sm:p-7 border border-gray-100 shadow-2xs space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between border-b border-gray-100 pb-3 gap-3">
-          <div class="flex items-center gap-2">
+        <div class="flex flex-col xl:flex-row xl:items-center justify-between border-b border-gray-100 pb-3 gap-3">
+          <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
             <Wallet class="w-4 h-4 text-[#0067AC]" />
             <h2 class="text-sm font-bold text-gray-900">{{ $l('Budget Plan Breakdown (RAB)', 'Rencana Anggaran Biaya (RAB)') }}</h2>
           </div>
-          <div class="flex flex-wrap items-center gap-2 text-[11px] font-mono">
-            <span class="px-2.5 py-1 rounded-xl bg-gray-50 text-gray-700 border border-gray-200 font-bold">
+          <div class="flex flex-wrap xl:flex-nowrap items-center gap-2 text-[11px] font-mono">
+            <span class="px-2.5 py-1 rounded-xl bg-gray-50 text-gray-700 border border-gray-200 font-bold whitespace-nowrap">
               {{ $l('Company / Vendor (BULKY):', 'Perusahaan / Vendor (BULKY):') }} {{ formatRupiah(employeeBudgetSummary.bulky_total) }}
             </span>
-            <span class="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+            <span class="px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold whitespace-nowrap">
               {{ $l('Employee / Reimburse (EMPLOYEE):', 'Karyawan / Reimburse (EMPLOYEE):') }} {{ formatRupiah(employeeBudgetSummary.employee_total) }}
             </span>
-            <span class="px-3 py-1 rounded-xl bg-[#EBF4FC] text-[#0067AC] border border-blue-200 font-extrabold">
+            <span class="px-3 py-1 rounded-xl bg-[#EBF4FC] text-[#0067AC] border border-blue-200 font-extrabold whitespace-nowrap">
               {{ $l('Total Budget (RAB):', 'Total Budget (RAB):') }} {{ formatRupiah(program.total_budget) }}
             </span>
           </div>

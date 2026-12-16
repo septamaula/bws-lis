@@ -936,13 +936,13 @@ onMounted(() => {
 
     <!-- 3-Tab Header + Action Toolbar -->
     <div class="bg-white rounded-3xl p-5 border border-gray-200/80 shadow-2xs space-y-4">
-      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-gray-100">
+      <div class="flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-3 pb-4 border-b border-gray-100">
         <!-- 3 TABS: 1. Overview, 2. Budget Vendor / Payment via PIC, 3. Budget Karyawan / Reimburse Mandiri -->
-        <div class="flex flex-wrap items-center gap-1.5 p-1 bg-gray-100 rounded-2xl text-xs font-bold self-start">
+        <div class="flex items-center gap-1.5 p-1 bg-gray-100 rounded-2xl text-xs font-bold self-start overflow-x-auto max-w-full whitespace-nowrap">
           <button
             type="button"
             @click="activeSubTab = 'OVERVIEW'"
-            class="px-4 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+            class="px-3.5 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap"
             :class="activeSubTab === 'OVERVIEW' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'"
           >
             <Table2 class="w-3.5 h-3.5" />
@@ -958,7 +958,7 @@ onMounted(() => {
           <button
             type="button"
             @click="activeSubTab = 'VENDOR'"
-            class="px-4 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+            class="px-3.5 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap"
             :class="activeSubTab === 'VENDOR' ? 'bg-amber-600 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'"
           >
             <Building2 class="w-3.5 h-3.5" />
@@ -974,7 +974,7 @@ onMounted(() => {
           <button
             type="button"
             @click="activeSubTab = 'EMPLOYEE'"
-            class="px-4 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5"
+            class="px-3.5 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap"
             :class="activeSubTab === 'EMPLOYEE' ? 'bg-emerald-600 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'"
           >
             <Users class="w-3.5 h-3.5" />
