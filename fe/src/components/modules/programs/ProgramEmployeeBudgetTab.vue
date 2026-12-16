@@ -1114,7 +1114,6 @@ onMounted(() => {
           <thead>
             <tr class="bg-[#E2E8F0]/80 text-[10px] font-extrabold text-gray-700 uppercase tracking-wider border-b-2 border-gray-300">
               <th class="py-3 px-2.5 w-10 text-center border-r border-gray-200 bg-gray-100 sticky left-0 z-20">No</th>
-              <th class="py-3 px-2.5 min-w-[140px] border-r border-gray-200">Class ID</th>
               <th class="py-3 px-2.5 min-w-[100px] border-r border-gray-200">Program ID</th>
               <th class="py-3 px-2.5 min-w-[145px] border-r border-gray-200">NIK</th>
               <th class="py-3 px-2.5 min-w-[200px] border-r border-gray-200">Name</th>
@@ -1143,7 +1142,7 @@ onMounted(() => {
 
           <tbody class="divide-y divide-gray-200">
             <tr v-if="visibleRows.length === 0">
-              <td :colspan="11 + schema.length" class="py-10 text-center text-gray-400 font-semibold">
+              <td :colspan="10 + schema.length" class="py-10 text-center text-gray-400 font-semibold">
                 {{
                   activeSubTab === 'VENDOR'
                     ? $l('No Payment via PIC / Vendor rows yet. Add a row or switch a row to Payment via PIC.', 'Belum ada baris Payment via PIC / Vendor. Tambah baris atau pilih metode Payment via PIC.')
@@ -1163,20 +1162,6 @@ onMounted(() => {
               <!-- No (Sticky left-0 only) -->
               <td class="py-2 px-2.5 text-center font-mono text-gray-400 border-r border-gray-100 sticky left-0 bg-white z-10">
                 {{ idx + 1 }}
-              </td>
-
-              <!-- Class ID -->
-              <td class="py-2 px-2 border-r border-gray-100">
-                <span v-if="row.is_enrollment" class="font-mono text-[11px] font-bold text-[#0067AC]">{{ row.class_code }}</span>
-                <select
-                  v-else
-                  :value="row.training_class_id || ''"
-                  @change="onRowClassChange(row, $event.target.value)"
-                  class="w-full px-2 py-1 rounded-lg border border-gray-300 bg-white text-[11px] font-mono text-gray-800"
-                >
-                  <option value="">-</option>
-                  <option v-for="c in classes" :key="c.id" :value="c.id">{{ c.class_code }}</option>
-                </select>
               </td>
 
               <!-- Program ID -->
@@ -1301,7 +1286,7 @@ onMounted(() => {
           <tfoot v-if="visibleRows.length > 0" class="bg-[#F1F5F9] border-t-2 border-gray-300 font-extrabold text-xs">
             <tr>
               <td
-                colspan="9"
+                colspan="8"
                 class="py-3 px-4 text-right text-gray-800 uppercase tracking-wider border-r border-gray-200"
               >
                 {{ $l('TOTAL', 'TOTAL') }} ({{ visibleRows.length }} {{ $l('Rows', 'Baris') }})
