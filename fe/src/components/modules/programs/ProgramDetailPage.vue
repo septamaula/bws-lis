@@ -786,135 +786,146 @@ onMounted(() => {
       </div>
 
       <!-- PROGRAM MATERIALS (Split per Class on OPEN_FOR_ALL, flat list on BATCH) -->
-      <div class="bg-white rounded-3xl p-6 sm:p-7 border border-gray-100 shadow-2xs space-y-4">
+      <div v-if="program.execution_type === 'OPEN_FOR_ALL'" class="bg-white rounded-3xl p-6 sm:p-7 border border-gray-100 shadow-2xs space-y-4">
         <div class="flex items-center justify-between border-b border-gray-100 pb-3">
           <div class="flex items-center gap-2">
             <BookOpen class="w-4 h-4 text-[#0067AC]" />
             <h2 class="text-sm font-bold text-gray-900">
-              {{ program.execution_type === 'OPEN_FOR_ALL'
-                ? $l('Class Materials (Open for All)', 'Materi Pelatihan per Kelas (Open for All)')
-                : $l('Program Materials', 'Materi Program')
-              }}
+              {{ $l('Class Materials (Open for All)', 'Materi Pelatihan per Kelas (Open for All)') }}
             </h2>
           </div>
           <span class="text-xs font-semibold text-gray-500 font-mono">
-            {{ program.execution_type === 'OPEN_FOR_ALL'
-              ? `${program.classes?.length || 0} ${$l('Classes', 'Kelas')}`
-              : `${program.materials?.length || 0} ${$l('Materials', 'Materi')}`
-            }}
+            {{ `${program.classes?.length || 0} ${$l('Classes', 'Kelas')}` }}
           </span>
         </div>
 
-        <template v-if="program.execution_type === 'OPEN_FOR_ALL'">
-          <div v-if="!program.classes || program.classes.length === 0" class="py-5 text-center text-xs text-gray-400 font-medium">
-            {{ $l('No classes created for this Open for All program yet.', 'Belum ada kelas pada program Open for All ini.') }}
-          </div>
-          <div v-else class="flex flex-col gap-4">
-            <div
-              v-for="cls in [...program.classes].sort((a, b) => Number(a.id) - Number(b.id))"
-              :key="cls.id"
-              class="rounded-2xl border border-gray-200 overflow-hidden"
-            >
-              <div class="px-4 py-2.5 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
-                <div class="flex items-center gap-2 flex-wrap">
-                  <span class="px-2 py-0.5 rounded-md bg-[#EBF4FC] text-[#0067AC] font-mono text-[11px] font-bold">
-                    {{ cls.class_code }}
-                  </span>
-                  <span class="text-xs font-bold text-gray-900">{{ cls.batch_name }}</span>
-                </div>
-                <span class="text-[11px] font-mono font-semibold text-gray-500">
-                  {{ (cls.sessions || []).length }} {{ $l('Materials', 'Materi') }}
+        <div v-if="!program.classes || program.classes.length === 0" class="py-5 text-center text-xs text-gray-400 font-medium">
+          {{ $l('No classes created for this Open for All program yet.', 'Belum ada kelas pada program Open for All ini.') }}
+        </div>
+        <div v-else class="flex flex-col gap-4">
+          <div
+            v-for="cls in [...program.classes].sort((a, b) => Number(a.id) - Number(b.id))"
+            :key="cls.id"
+            class="rounded-2xl border border-gray-200 overflow-hidden"
+          >
+            <div class="px-4 py-2.5 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="px-2 py-0.5 rounded-md bg-[#EBF4FC] text-[#0067AC] font-mono text-[11px] font-bold">
+                  {{ cls.class_code }}
                 </span>
+                <span class="text-xs font-bold text-gray-900">{{ cls.batch_name }}</span>
               </div>
+              <span class="text-[11px] font-mono font-semibold text-gray-500">
+                {{ (cls.sessions || []).length }} {{ $l('Materials', 'Materi') }}
+              </span>
+            </div>
 
-              <div v-if="!cls.sessions || cls.sessions.length === 0" class="py-4 text-center text-xs text-gray-400">
-                {{ $l('No materials added to this class yet.', 'Belum ada materi pada kelas ini.') }}
-              </div>
+            <div v-if="!cls.sessions || cls.sessions.length === 0" class="py-4 text-center text-xs text-gray-400">
+              {{ $l('No materials added to this class yet.', 'Belum ada materi pada kelas ini.') }}
+            </div>
 
-              <div v-else class="p-3">
-                <DataTable
-                  :data="cls.sessions"
-                  :columns="classSessionColumns"
-                  :export-filename="`BWS_Materi_Kelas_${cls.class_code || cls.id}`"
-                  :show-search="true"
-                  :show-date-range="false"
-                  :show-export="true"
-                  :show-selection="false"
-                  :show-numbering="true"
-                  :default-per-page="10"
-                >
-                  <template #cell-topic="{ row: s }">
-                    <span class="font-bold text-gray-900 block truncate max-w-[240px]" :title="s.topic || s.session_name">{{ s.topic || s.session_name }}</span>
-                  </template>
-                  <template #cell-day="{ row: s }">
-                    <span class="font-mono font-bold text-gray-700">{{ $l(`Day ${s.day || 1}`, `Hari ${s.day || 1}`) }}</span>
-                  </template>
-                  <template #cell-session_date="{ row: s }">
-                    <span class="font-mono text-gray-600">{{ s.session_date ? String(s.session_date).substring(0, 10) : '-' }}</span>
-                  </template>
-                  <template #cell-duration_hours="{ row: s }">
-                    <span class="font-mono text-gray-700">{{ s.duration_hours || 2 }}j</span>
-                  </template>
-                  <template #cell-trainer_name="{ row: s }">
-                    <span class="text-gray-700 font-medium block truncate max-w-[180px]" :title="s.trainer_name || cls.trainer_name || program.facilitator || '-'">
-                      {{ s.trainer_name || cls.trainer_name || program.facilitator || '-' }}
-                    </span>
-                  </template>
-                  <template #cell-material_file_name="{ row: s }">
-                    <button
-                      v-if="s.location_or_url && (String(s.location_or_url).includes('class-attachments/') || String(s.location_or_url).startsWith('/storage/'))"
-                      type="button"
-                      @click="downloadClassAttachment(s.location_or_url, s.material_file_name)"
-                      class="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#0067AC] text-[11px] font-semibold inline-flex items-center gap-1 max-w-[150px] truncate cursor-pointer"
-                    >
-                      <Download class="w-3 h-3 shrink-0" />
-                      <span class="truncate">{{ s.material_file_name || $l('Download', 'Unduh') }}</span>
-                    </button>
-                    <span v-else class="text-gray-400">-</span>
-                  </template>
-                </DataTable>
-              </div>
+            <div v-else class="p-3">
+              <DataTable
+                :data="cls.sessions"
+                :columns="classSessionColumns"
+                :export-filename="`BWS_Materi_Kelas_${cls.class_code || cls.id}`"
+                :show-search="true"
+                :show-date-range="false"
+                :show-export="true"
+                :show-selection="false"
+                :show-numbering="true"
+                :default-per-page="10"
+                :embedded="true"
+              >
+                <template #cell-topic="{ row: s }">
+                  <span class="font-bold text-gray-900 block truncate max-w-[240px]" :title="s.topic || s.session_name">{{ s.topic || s.session_name }}</span>
+                </template>
+                <template #cell-day="{ row: s }">
+                  <span class="font-mono font-bold text-gray-700">{{ $l(`Day ${s.day || 1}`, `Hari ${s.day || 1}`) }}</span>
+                </template>
+                <template #cell-session_date="{ row: s }">
+                  <span class="font-mono text-gray-600">{{ s.session_date ? String(s.session_date).substring(0, 10) : '-' }}</span>
+                </template>
+                <template #cell-duration_hours="{ row: s }">
+                  <span class="font-mono text-gray-700">{{ s.duration_hours || 2 }}j</span>
+                </template>
+                <template #cell-trainer_name="{ row: s }">
+                  <span class="text-gray-700 font-medium block truncate max-w-[180px]" :title="s.trainer_name || cls.trainer_name || program.facilitator || '-'">
+                    {{ s.trainer_name || cls.trainer_name || program.facilitator || '-' }}
+                  </span>
+                </template>
+                <template #cell-material_file_name="{ row: s }">
+                  <button
+                    v-if="s.location_or_url && (String(s.location_or_url).includes('class-attachments/') || String(s.location_or_url).startsWith('/storage/'))"
+                    type="button"
+                    @click="downloadClassAttachment(s.location_or_url, s.material_file_name)"
+                    class="px-2 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#0067AC] text-[11px] font-semibold inline-flex items-center gap-1 max-w-[150px] truncate cursor-pointer"
+                  >
+                    <Download class="w-3 h-3 shrink-0" />
+                    <span class="truncate">{{ s.material_file_name || $l('Download', 'Unduh') }}</span>
+                  </button>
+                  <span v-else class="text-gray-400">-</span>
+                </template>
+              </DataTable>
             </div>
           </div>
-        </template>
-
-        <template v-else>
-          <div v-if="!program.materials || program.materials.length === 0" class="py-5 text-center text-xs text-gray-400 font-medium">
-            {{ $l('No materials added to this program yet.', 'Belum ada materi yang ditambahkan pada program ini.') }}
-          </div>
-
-          <DataTable
-            v-else
-            :data="program.materials"
-            :columns="programMaterialColumns"
-            :export-filename="`BWS_Materi_${program.program_code || program.id}`"
-            :show-search="true"
-            :show-date-range="false"
-            :show-export="true"
-            :show-selection="false"
-            :show-numbering="true"
-            :default-per-page="10"
-          >
-            <template #cell-material_name="{ row: m }">
-              <span class="font-bold text-gray-900">{{ m.material_name }}</span>
-            </template>
-            <template #cell-day="{ row: m }">
-              <span class="font-mono font-bold text-gray-700">{{ $l(`Day ${m.day}`, `Hari ${m.day}`) }}</span>
-            </template>
-            <template #cell-trainer_name="{ row: m }">
-              <span class="text-gray-700 font-medium">{{ m.trainer_name || program.facilitator || '-' }}</span>
-            </template>
-          </DataTable>
-        </template>
+        </div>
       </div>
 
+      <DataTable
+        v-else
+        :data="program.materials || []"
+        :columns="programMaterialColumns"
+        :export-filename="`BWS_Materi_${program.program_code || program.id}`"
+        :show-search="true"
+        :show-date-range="false"
+        :show-export="true"
+        :show-selection="false"
+        :show-numbering="true"
+        :default-per-page="10"
+      >
+        <template #header>
+          <div class="flex items-center gap-2">
+            <BookOpen class="w-4 h-4 text-[#0067AC]" />
+            <h2 class="text-sm font-bold text-gray-900">{{ $l('Program Materials', 'Materi Program') }}</h2>
+          </div>
+        </template>
+        <template #actions>
+          <span class="text-xs font-semibold text-gray-500 font-mono">
+            {{ `${program.materials?.length || 0} ${$l('Materials', 'Materi')}` }}
+          </span>
+        </template>
+        <template #cell-material_name="{ row: m }">
+          <span class="font-bold text-gray-900">{{ m.material_name }}</span>
+        </template>
+        <template #cell-day="{ row: m }">
+          <span class="font-mono font-bold text-gray-700">{{ $l(`Day ${m.day}`, `Hari ${m.day}`) }}</span>
+        </template>
+        <template #cell-trainer_name="{ row: m }">
+          <span class="text-gray-700 font-medium">{{ m.trainer_name || program.facilitator || '-' }}</span>
+        </template>
+      </DataTable>
+
       <!-- BUDGET BREAKDOWN (RAB) -->
-      <div v-if="standardBudgetSum > 0 || program.total_budget > 0" class="bg-white rounded-3xl p-6 sm:p-7 border border-gray-100 shadow-2xs space-y-4">
-        <div class="flex flex-col xl:flex-row xl:items-center justify-between border-b border-gray-100 pb-3 gap-3">
+      <DataTable
+        v-if="standardBudgetSum > 0 || program.total_budget > 0"
+        :data="standardBudgetRows"
+        :columns="standardBudgetColumns"
+        :export-filename="`BWS_RAB_Standar_${program.program_code || program.id}`"
+        :show-search="true"
+        :show-date-range="false"
+        :show-export="true"
+        :show-selection="false"
+        :show-numbering="true"
+        :default-per-page="25"
+      >
+        <template #header>
           <div class="flex items-center gap-2 shrink-0 whitespace-nowrap">
             <Wallet class="w-4 h-4 text-[#0067AC]" />
             <h2 class="text-sm font-bold text-gray-900">{{ $l('Budget Plan Breakdown (RAB)', 'Rencana Anggaran Biaya (RAB)') }}</h2>
           </div>
+        </template>
+        <template #actions>
           <div class="flex flex-wrap xl:flex-nowrap items-center gap-2 text-[11px] font-mono">
             <span class="px-2.5 py-1 rounded-xl bg-gray-50 text-gray-700 border border-gray-200 font-bold whitespace-nowrap">
               {{ $l('Company / Vendor (BULKY):', 'Perusahaan / Vendor (BULKY):') }} {{ formatRupiah(employeeBudgetSummary.bulky_total) }}
@@ -926,55 +937,55 @@ onMounted(() => {
               {{ $l('Total Budget (RAB):', 'Total Budget (RAB):') }} {{ formatRupiah(program.total_budget) }}
             </span>
           </div>
-        </div>
-
-        <DataTable
-          :data="standardBudgetRows"
-          :columns="standardBudgetColumns"
-          :export-filename="`BWS_RAB_Standar_${program.program_code || program.id}`"
-          :show-search="true"
-          :show-date-range="false"
-          :show-export="true"
-          :show-selection="false"
-          :show-numbering="true"
-          :default-per-page="25"
-        >
-          <template #cell-label="{ row }">
-            <span class="font-semibold text-gray-800">{{ $l(row.en, row.id) }}</span>
-          </template>
-          <template #cell-bulky="{ row }">
-            <span class="font-mono font-semibold text-gray-800">{{ formatRupiah(row.bulky) }}</span>
-          </template>
-          <template #cell-employee="{ row }">
-            <span class="font-mono font-bold" :class="row.employee > 0 ? 'text-emerald-700' : 'text-gray-400'">
-              {{ formatRupiah(row.employee) }}
-            </span>
-          </template>
-          <template #cell-total="{ row }">
-            <span class="font-mono font-extrabold text-[#002855]">{{ formatRupiah(row.total) }}</span>
-          </template>
-          <template #tfoot>
-            <tfoot class="bg-[#f8faf9] border-t-2 border-gray-200 font-bold text-xs">
-              <tr>
-                <td colspan="2" class="py-3 px-4 text-gray-800 font-extrabold text-right">
-                  {{ $l('Standard Components Subtotal', 'Subtotal 10 Komponen Standar') }}
-                </td>
-                <td class="py-3 px-4 text-right font-mono text-gray-900">{{ formatRupiah(standardBudgetBulkySum) }}</td>
-                <td class="py-3 px-4 text-right font-mono text-emerald-700">{{ formatRupiah(standardBudgetEmployeeSum) }}</td>
-                <td class="py-3 px-4 text-right font-mono text-sm text-[#0067AC] font-black">{{ formatRupiah(standardBudgetSum) }}</td>
-              </tr>
-            </tfoot>
-          </template>
-        </DataTable>
-      </div>
+        </template>
+        <template #cell-label="{ row }">
+          <span class="font-semibold text-gray-800">{{ $l(row.en, row.id) }}</span>
+        </template>
+        <template #cell-bulky="{ row }">
+          <span class="font-mono font-semibold text-gray-800">{{ formatRupiah(row.bulky) }}</span>
+        </template>
+        <template #cell-employee="{ row }">
+          <span class="font-mono font-bold" :class="row.employee > 0 ? 'text-emerald-700' : 'text-gray-400'">
+            {{ formatRupiah(row.employee) }}
+          </span>
+        </template>
+        <template #cell-total="{ row }">
+          <span class="font-mono font-extrabold text-[#002855]">{{ formatRupiah(row.total) }}</span>
+        </template>
+        <template #tfoot>
+          <tfoot class="bg-[#f8faf9] border-t-2 border-gray-200 font-bold text-xs">
+            <tr>
+              <td colspan="2" class="py-3 px-4 text-gray-800 font-extrabold text-right">
+                {{ $l('Standard Components Subtotal', 'Subtotal 10 Komponen Standar') }}
+              </td>
+              <td class="py-3 px-4 text-right font-mono text-gray-900">{{ formatRupiah(standardBudgetBulkySum) }}</td>
+              <td class="py-3 px-4 text-right font-mono text-emerald-700">{{ formatRupiah(standardBudgetEmployeeSum) }}</td>
+              <td class="py-3 px-4 text-right font-mono text-sm text-[#0067AC] font-black">{{ formatRupiah(standardBudgetSum) }}</td>
+            </tr>
+          </tfoot>
+        </template>
+      </DataTable>
 
       <!-- TABEL RINCIAN BIAYA TAMBAHAN -->
-      <div v-if="program.budget_items && program.budget_items.length > 0" class="bg-white rounded-3xl p-6 sm:p-7 border border-gray-100 shadow-2xs space-y-4">
-        <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+      <DataTable
+        v-if="program.budget_items && program.budget_items.length > 0"
+        :data="program.budget_items"
+        :columns="additionalBudgetColumns"
+        :export-filename="`BWS_RAB_Tambahan_${program.program_code || program.id}`"
+        :show-search="true"
+        :show-date-range="false"
+        :show-export="true"
+        :show-selection="false"
+        :show-numbering="true"
+        :default-per-page="10"
+      >
+        <template #header>
           <div class="flex items-center gap-2">
             <Wallet class="w-4 h-4 text-[#0067AC]" />
             <h2 class="text-sm font-bold text-gray-900">{{ $l('Additional Cost Components', 'Rincian Komponen Biaya Tambahan') }}</h2>
           </div>
+        </template>
+        <template #actions>
           <div class="flex items-center gap-2">
             <button
               v-if="canEditProgram"
@@ -986,97 +997,83 @@ onMounted(() => {
             </button>
             <span class="text-xs font-semibold text-gray-500 font-mono">{{ program.budget_items.length }} {{ $l('Components', 'Komponen') }}</span>
           </div>
-        </div>
-
-        <DataTable
-          :data="program.budget_items"
-          :columns="additionalBudgetColumns"
-          :export-filename="`BWS_RAB_Tambahan_${program.program_code || program.id}`"
-          :show-search="true"
-          :show-date-range="false"
-          :show-export="true"
-          :show-selection="false"
-          :show-numbering="true"
-          :default-per-page="10"
-        >
-          <template #cell-description="{ row: item }">
-            <div>
-              <span class="font-bold text-gray-900 block text-xs">{{ item.description }}</span>
-              <span v-if="item.notes" class="text-[11px] text-gray-400 italic block mt-0.5">{{ item.notes }}</span>
-            </div>
-          </template>
-          <template #cell-bulky="{ row: item }">
-            <span class="font-mono font-semibold text-gray-800 text-xs">{{ formatRupiah(additionalItemBreakdown(item).bulky) }}</span>
-          </template>
-          <template #cell-employee="{ row: item }">
-            <span class="font-mono font-bold text-xs" :class="additionalItemBreakdown(item).employee > 0 ? 'text-emerald-700' : 'text-gray-400'">
-              {{ formatRupiah(additionalItemBreakdown(item).employee) }}
-            </span>
-          </template>
-          <template #cell-total="{ row: item }">
-            <span class="font-mono font-extrabold text-[#002855] text-xs">{{ formatRupiah(additionalItemBreakdown(item).total) }}</span>
-          </template>
-          <template #tfoot>
-            <tfoot class="bg-[#f8faf9] border-t-2 border-gray-200 font-bold text-xs">
-              <tr>
-                <td colspan="2" class="py-3.5 px-4 text-gray-800 font-extrabold text-right">
-                  {{ $l('Additional Cost Subtotal', 'Subtotal Biaya Tambahan') }}
-                </td>
-                <td class="py-3.5 px-4 text-right font-mono text-gray-900">
-                  {{ formatRupiah(program.budget_items.reduce((s, i) => s + additionalItemBreakdown(i).bulky, 0)) }}
-                </td>
-                <td class="py-3.5 px-4 text-right font-mono text-emerald-700">
-                  {{ formatRupiah(program.budget_items.reduce((s, i) => s + additionalItemBreakdown(i).employee, 0)) }}
-                </td>
-                <td class="py-3.5 px-4 text-right font-mono text-sm text-[#0067AC] font-black">
-                  {{ formatRupiah(program.budget_items.reduce((s, i) => s + additionalItemBreakdown(i).total, 0)) }}
-                </td>
-              </tr>
-            </tfoot>
-          </template>
-        </DataTable>
-      </div>
+        </template>
+        <template #cell-description="{ row: item }">
+          <div>
+            <span class="font-bold text-gray-900 block text-xs">{{ item.description }}</span>
+            <span v-if="item.notes" class="text-[11px] text-gray-400 italic block mt-0.5">{{ item.notes }}</span>
+          </div>
+        </template>
+        <template #cell-bulky="{ row: item }">
+          <span class="font-mono font-semibold text-gray-800 text-xs">{{ formatRupiah(additionalItemBreakdown(item).bulky) }}</span>
+        </template>
+        <template #cell-employee="{ row: item }">
+          <span class="font-mono font-bold text-xs" :class="additionalItemBreakdown(item).employee > 0 ? 'text-emerald-700' : 'text-gray-400'">
+            {{ formatRupiah(additionalItemBreakdown(item).employee) }}
+          </span>
+        </template>
+        <template #cell-total="{ row: item }">
+          <span class="font-mono font-extrabold text-[#002855] text-xs">{{ formatRupiah(additionalItemBreakdown(item).total) }}</span>
+        </template>
+        <template #tfoot>
+          <tfoot class="bg-[#f8faf9] border-t-2 border-gray-200 font-bold text-xs">
+            <tr>
+              <td colspan="2" class="py-3.5 px-4 text-gray-800 font-extrabold text-right">
+                {{ $l('Additional Cost Subtotal', 'Subtotal Biaya Tambahan') }}
+              </td>
+              <td class="py-3.5 px-4 text-right font-mono text-gray-900">
+                {{ formatRupiah(program.budget_items.reduce((s, i) => s + additionalItemBreakdown(i).bulky, 0)) }}
+              </td>
+              <td class="py-3.5 px-4 text-right font-mono text-emerald-700">
+                {{ formatRupiah(program.budget_items.reduce((s, i) => s + additionalItemBreakdown(i).employee, 0)) }}
+              </td>
+              <td class="py-3.5 px-4 text-right font-mono text-sm text-[#0067AC] font-black">
+                {{ formatRupiah(program.budget_items.reduce((s, i) => s + additionalItemBreakdown(i).total, 0)) }}
+              </td>
+            </tr>
+          </tfoot>
+        </template>
+      </DataTable>
 
       <!-- TABEL DAFTAR NOMINASI PESERTA -->
-      <div class="bg-white rounded-3xl p-6 sm:p-7 border border-gray-100 shadow-2xs space-y-4">
-        <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+      <DataTable
+        :data="program.participants || []"
+        :columns="participantColumns"
+        :export-filename="`BWS_Nominasi_Peserta_${program.program_code || program.id}`"
+        :show-search="true"
+        :show-date-range="false"
+        :show-export="true"
+        :show-selection="false"
+        :show-numbering="true"
+        :default-per-page="10"
+      >
+        <template #header>
           <div class="flex items-center gap-2">
             <Users class="w-4 h-4 text-[#0067AC]" />
             <h2 class="text-sm font-bold text-gray-900">{{ $l('Registered BWS Employee Nominations', 'Daftar Nominasi Pegawai BWS Terdaftar') }}</h2>
           </div>
+        </template>
+        <template #actions>
           <span class="text-xs font-semibold text-gray-500 font-mono">{{ program.participants?.length || 0 }} {{ $l('Registered Employees', 'Pegawai Terdaftar') }}</span>
-        </div>
-
-        <DataTable
-          :data="program.participants || []"
-          :columns="participantColumns"
-          :export-filename="`BWS_Nominasi_Peserta_${program.program_code || program.id}`"
-          :show-search="true"
-          :show-date-range="false"
-          :show-export="true"
-          :show-selection="false"
-          :show-numbering="true"
-          :default-per-page="10"
-        >
-          <template #cell-nik="{ row: p }">
-            <span class="font-mono font-bold text-[#0067AC]">{{ p.nik || '-' }}</span>
-          </template>
-          <template #cell-name="{ row: p }">
-            <span class="font-bold text-gray-900">{{ p.name }}</span>
-          </template>
-          <template #cell-branch="{ row: p }">
-            <span class="text-gray-700">{{ p.branch || p.department || '-' }}</span>
-          </template>
-          <template #cell-position="{ row: p }">
-            <span class="text-gray-600">{{ p.position || '-' }}</span>
-          </template>
-          <template #cell-status="{ row: p }">
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#0067AC]">
-              {{ p.status }}
-            </span>
-          </template>
-        </DataTable>
-      </div>
+        </template>
+        <template #cell-nik="{ row: p }">
+          <span class="font-mono font-bold text-[#0067AC]">{{ p.nik || '-' }}</span>
+        </template>
+        <template #cell-name="{ row: p }">
+          <span class="font-bold text-gray-900">{{ p.name }}</span>
+        </template>
+        <template #cell-branch="{ row: p }">
+          <span class="text-gray-700">{{ p.branch || p.department || '-' }}</span>
+        </template>
+        <template #cell-position="{ row: p }">
+          <span class="text-gray-600">{{ p.position || '-' }}</span>
+        </template>
+        <template #cell-status="{ row: p }">
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-50 text-[#0067AC]">
+            {{ p.status }}
+          </span>
+        </template>
+      </DataTable>
 
       <!-- PANEL OTORISASI: APPROVAL BY DOCUMENT vs MULTI-APPROVAL WORKFLOW -->
       
@@ -1197,6 +1194,7 @@ onMounted(() => {
             :show-selection="false"
             :show-numbering="true"
             :default-per-page="10"
+            :embedded="true"
           >
             <template #cell-action_at="{ row: h }">
               <span class="font-mono text-[11px] text-gray-500">{{ h.action_at ? h.action_at.substring(0, 16).replace('T', ' ') : '-' }}</span>

@@ -84,6 +84,10 @@ const props = defineProps({
   footerNote: {
     type: String,
     default: ''
+  },
+  embedded: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -341,7 +345,7 @@ function clearDateRange() {
 </script>
 
 <template>
-  <div class="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 flex flex-col gap-4 w-full">
+  <div :class="embedded ? 'flex flex-col gap-4 w-full' : 'bg-white rounded-3xl p-5 shadow-sm border border-gray-100 flex flex-col gap-4 w-full'">
     
     <!-- Header / Title & Actions Slot -->
     <div v-if="title || subtitle || $slots.header || $slots.actions" class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
