@@ -934,15 +934,15 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- 3-Tab Header + Action Toolbar -->
+    <!-- Unified Card: 3-Tab Header + Action Toolbar + DataTable -->
     <div class="bg-white rounded-3xl p-5 border border-gray-200/80 shadow-2xs space-y-4">
       <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-4 border-b border-gray-100">
         <!-- 3 TABS: 1. Overview, 2. Budget Vendor / Payment via PIC, 3. Budget Karyawan / Reimburse Mandiri -->
-        <div class="flex items-center gap-1.5 p-1 bg-gray-100 rounded-2xl text-xs font-bold self-start overflow-x-auto max-w-full whitespace-nowrap">
+        <div class="flex flex-wrap items-center gap-1 p-1 bg-gray-100 rounded-2xl text-xs font-bold self-start">
           <button
             type="button"
             @click="activeSubTab = 'OVERVIEW'"
-            class="px-3.5 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            class="px-3 py-1.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
             :class="activeSubTab === 'OVERVIEW' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'"
           >
             <Table2 class="w-3.5 h-3.5" />
@@ -958,7 +958,7 @@ onMounted(() => {
           <button
             type="button"
             @click="activeSubTab = 'VENDOR'"
-            class="px-3.5 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            class="px-3 py-1.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
             :class="activeSubTab === 'VENDOR' ? 'bg-amber-600 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'"
           >
             <Building2 class="w-3.5 h-3.5" />
@@ -974,7 +974,7 @@ onMounted(() => {
           <button
             type="button"
             @click="activeSubTab = 'EMPLOYEE'"
-            class="px-3.5 py-2 rounded-xl transition cursor-pointer flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+            class="px-3 py-1.5 rounded-xl transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap"
             :class="activeSubTab === 'EMPLOYEE' ? 'bg-emerald-600 text-white shadow-xs' : 'text-gray-600 hover:text-gray-900'"
           >
             <Users class="w-3.5 h-3.5" />
@@ -989,11 +989,11 @@ onMounted(() => {
         </div>
 
         <!-- Import / Export / Save Buttons -->
-        <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-1.5 shrink-0">
           <button
             type="button"
             @click="downloadBudgetTemplateXlsx"
-            class="px-3 py-2 rounded-xl bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            class="px-3 py-1.5 rounded-xl bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <Download class="w-3.5 h-3.5 text-[#0067AC]" />
             <span>{{ $l('Template .xlsx', 'Templat .xlsx') }}</span>
@@ -1002,7 +1002,7 @@ onMounted(() => {
           <button
             type="button"
             @click="budgetImportInputRef?.click()"
-            class="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#0067AC] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            class="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 border border-blue-200 text-[#0067AC] text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <Upload class="w-3.5 h-3.5" />
             <span>{{ $l('Import Excel', 'Import Excel') }}</span>
@@ -1018,7 +1018,7 @@ onMounted(() => {
           <button
             type="button"
             @click="exportCurrentMatrixXlsx"
-            class="px-3 py-2 rounded-xl bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            class="px-3 py-1.5 rounded-xl bg-white hover:bg-gray-50 border border-gray-300 text-gray-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <FileSpreadsheet class="w-3.5 h-3.5 text-emerald-700" />
             <span>{{ $l('Export .xlsx', 'Ekspor .xlsx') }}</span>
@@ -1027,7 +1027,7 @@ onMounted(() => {
           <button
             type="button"
             @click="fetchEmployeeBudgets"
-            class="px-3 py-2 rounded-xl border border-gray-300 text-xs font-bold text-gray-600 hover:bg-gray-50 flex items-center gap-1.5 cursor-pointer"
+            class="px-2.5 py-1.5 rounded-xl border border-gray-300 text-xs font-bold text-gray-600 hover:bg-gray-50 flex items-center gap-1.5 cursor-pointer"
           >
             <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loading }" />
           </button>
@@ -1036,9 +1036,9 @@ onMounted(() => {
             type="button"
             :disabled="saving"
             @click="saveEmployeeBudgets"
-            class="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
+            class="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm disabled:opacity-50 cursor-pointer"
           >
-            <Save class="w-4 h-4" />
+            <Save class="w-3.5 h-3.5" />
             <span>{{ saving ? $l('Saving...', 'Menyimpan...') : $l('Save All Changes', 'Simpan Perubahan') }}</span>
           </button>
         </div>
@@ -1099,25 +1099,24 @@ onMounted(() => {
           ) }}
         </span>
       </div>
-    </div>
+      <!-- STANDARD DATA TABLE (embedded in unified card) -->
+      <div v-if="loading" class="p-12 text-center text-xs text-gray-500">
+        {{ $l('Loading budget spreadsheet...', 'Memuat tabel anggaran format Excel...') }}
+      </div>
 
-    <!-- STANDARD DATA TABLE -->
-    <div v-if="loading" class="bg-white rounded-3xl border border-gray-200 shadow-xs p-12 text-center text-xs text-gray-500">
-      {{ $l('Loading budget spreadsheet...', 'Memuat tabel anggaran format Excel...') }}
-    </div>
-
-    <DataTable
-      v-else
-      :data="visibleRows"
-      :columns="budgetTableColumns"
-      :export-filename="`BWS_RAB_Peserta_${programCode || 'program'}`"
-      :show-search="true"
-      :show-date-range="false"
-      :show-export="true"
-      :show-selection="false"
-      :show-numbering="true"
-      :default-per-page="25"
-    >
+      <DataTable
+        v-else
+        :data="visibleRows"
+        :columns="budgetTableColumns"
+        :export-filename="`BWS_RAB_Peserta_${programCode || 'program'}`"
+        :show-search="true"
+        :show-date-range="false"
+        :show-export="true"
+        :show-selection="false"
+        :show-numbering="true"
+        :default-per-page="25"
+        :embedded="true"
+      >
       <template #cell-program_code>
         <span class="font-mono text-[11px] text-gray-500">{{ programCode || '-' }}</span>
       </template>
@@ -1246,6 +1245,7 @@ onMounted(() => {
         </tfoot>
       </template>
     </DataTable>
+    </div>
 
     <datalist id="bws-budget-karyawan-niks">
       <option v-for="k in karyawans" :key="k.karyawan_id" :value="k.nik">
