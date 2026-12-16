@@ -16,10 +16,13 @@ import {
   ShieldCheck
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
 import SubpageHeader from '@/components/SubpageHeader.vue'
 import { useI18n } from '@/i18n'
 
 const { l } = useI18n()
+const auth = useAuthStore()
+const canApproveFinal = computed(() => auth.hasPermission('approvals/payment_final') || auth.hasPermission('transaction/checker_approve'))
 
 const props = defineProps({
   initialFormId: {
@@ -483,7 +486,7 @@ function printSheet() {
 
         <!-- Kadiv Final Approval Action Panel -->
         <div
-          v-if="['DRAFT', 'SUBMITTED', 'APPROVED_FINAL'].includes(activeFormPayload.form.status)"
+          v-if="canApproveFinal && ['DRAFT', 'SUBMITTED', 'APPROVED_FINAL'].includes(activeFormPayload.form.status)"
           class="p-4 rounded-2xl bg-[#F8FAFC] border border-blue-200 space-y-3 text-xs print:hidden"
         >
           <div class="flex items-center gap-2 font-extrabold text-[#002855]">

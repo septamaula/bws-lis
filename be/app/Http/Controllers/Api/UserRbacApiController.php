@@ -143,6 +143,18 @@ class UserRbacApiController extends Controller
                 ],
             ],
             [
+                'code' => 'approvals',
+                'name' => 'Akses Approval & Otorisasi Berjenjang',
+                'description' => 'Hak persetujuan multi-approval pada TNA, Anggaran, Kelas, & Pembayaran',
+                'permissions' => [
+                    ['key' => 'approvals/manage', 'name' => 'Kelola Rules Multi-Approval', 'desc' => 'Mengakses menu & mengatur skema tahapan Multi-Approval'],
+                    ['key' => 'approvals/tna_budget_transfer', 'name' => 'Approval Transfer Anggaran TNA', 'desc' => 'Menyetujui atau menolak pemindahan anggaran antar program TNA'],
+                    ['key' => 'approvals/payment_l1', 'name' => 'Approval 1 Pembayaran (L&D Ops)', 'desc' => 'Validasi & Approval 1 rincian Detail Pembayaran'],
+                    ['key' => 'approvals/payment_final', 'name' => 'Approval Final Pembayaran (Kadiv)', 'desc' => 'Otorisasi final Kadiv & pencairan pada Realization Payment'],
+                    ['key' => 'approvals/voucher_claim', 'name' => 'Otorisasi Pengajuan Pembayaran / Klaim', 'desc' => 'Menyetujui / menolak voucher pengajuan pembayaran'],
+                ],
+            ],
+            [
                 'code' => 'master_rbac',
                 'name' => 'Kelola Pengguna & RBAC',
                 'description' => 'Manajemen akun login, peran, hak akses, dan master karyawan',

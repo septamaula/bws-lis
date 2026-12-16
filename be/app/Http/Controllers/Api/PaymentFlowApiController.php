@@ -368,6 +368,14 @@ class PaymentFlowApiController extends Controller
      */
     public function validateDetail(Request $request, int $id): JsonResponse
     {
+        $user = $request->user();
+        $isSuperAdmin = $user && ($user->role_name === 'Super Admin' || ($user->level && $user->level->is_admin));
+        if (! $isSuperAdmin && ! ($user?->hasAccess('approvals/payment_l1') || $user?->hasAccess('transaction/checker_approve'))) {
+            return response()->json([
+                'message' => 'Anda tidak memiliki hak akses RBAC untuk melakukan Approval 1 L&D pada Detail Pembayaran.',
+            ], 403);
+        }
+
         $validated = $request->validate([
             'decision' => 'required|in:APPROVE,REJECT',
             'notes' => 'nullable|string|max:500',
@@ -410,6 +418,14 @@ class PaymentFlowApiController extends Controller
      */
     public function bulkValidateDetails(Request $request): JsonResponse
     {
+        $user = $request->user();
+        $isSuperAdmin = $user && ($user->role_name === 'Super Admin' || ($user->level && $user->level->is_admin));
+        if (! $isSuperAdmin && ! ($user?->hasAccess('approvals/payment_l1') || $user?->hasAccess('transaction/checker_approve'))) {
+            return response()->json([
+                'message' => 'Anda tidak memiliki hak akses RBAC untuk melakukan Approval 1 L&D massal.',
+            ], 403);
+        }
+
         $validated = $request->validate([
             'detail_ids' => 'required|array|min:1',
             'detail_ids.*' => 'integer|exists:payment_details,id',
@@ -706,6 +722,14 @@ class PaymentFlowApiController extends Controller
      */
     public function finalApproveForm(Request $request, int $id): JsonResponse
     {
+        $user = $request->user();
+        $isSuperAdmin = $user && ($user->role_name === 'Super Admin' || ($user->level && $user->level->is_admin));
+        if (! $isSuperAdmin && ! ($user?->hasAccess('approvals/payment_final') || $user?->hasAccess('transaction/checker_approve'))) {
+            return response()->json([
+                'message' => 'Anda tidak memiliki hak akses RBAC untuk melakukan Approval Final Kadiv / Pencairan.',
+            ], 403);
+        }
+
         $validated = $request->validate([
             'decision' => 'required|in:APPROVE,REJECT,REVISED,DISBURSE',
             'notes' => 'nullable|string|max:500',

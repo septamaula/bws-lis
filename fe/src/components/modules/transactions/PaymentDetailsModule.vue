@@ -18,11 +18,14 @@ import {
   X
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
 import SubpageHeader from '@/components/SubpageHeader.vue'
 import AppNumberInput from '@/components/AppNumberInput.vue'
 import { useI18n } from '@/i18n'
 
 const { l } = useI18n()
+const auth = useAuthStore()
+const canApproveL1 = computed(() => auth.hasPermission('approvals/payment_l1') || auth.hasPermission('transaction/checker_approve'))
 
 const props = defineProps({
   initialSuccessMessage: {
@@ -573,7 +576,7 @@ async function commitImportExcel() {
 
         <div class="flex flex-wrap items-center gap-2">
           <button
-            v-if="selectedPendingCount > 0"
+            v-if="selectedPendingCount > 0 && canApproveL1"
             type="button"
             @click="bulkValidate('APPROVE')"
             :disabled="processing"
@@ -583,7 +586,7 @@ async function commitImportExcel() {
             <span>{{ $l(`Validate L&D App 1 (${selectedPendingCount})`, `Validasi L&D App 1 (${selectedPendingCount})`) }}</span>
           </button>
           <button
-            v-if="selectedPendingCount > 0"
+            v-if="selectedPendingCount > 0 && canApproveL1"
             type="button"
             @click="bulkValidate('REJECT')"
             :disabled="processing"
@@ -707,7 +710,7 @@ async function commitImportExcel() {
                     <Edit3 class="w-3.5 h-3.5" />
                   </button>
                   <button
-                    v-if="row.validation_status === 'PENDING_LND' || row.validation_status === 'REJECTED'"
+                    v-if="canApproveL1 && (row.validation_status === 'PENDING_LND' || row.validation_status === 'REJECTED')"
                     type="button"
                     @click="validateSingle(row, 'APPROVE')"
                     class="px-2 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[10px] cursor-pointer"
@@ -715,7 +718,7 @@ async function commitImportExcel() {
                     App 1
                   </button>
                   <button
-                    v-if="row.validation_status === 'PENDING_LND' || row.validation_status === 'APPROVED_1'"
+                    v-if="canApproveL1 && (row.validation_status === 'PENDING_LND' || row.validation_status === 'APPROVED_1')"
                     type="button"
                     @click="validateSingle(row, 'REJECT')"
                     class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 font-bold text-[10px] cursor-pointer"

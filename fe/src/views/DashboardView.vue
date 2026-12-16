@@ -941,7 +941,14 @@ function canAccessModule(keys = []) {
 }
 
 const isCheckerRole = computed(() => {
-  return auth.hasPermission('class/checker_approve') || auth.hasPermission('transaction/checker_approve') || auth.user?.role_name === 'HC Learning Head (Checker)' || auth.user?.role_name === 'Super Admin'
+  return auth.hasPermission('class/checker_approve')
+    || auth.hasPermission('transaction/checker_approve')
+    || auth.hasPermission('approvals/voucher_claim')
+    || auth.hasPermission('approvals/payment_l1')
+    || auth.hasPermission('approvals/payment_final')
+    || auth.hasPermission('tna/approve')
+    || auth.user?.role_name === 'HC Learning Head (Checker)'
+    || auth.user?.role_name === 'Super Admin'
 })
 
 const canCreateClass = computed(() => {
@@ -952,12 +959,12 @@ const canManageTna = computed(() => {
   return auth.hasPermission('tna/create') || auth.hasPermission('tna/review') || auth.hasPermission('tna/approve') || auth.user?.role_name === 'Dept Head' || auth.user?.role_name === 'HCBP' || auth.user?.role_name === 'Super Admin'
 })
 
-// Dynamic Multi-Approval Queue breakdown by User Role
+// Dynamic Multi-Approval Queue breakdown by User Role & RBAC Permissions
 const pendingTnaForUser = computed(() => {
   const role = auth.user?.role_name
-  if (role === 'Super Admin') {
+  if (role === 'Super Admin' || auth.user?.is_admin || auth.hasPermission('tna/approve')) {
     return tnaProposals.value.filter(t => ['SUBMITTED', 'CHECKER_REVIEW', 'APPROVER_REVIEW'].includes(t.status))
-  } else if (role === 'HCBP') {
+  } else if (role === 'HCBP' || auth.hasPermission('tna/review')) {
     return tnaProposals.value.filter(t => t.status === 'SUBMITTED')
   } else if (role === 'HC Learning Head (Checker)') {
     return tnaProposals.value.filter(t => t.status === 'CHECKER_REVIEW')
@@ -971,7 +978,7 @@ const pendingTnaForUser = computed(() => {
 
 const pendingClassesForUser = computed(() => {
   const role = auth.user?.role_name
-  if (role === 'Super Admin' || role === 'HC Learning Head (Checker)') {
+  if (role === 'Super Admin' || role === 'HC Learning Head (Checker)' || auth.hasPermission('class/checker_approve')) {
     return trainingClasses.value.filter(c => c.dual_control_status === 'PENDING_CHECKER')
   }
   return []
@@ -983,7 +990,7 @@ const pendingFinancialsForUser = computed(() => {
   return financials.value.filter((f) => {
     if (f.status !== 'PENDING_APPROVAL') return false
     if (auth.user && Number(f.maker_id) === Number(auth.user.id)) return false
-    if (isSuper) return true
+    if (isSuper || auth.hasPermission('approvals/voucher_claim') || auth.hasPermission('transaction/checker_approve')) return true
     if (transactionFlowSteps.value.length > 0) {
       const step = transactionFlowSteps.value.find(s => Number(s.step_order) === Number(f.current_step_order || 1))
       return Boolean(step && step.role_name === role)
@@ -1838,7 +1845,7 @@ const totalPendingApprovalsForUser = computed(() => {
           </div>
 
           <!-- Pill Group 3: User & RBAC Management -->
-          <div v-if="canAccessModule(['users/manage', 'rbac/manage', 'karyawan/manage'])" class="bg-white rounded-full p-2 flex flex-col gap-2 shadow-sm items-center mt-3 border border-gray-100">
+          <div v-if="canAccessModule(['users/manage', 'rbac/manage', 'karyawan/manage', 'approvals/manage'])" class="bg-white rounded-full p-2 flex flex-col gap-2 shadow-sm items-center mt-3 border border-gray-100">
             <div class="relative group">
               <button
                 @click="activeTab = 'rbac'"
@@ -1882,7 +1889,7 @@ const totalPendingApprovalsForUser = computed(() => {
                         <ChevronRight class="w-3.5 h-3.5" />
                       </button>
                     </li>
-                    <li>
+                    <li v-if="canAccessModule(['approvals/manage', 'rbac/manage'])">
                       <button
                         @click="activeTab = 'rbac'; rbacSubTab = 'approvals'"
                         class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition"
@@ -2045,6 +2052,7 @@ const totalPendingApprovalsForUser = computed(() => {
             <!-- 7. RBAC Module Sub-Tabs -->
             <div v-else-if="activeTab === 'rbac'" class="flex items-center gap-1.5 p-1 bg-white border border-gray-100 rounded-full shadow-2xs self-start lg:self-auto overflow-x-auto">
               <button
+                v-if="canAccessModule(['users/manage', 'rbac/manage'])"
                 @click="rbacSubTab = 'users'"
                 class="px-4 py-2 rounded-full text-xs font-bold transition flex items-center gap-1.5 shrink-0"
                 :class="rbacSubTab === 'users' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'"
@@ -2054,6 +2062,7 @@ const totalPendingApprovalsForUser = computed(() => {
               </button>
 
               <button
+                v-if="canAccessModule(['karyawan/manage', 'rbac/manage'])"
                 @click="rbacSubTab = 'karyawan'"
                 class="px-4 py-2 rounded-full text-xs font-bold transition flex items-center gap-1.5 shrink-0"
                 :class="rbacSubTab === 'karyawan' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'"
@@ -2063,6 +2072,7 @@ const totalPendingApprovalsForUser = computed(() => {
               </button>
 
               <button
+                v-if="canAccessModule(['rbac/manage'])"
                 @click="rbacSubTab = 'levels'"
                 class="px-4 py-2 rounded-full text-xs font-bold transition flex items-center gap-1.5 shrink-0"
                 :class="rbacSubTab === 'levels' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'"
@@ -2072,6 +2082,7 @@ const totalPendingApprovalsForUser = computed(() => {
               </button>
 
               <button
+                v-if="canAccessModule(['rbac/manage'])"
                 @click="rbacSubTab = 'matrix'"
                 class="px-4 py-2 rounded-full text-xs font-bold transition flex items-center gap-1.5 shrink-0"
                 :class="rbacSubTab === 'matrix' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'"
@@ -2081,6 +2092,7 @@ const totalPendingApprovalsForUser = computed(() => {
               </button>
 
               <button
+                v-if="canAccessModule(['approvals/manage', 'rbac/manage'])"
                 @click="rbacSubTab = 'approvals'"
                 class="px-4 py-2 rounded-full text-xs font-bold transition flex items-center gap-1.5 shrink-0"
                 :class="rbacSubTab === 'approvals' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:text-gray-900 hover:bg-gray-50'"

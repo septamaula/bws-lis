@@ -19,11 +19,14 @@ import {
   XCircle
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
+import { useAuthStore } from '@/stores/auth'
 import { useI18n } from '@/i18n'
 import AuditTrailPanel from '@/components/AuditTrailPanel.vue'
 import { useConfirm } from '@/composables/useConfirm'
 
 const { l, formatLocaleDate } = useI18n()
+const auth = useAuthStore()
+const canApproveTransfer = computed(() => auth.hasPermission('approvals/tna_budget_transfer') || auth.hasPermission('tna/approve'))
 const { confirmAction } = useConfirm()
 
 const props = defineProps({
@@ -854,7 +857,7 @@ const transferColumns = computed(() => [
             <span class="text-[10px] text-gray-400">
               {{ row.approval_type === 'WORKFLOW' ? l('Without Document', 'Tanpa Dokumen') : l('With Document', 'Dengan Dokumen') }}
             </span>
-            <div v-if="row.status === 'SUBMITTED'" class="flex items-center gap-1 pt-0.5">
+            <div v-if="row.status === 'SUBMITTED' && canApproveTransfer" class="flex items-center gap-1 pt-0.5">
               <button
                 type="button"
                 @click="openWorkflowModal(row, 'APPROVE')"

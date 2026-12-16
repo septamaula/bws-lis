@@ -92,6 +92,8 @@ class TnaApiController extends Controller
                 $canApprove = true;
             } elseif ($currentStep && $currentStep->role_name === $userRole) {
                 $canApprove = true;
+            } elseif ($user?->hasAccess('tna/approve') || ($currentStep && (int) $currentStep->step_order === 1 && $user?->hasAccess('tna/review'))) {
+                $canApprove = true;
             }
         }
 
@@ -373,8 +375,10 @@ class TnaApiController extends Controller
         $flowSteps = $tnaModule ? $tnaModule->flowSteps()->where('is_active', true)->orderBy('step_order')->get() : collect();
         $currentStep = $flowSteps->firstWhere('step_order', $proposal->current_step_order);
 
-        // Validasi otorisasi peran
-        if (! $isSuperAdmin && (! $currentStep || $currentStep->role_name !== $userRole)) {
+        $hasRbacTnaApprove = $user && ($user->hasAccess('tna/approve') || ($currentStep && (int) $currentStep->step_order === 1 && $user->hasAccess('tna/review')));
+
+        // Validasi otorisasi peran atau RBAC
+        if (! $isSuperAdmin && ! $hasRbacTnaApprove && (! $currentStep || $currentStep->role_name !== $userRole)) {
             return response()->json([
                 'message' => 'Anda tidak memiliki hak akses otorisasi untuk tahapan approval saat ini ('.($currentStep?->step_name ?? 'N/A').').',
             ], 403);
