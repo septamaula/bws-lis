@@ -1511,18 +1511,18 @@ async function exportCsv() {
         </div>
 
         <div v-if="isSectionOpen('HIERARCHY')" class="p-4 space-y-3">
-        <div v-if="!selectedTnaNode.programs?.length" class="bg-white rounded-3xl p-8 border border-dashed border-gray-200 text-center text-xs text-gray-400">
+        <div v-if="!selectedTnaNode.programs?.length" class="bg-gray-50/70 rounded-2xl p-8 border border-dashed border-gray-200 text-center text-xs text-gray-400">
           {{ $l('No Training Programs have been created under this TNA yet.', 'Belum ada Program Pelatihan yang diturunkan dari TNA ini.') }}
         </div>
 
-        <div v-else-if="!filteredPrograms.length" class="bg-white rounded-3xl p-8 border border-dashed border-gray-200 text-center text-xs text-gray-400">
+        <div v-else-if="!filteredPrograms.length" class="bg-gray-50/70 rounded-2xl p-8 border border-dashed border-gray-200 text-center text-xs text-gray-400">
           {{ $l('No programs or classes match your search.', 'Tidak ada program atau kelas yang cocok dengan pencarian.') }}
         </div>
 
         <div
           v-for="prog in filteredPrograms"
           :key="prog.id"
-          class="bg-white rounded-3xl border border-gray-200/90 shadow-2xs overflow-hidden"
+          class="bg-white rounded-2xl border border-gray-200 overflow-hidden"
         >
           <!-- Program Row -->
           <div
@@ -1683,7 +1683,7 @@ async function exportCsv() {
           <ChevronRight v-else class="w-4 h-4 text-gray-400 shrink-0" />
         </div>
         <div v-if="isSectionOpen('BUDGET')" class="p-4 space-y-3">
-        <div v-for="prog in activeDrillData.programs" :key="`rab-${prog.id}`" class="bg-white border border-gray-200 rounded-3xl overflow-hidden shadow-2xs">
+        <div v-for="prog in activeDrillData.programs" :key="`rab-${prog.id}`" class="bg-white border border-gray-200 rounded-2xl overflow-hidden">
           <div
             @click="toggleRabProgram(prog.id)"
             class="px-5 py-3 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none hover:bg-blue-50/30 transition"

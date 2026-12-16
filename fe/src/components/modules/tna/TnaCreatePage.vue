@@ -952,7 +952,7 @@ async function submitForm(forceSubmit = null) {
           </div>
 
           <!-- Standard Detail Table for Form Items -->
-          <DetailTable :columns="itemColumns" show-numbering>
+          <DetailTable :columns="itemColumns" show-numbering embedded>
             <template #tbody>
               <tr
                 v-for="(item, idx) in form.items"

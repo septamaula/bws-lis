@@ -786,8 +786,14 @@ const transferColumns = computed(() => [
     </div>
 
     <!-- Transfer History Table -->
-    <div class="bg-white rounded-3xl p-6 shadow-sm border border-gray-100 space-y-4">
-      <div class="flex items-center justify-between border-b border-gray-100 pb-3">
+    <DataTable
+      :data="transfers"
+      :columns="transferColumns"
+      export-filename="riwayat_transfer_anggaran_tna"
+      :default-per-page="10"
+      :show-date-range="false"
+    >
+      <template #header>
         <div class="flex items-center gap-2.5">
           <div class="w-9 h-9 rounded-xl bg-blue-50 text-[#0067AC] flex items-center justify-center">
             <History class="w-4 h-4" />
@@ -797,16 +803,9 @@ const transferColumns = computed(() => [
             <p class="text-[11px] text-gray-400">{{ l('Complete snapshot log of source and destination balances before and after reallocation', 'Catatan lengkap nilai eksisting sebelum dan sesudah pemindahan antar program TNA') }}</p>
           </div>
         </div>
-      </div>
+      </template>
 
-      <DataTable
-        :data="transfers"
-        :columns="transferColumns"
-        export-filename="riwayat_transfer_anggaran_tna"
-        :default-per-page="10"
-        :show-date-range="false"
-      >
-        <template #cell-transfer_code="{ row }">
+      <template #cell-transfer_code="{ row }">
           <div>
             <span class="font-mono font-extrabold text-[#0067AC] text-xs block">{{ row.transfer_code }}</span>
             <span class="text-[10px] text-gray-400">{{ row.proposal?.proposal_code || `TNA #${row.tna_proposal_id}` }}</span>
@@ -890,7 +889,6 @@ const transferColumns = computed(() => [
           <span v-else class="text-xs text-gray-400">-</span>
         </template>
       </DataTable>
-    </div>
 
     <AuditTrailPanel entity-types="TnaProposal" />
 
