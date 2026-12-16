@@ -84,19 +84,58 @@ function formatRating(val) {
 
 function statusBadgeClass(st) {
   const s = String(st || '').toUpperCase()
-  if (s === 'APPROVED' || s === 'APPROVED_FINAL' || s === 'DISBURSED' || s === 'PASSED') {
+  if (['APPROVED', 'APPROVED_FINAL', 'DISBURSED', 'PAID', 'PASSED', 'COMPLETED', 'VERIFIED'].includes(s)) {
     return 'bg-emerald-50 text-emerald-700 border-emerald-200'
   }
-  if (s === 'PENDING_APPROVAL' || s === 'SUBMITTED' || s === 'PENDING_LND' || s === 'IN_PROGRESS') {
+  if (['PENDING_APPROVAL', 'PENDING_CHECKER', 'SUBMITTED', 'PENDING_LND', 'IN_PROGRESS', 'ONGOING', 'REVISED', 'REVISION'].includes(s)) {
     return 'bg-amber-50 text-amber-700 border-amber-200'
   }
-  if (s === 'REJECTED' || s === 'FAILED') {
+  if (['REJECTED', 'FAILED', 'CANCELLED'].includes(s)) {
     return 'bg-rose-50 text-rose-700 border-rose-200'
   }
-  if (s === 'APPROVED_1' || s === 'IN_PAYMENT_FORM') {
+  if (['APPROVED_1', 'IN_PAYMENT_FORM', 'ENROLLED', 'REGISTERED'].includes(s)) {
     return 'bg-blue-50 text-[#0067AC] border-blue-200'
   }
   return 'bg-gray-100 text-gray-700 border-gray-200'
+}
+
+function formatStatusLabel(st) {
+  if (!st) return '-'
+  const s = String(st).toUpperCase().trim()
+  const map = {
+    NOT_STARTED: l('Not Started', 'Belum Dimulai'),
+    ENROLLED: l('Enrolled', 'Terdaftar'),
+    REGISTERED: l('Registered', 'Terdaftar'),
+    IN_PROGRESS: l('In Progress', 'Sedang Berjalan'),
+    ONGOING: l('Ongoing', 'Berlangsung'),
+    COMPLETED: l('Completed', 'Selesai'),
+    PASSED: l('Passed', 'Lulus'),
+    FAILED: l('Failed', 'Tidak Lulus'),
+    DRAFT: l('Draft', 'Draf'),
+    SUBMITTED: l('Submitted', 'Diajukan'),
+    PENDING_CHECKER: l('Pending Checker', 'Menunggu Pemeriksa'),
+    PENDING_APPROVAL: l('Pending Approval', 'Menunggu Persetujuan'),
+    PENDING_LND: l('Pending L&D Review', 'Menunggu Tinjauan L&D'),
+    CHECKER_REVIEW: l('Checker Review', 'Tinjauan Pemeriksa'),
+    APPROVER_REVIEW: l('Approver Review', 'Tinjauan Penyetuju'),
+    APPROVED_1: l('Approved (Stage 1)', 'Disetujui (Tahap 1)'),
+    APPROVED: l('Approved', 'Disetujui'),
+    APPROVED_FINAL: l('Final Approved', 'Disetujui Final'),
+    REVISED: l('Needs Revision', 'Perlu Revisi'),
+    REVISION: l('Needs Revision', 'Perlu Revisi'),
+    REJECTED: l('Rejected', 'Ditolak'),
+    CANCELLED: l('Cancelled', 'Dibatalkan'),
+    VERIFIED: l('Verified', 'Terverifikasi'),
+    IN_PAYMENT_FORM: l('In Payment Form', 'Dalam Form Pembayaran'),
+    DISBURSED: l('Disbursed', 'Dicairkan'),
+    PAID: l('Paid', 'Dibayar')
+  }
+  if (map[s]) return map[s]
+  return s
+    .toLowerCase()
+    .split('_')
+    .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
+    .join(' ')
 }
 
 // Options available in Pilih TNA dropdown
@@ -287,7 +326,7 @@ async function exportExcel() {
       ['TNA Code', tna.proposal_code || '-'],
       ['Division / Dept', tna.department || '-'],
       ['Fiscal Year', tna.year || '-'],
-      ['Status', tna.status || '-'],
+      ['Status', formatStatusLabel(tna.status)],
       ['Generated At', new Date().toLocaleString('id-ID')],
       [],
       ['Indikator / Metric', 'Value'],
@@ -335,7 +374,7 @@ async function exportExcel() {
       'Facilitator / Vendor': p.facilitator || '-',
       'Start Date': p.start_date || '-',
       'End Date': p.end_date || '-',
-      'Status': p.status,
+      'Status': formatStatusLabel(p.status),
       'Classes': p.classes_count,
       'Participants': p.participants_count,
       'Passed': p.passed_count,
@@ -365,7 +404,7 @@ async function exportExcel() {
           'PIC': c.pic_name || '-',
           'Start Date': c.start_date || '-',
           'End Date': c.end_date || '-',
-          'Status': c.dual_control_status,
+          'Status': formatStatusLabel(c.dual_control_status),
           'Sessions': c.sessions_count,
           'Participants': c.participants_count,
           'Passed': c.passed_count,
@@ -418,7 +457,7 @@ async function exportExcel() {
       'Task Score': p.task_score ?? '-',
       'Final Score': p.final_score ?? '-',
       'Grade': p.grade || '-',
-      'Completion Status': p.completion_status || '-',
+      'Completion Status': formatStatusLabel(p.completion_status || 'ENROLLED'),
       'Certificate Number': p.certificate_number || '-',
       'Certificate Issued Date': p.certificate_issued_at || '-'
     }))
@@ -429,7 +468,7 @@ async function exportExcel() {
       'Detail / TRX No': pd.detail_number,
       'Realization Form No': pd.form_number,
       'Form Status': pd.form_status,
-      'Validation Status': pd.validation_status,
+      'Validation Status': formatStatusLabel(pd.validation_status),
       'Program Code': pd.program_code,
       'Program Name': pd.program_name,
       'Class Code': pd.cls_code || '-',
@@ -530,7 +569,7 @@ async function exportPdf() {
         <td>${escHtml(p.department || '-')}</td>
         <td class="num">${p.attendance_percentage ?? '-'}%</td>
         <td class="num">${formatScore(p.pre_test_score)} / ${formatScore(p.post_test_score)} / <strong>${formatScore(p.final_score)}</strong></td>
-        <td>${escHtml(p.completion_status || '-')}</td>
+        <td>${escHtml(formatStatusLabel(p.completion_status || 'ENROLLED'))}</td>
         <td><strong>${escHtml(p.certificate_number || '-')}</strong></td>
         <td>${escHtml(p.certificate_issued_at || '-')}</td>
       </tr>
@@ -557,7 +596,7 @@ async function exportPdf() {
         <td>${escHtml(pd.program_code)} ${pd.cls_code ? `/ ${escHtml(pd.cls_code)}` : ''}</td>
         <td>${escHtml(pd.category)} (${escHtml(pd.payee_type)})</td>
         <td>${escHtml(pd.acc_name || pd.pic_name || '-')}</td>
-        <td>${escHtml(pd.validation_status)}</td>
+        <td>${escHtml(formatStatusLabel(pd.validation_status))}</td>
         <td class="num"><strong>${formatRupiah(pd.total_transfer)}</strong></td>
       </tr>
     `).join('')
@@ -594,7 +633,7 @@ async function exportPdf() {
   <div class="header">
     <div>
       <div class="brand">BANK WOORI SAUDARA — MONITORING TNA: ${escHtml(tna.proposal_code)}</div>
-      <div class="sub">FY ${tna.year} &bull; Proposer: ${escHtml(tna.proposer_name)} &bull; Status: ${escHtml(tna.status)}</div>
+      <div class="sub">FY ${tna.year} &bull; Proposer: ${escHtml(tna.proposer_name)} &bull; Status: ${escHtml(formatStatusLabel(tna.status))}</div>
     </div>
     <div class="meta">
       <div>${l('Printed:', 'Dicetak:')} ${new Date().toLocaleString('id-ID')}</div>
@@ -750,7 +789,7 @@ async function exportPdf() {
               {{ loadingIndex ? $l('Loading TNAs...', 'Memuat TNA...') : $l('No TNA found for selected filter', 'Tidak ada TNA sesuai filter') }}
             </option>
             <option v-for="t in tnaOptions" :key="t.id" :value="t.id">
-              {{ t.proposal_code }} (FY {{ t.year }}) • {{ t.programs_count }} {{ $l('Programs', 'Program') }} • {{ t.classes_count }} {{ $l('Classes', 'Kelas') }} • {{ t.status }}
+              {{ t.proposal_code }} (FY {{ t.year }}) • {{ t.programs_count }} {{ $l('Programs', 'Program') }} • {{ t.classes_count }} {{ $l('Classes', 'Kelas') }} • {{ formatStatusLabel(t.status) }}
             </option>
           </select>
 
@@ -1024,7 +1063,7 @@ async function exportPdf() {
                     {{ prog.execution_type === 'OPEN_FOR_ALL' ? 'OPEN FOR ALL' : 'BATCH' }}
                   </span>
                   <span class="text-[10px] font-bold px-2 py-0.5 rounded-full border" :class="statusBadgeClass(prog.status)">
-                    {{ prog.status }}
+                    {{ formatStatusLabel(prog.status) }}
                   </span>
                 </div>
                 <div class="flex flex-wrap items-center gap-3 text-[11px] text-gray-500 mt-1">
@@ -1086,7 +1125,7 @@ async function exportPdf() {
                     <div class="text-[10px] text-gray-400">{{ cls.method || '-' }} &bull; {{ cls.trainer_name || cls.pic_name || '-' }} &bull; {{ cls.sessions_count }} {{ $l('sessions', 'sesi') }}</div>
                   </td>
                   <td class="px-3 py-2.5 text-center">
-                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(cls.dual_control_status)">{{ cls.dual_control_status }}</span>
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(cls.dual_control_status)">{{ formatStatusLabel(cls.dual_control_status) }}</span>
                   </td>
                   <td class="px-3 py-2.5 text-right font-mono">
                     <strong>{{ cls.participants_count }}</strong>
@@ -1294,7 +1333,7 @@ async function exportPdf() {
                 <td class="px-3 py-2 text-right font-mono font-extrabold text-[#002855]">{{ formatScore(p.final_score) }}</td>
                 <td class="px-3 py-2 text-center">
                   <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(p.completion_status)">
-                    {{ p.completion_status || 'ENROLLED' }}
+                    {{ formatStatusLabel(p.completion_status || 'ENROLLED') }}
                   </span>
                 </td>
                 <td class="px-4 py-2">
@@ -1353,7 +1392,7 @@ async function exportPdf() {
                   <span class="block text-[10px] text-gray-500">{{ pd.acc_name || pd.pic_name || '-' }} ({{ pd.nik_or_acc_no || '-' }})</span>
                 </td>
                 <td class="px-3 py-2 text-center">
-                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(pd.validation_status)">{{ pd.validation_status }}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(pd.validation_status)">{{ formatStatusLabel(pd.validation_status) }}</span>
                 </td>
                 <td class="px-4 py-2 text-right font-mono font-extrabold text-emerald-700">{{ formatRupiah(pd.total_transfer ?? pd.amount) }}</td>
               </tr>
@@ -1368,7 +1407,7 @@ async function exportPdf() {
                   <span class="block text-[10px] text-gray-500">{{ trx.description }}</span>
                 </td>
                 <td class="px-3 py-2 text-center">
-                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(trx.status)">{{ trx.status }}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(trx.status)">{{ formatStatusLabel(trx.status) }}</span>
                 </td>
                 <td class="px-4 py-2 text-right font-mono font-extrabold text-emerald-700">{{ formatRupiah(trx.amount) }}</td>
               </tr>
