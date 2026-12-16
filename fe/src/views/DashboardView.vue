@@ -652,7 +652,7 @@ const breadcrumbItems = computed(() => {
 
 const navigationModules = computed(() => [
   { id: 'dashboard', name: l('LIS Dashboard', 'Dasbor LIS') },
-  { id: 'tna-monitoring', name: l('TNA Monitoring', 'Monitoring TNA') },
+  { id: 'tna-monitoring', name: l('TNA Monitoring', 'Pemantauan TNA') },
   { id: 'tna', name: l('TNA & Plan', 'TNA & Perencanaan') },
   { id: 'tna-history', name: l('TNA History', 'Riwayat TNA') },
   { id: 'program', name: l('Training Programs', 'Program Kerja') },
@@ -671,7 +671,7 @@ const navigationModules = computed(() => [
 const currentTabTitle = computed(() => {
   switch (activeTab.value) {
     case 'dashboard': return l('Executive & Operational Dashboard', 'Dasbor Eksekutif & Operasional')
-    case 'tna-monitoring': return l('TNA End-to-End Monitoring', 'Monitoring TNA Menyeluruh')
+    case 'tna-monitoring': return l('Comprehensive TNA Monitoring', 'Pemantauan TNA Terpadu')
     case 'tna':
       if (tnaViewMode.value === 'main_categories') return l('Main Category Master (TNA)', 'Master Main Category (TNA)')
       if (tnaViewMode.value === 'categories') return l('Training Categories Master (TNA)', 'Master Kategori Pelatihan (TNA)')
@@ -709,7 +709,7 @@ const currentTabTitle = computed(() => {
 const currentTabSubtitle = computed(() => {
   switch (activeTab.value) {
     case 'dashboard': return l('Integrated Learning & Development Operations Portal — Bank Woori Saudara', 'Portal Operasional Terpadu Pembelajaran & Pengembangan — Bank Woori Saudara')
-    case 'tna-monitoring': return l('Track TNA proposals down to Programs, Classes, Budgets, Realizations, Evaluations, and Issued Certificates with Excel & PDF export', 'Pantau TNA hingga Program, Kelas, Anggaran, Realisasi, Evaluasi, dan Sertifikat Terbit lengkap dengan ekspor Excel & PDF')
+    case 'tna-monitoring': return l('Monitor TNA execution across work programs, classes, budgets, realizations, evaluations, and issued certificates with Excel & PDF export', 'Pantau realisasi TNA secara menyeluruh mulai dari program kerja, kelas, anggaran, evaluasi, hingga sertifikat terbit beserta ekspor Excel & PDF')
     case 'tna':
       if (tnaViewMode.value === 'main_categories') return l('Manage top-level Main Category groupings (e.g. IT, Operations, Credit, Risk)', 'Kelola pengelompokan induk Main Category (mis. IT, Operasional, Kredit, Risiko)')
       if (tnaViewMode.value === 'categories') return l('Manage competency clusters, training subjects, and banking curriculum standards', 'Kelola rumpun kompetensi, mata pelatihan, dan standar kurikulum perbankan')

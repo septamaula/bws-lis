@@ -624,15 +624,15 @@ async function exportPdf() {
           <div>
             <div class="flex items-center gap-2 text-blue-200 text-[11px] font-bold uppercase tracking-wider mb-1">
               <Compass class="w-4 h-4" />
-              <span>{{ $l('1-TNA Full Inheritance Monitoring', 'Monitoring 1 TNA Menyeluruh hingga Akar') }}</span>
+              <span>{{ $l('Integrated TNA Execution Overview', 'Ringkasan Pelaksanaan TNA Terpadu') }}</span>
             </div>
             <h2 class="text-2xl font-extrabold tracking-tight">
-              {{ $l('TNA Monitoring', 'Monitoring TNA') }}
+              {{ $l('TNA Monitoring', 'Pemantauan TNA') }}
             </h2>
             <p class="text-xs text-blue-100 mt-1 max-w-2xl">
               {{ $l(
-                'Select a TNA to monitor its complete downward inheritance: Programs, Class Batches, Budgets & Realizations, Evaluations, Participant Scores, and Issued Certificates.',
-                'Pilih 1 TNA untuk memantau seluruh turunannya hingga ke bawah: Program Kerja, Kelas Batch, Anggaran & Realisasi, Evaluasi Kelas, Nilai Peserta, hingga Sertifikat Terbit.'
+                'Select a TNA document to monitor all linked work programs, classes, budget realizations, evaluations, participant scores, and issued certificates.',
+                'Pilih dokumen TNA untuk memantau seluruh program kerja, kelas pelatihan, realisasi anggaran, evaluasi, nilai peserta, hingga sertifikat terbit.'
               ) }}
             </p>
           </div>
