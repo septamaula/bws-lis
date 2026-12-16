@@ -818,32 +818,32 @@ async function exportPdf() {
       </div>
 
       <!-- VIEW TABS: FULL INHERITANCE OR FOCUSED SECTION -->
-      <div class="bg-white rounded-2xl p-2 border border-gray-100 shadow-2xs flex flex-wrap items-center justify-between gap-2">
-        <div class="flex flex-wrap items-center gap-1.5">
+      <div class="bg-white rounded-2xl p-2 border border-gray-100 shadow-2xs flex flex-wrap xl:flex-nowrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1 min-w-0">
           <button
             v-for="tab in [
-              { id: 'ALL', label: $l('Full Inheritance (All Levels)', 'Semua Turunan Lengkap (Full)') },
-              { id: 'HIERARCHY', label: $l(`Programs & Classes (${selectedTnaNode.programs_count} / ${selectedTnaNode.classes_count})`, `Program & Kelas (${selectedTnaNode.programs_count} / ${selectedTnaNode.classes_count})`) },
-              { id: 'BUDGET', label: $l('Budget RAB Breakdown', 'Rincian Anggaran (RAB)') },
+              { id: 'ALL', label: $l('Full View', 'Semua Turunan') },
+              { id: 'HIERARCHY', label: $l(`Programs & Classes (${selectedTnaNode.programs_count}/${selectedTnaNode.classes_count})`, `Program & Kelas (${selectedTnaNode.programs_count}/${selectedTnaNode.classes_count})`) },
+              { id: 'BUDGET', label: $l('Budget (RAB)', 'Rincian RAB') },
               { id: 'EVALUATIONS', label: $l(`Evaluations (${selectedTnaNode.eval_count})`, `Evaluasi (${selectedTnaNode.eval_count})`) },
-              { id: 'PARTICIPANTS', label: $l(`Participants & Certificates (${selectedTnaNode.participants_count})`, `Peserta & Sertifikat (${selectedTnaNode.participants_count})`) },
-              { id: 'PAYMENTS', label: $l(`Payment Realization (${activeDrillData?.payment_details?.length || 0})`, `Realisasi Pembayaran (${activeDrillData?.payment_details?.length || 0})`) }
+              { id: 'PARTICIPANTS', label: $l(`Participants (${selectedTnaNode.participants_count})`, `Peserta & Sertifikat (${selectedTnaNode.participants_count})`) },
+              { id: 'PAYMENTS', label: $l(`Payments (${activeDrillData?.payment_details?.length || 0})`, `Pembayaran (${activeDrillData?.payment_details?.length || 0})`) }
             ]"
             :key="tab.id"
             type="button"
             @click="activeSection = tab.id"
-            class="px-3.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer"
+            class="px-3 py-1.5 rounded-xl text-[11px] font-bold transition cursor-pointer whitespace-nowrap"
             :class="activeSection === tab.id ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-gray-100'"
           >
             {{ tab.label }}
           </button>
         </div>
 
-        <div v-if="activeSection === 'ALL' || activeSection === 'HIERARCHY'" class="flex items-center gap-1.5 pr-1">
-          <button type="button" @click="expandAllPrograms" class="px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700 cursor-pointer">
-            {{ $l('Expand Classes', 'Buka Semua Kelas') }}
+        <div v-if="activeSection === 'ALL' || activeSection === 'HIERARCHY'" class="flex items-center gap-1.5 shrink-0 ml-auto">
+          <button type="button" @click="expandAllPrograms" class="px-2.5 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700 cursor-pointer whitespace-nowrap transition">
+            {{ $l('Expand All', 'Buka Semua') }}
           </button>
-          <button type="button" @click="collapseAllPrograms" class="px-2.5 py-1.5 rounded-lg bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700 cursor-pointer">
+          <button type="button" @click="collapseAllPrograms" class="px-2.5 py-1.5 rounded-xl bg-gray-100 hover:bg-gray-200 text-[11px] font-bold text-gray-700 cursor-pointer whitespace-nowrap transition">
             {{ $l('Collapse', 'Tutup') }}
           </button>
         </div>
