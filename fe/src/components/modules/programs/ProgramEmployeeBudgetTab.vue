@@ -936,7 +936,7 @@ onMounted(() => {
 
     <!-- 3-Tab Header + Action Toolbar -->
     <div class="bg-white rounded-3xl p-5 border border-gray-200/80 shadow-2xs space-y-4">
-      <div class="flex flex-col 2xl:flex-row 2xl:items-center justify-between gap-3 pb-4 border-b border-gray-100">
+      <div class="flex flex-col xl:flex-row xl:items-center justify-between gap-3 pb-4 border-b border-gray-100">
         <!-- 3 TABS: 1. Overview, 2. Budget Vendor / Payment via PIC, 3. Budget Karyawan / Reimburse Mandiri -->
         <div class="flex items-center gap-1.5 p-1 bg-gray-100 rounded-2xl text-xs font-bold self-start overflow-x-auto max-w-full whitespace-nowrap">
           <button
