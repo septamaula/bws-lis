@@ -431,7 +431,7 @@ onMounted(() => {
       :back-label="$l('Back to Program List', 'Kembali ke Daftar Program')"
       :title="program?.title || $l('Training Program Details', 'Rincian Program Pelatihan')"
       :badge="program?.program_code || $l('Work Program', 'Program Kerja')"
-      :subtitle="program ? $l(`${program.category || ''} • Initiator: ${program.unit_initiator || program.department || 'HC'} • Year ${program.year || 2026}`, `${program.category || ''} • Inisiator: ${program.unit_initiator || program.department || 'HC'} • Tahun ${program.year || 2026}`) : ''"
+      :subtitle="program ? [program.category, $l(`Year ${program.year || 2026}`, `Tahun ${program.year || 2026}`)].filter(Boolean).join(' • ') : ''"
       :status-badge="program?.status === 'APPROVED' ? $l('Final Approved', 'Disetujui Final') : program?.status === 'REJECTED' ? $l('Rejected', 'Ditolak') : program?.status === 'REVISED' ? $l('Needs Revision', 'Perlu Revisi') : $l('Pending Review', 'Menunggu Peninjauan')"
       :status-class="statusBadgeClass"
       @back="emit('back')"
