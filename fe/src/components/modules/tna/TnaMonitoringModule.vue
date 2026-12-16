@@ -790,13 +790,30 @@ async function exportPdf() {
               <span>{{ $l('Score & Eval', 'Nilai & Evaluasi') }}</span>
               <Star class="w-4 h-4 text-amber-500" />
             </div>
-            <div class="flex items-baseline gap-1.5 mt-1">
-              <p class="text-lg font-extrabold text-gray-900">{{ formatScore(selectedTnaNode.avg_final_score) }}</p>
-              <span class="text-xs font-bold text-amber-600">{{ formatRating(selectedTnaNode.avg_eval_overall) }}★</span>
-            </div>
-            <p class="text-[10px] text-gray-500 mt-0.5">
-              Pre {{ formatScore(selectedTnaNode.avg_pre_test) }} &rarr; Post {{ formatScore(selectedTnaNode.avg_post_test) }}
-            </p>
+            <template v-if="selectedTnaNode.avg_final_score !== null || selectedTnaNode.avg_eval_overall !== null || selectedTnaNode.avg_pre_test !== null || selectedTnaNode.avg_post_test !== null">
+              <div class="flex items-baseline gap-1.5 mt-1">
+                <p class="text-lg font-extrabold text-gray-900">{{ formatScore(selectedTnaNode.avg_final_score) }}</p>
+                <span v-if="selectedTnaNode.avg_eval_overall !== null && selectedTnaNode.avg_eval_overall !== undefined" class="text-xs font-bold text-amber-600">
+                  {{ formatRating(selectedTnaNode.avg_eval_overall) }}★
+                </span>
+              </div>
+              <p class="text-[10px] text-gray-500 mt-0.5">
+                <template v-if="selectedTnaNode.avg_pre_test !== null || selectedTnaNode.avg_post_test !== null">
+                  Pre {{ formatScore(selectedTnaNode.avg_pre_test) }} &rarr; Post {{ formatScore(selectedTnaNode.avg_post_test) }}
+                </template>
+                <template v-else>
+                  {{ $l('No test scores yet', 'Belum ada nilai tes') }}
+                </template>
+              </p>
+            </template>
+            <template v-else>
+              <p class="text-sm font-bold text-gray-400 mt-1.5">
+                {{ $l('No data yet', 'Belum ada data') }}
+              </p>
+              <p class="text-[10px] text-gray-400 mt-0.5">
+                {{ $l('No scores or evaluations yet', 'Belum ada nilai & evaluasi') }}
+              </p>
+            </template>
           </div>
 
           <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-100">
