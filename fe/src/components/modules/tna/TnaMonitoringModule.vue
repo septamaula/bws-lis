@@ -531,7 +531,7 @@ async function exportPdf() {
   <div class="header">
     <div>
       <div class="brand">BANK WOORI SAUDARA — MONITORING TNA: ${escHtml(tna.proposal_code)}</div>
-      <div class="sub">${escHtml(tna.department)} &bull; FY ${tna.year} &bull; Proposer: ${escHtml(tna.proposer_name)} &bull; Status: ${escHtml(tna.status)}</div>
+      <div class="sub">FY ${tna.year} &bull; Proposer: ${escHtml(tna.proposer_name)} &bull; Status: ${escHtml(tna.status)}</div>
     </div>
     <div class="meta">
       <div>${l('Printed:', 'Dicetak:')} ${new Date().toLocaleString('id-ID')}</div>
@@ -687,7 +687,7 @@ async function exportPdf() {
               {{ loadingIndex ? $l('Loading TNAs...', 'Memuat TNA...') : $l('No TNA found for selected filter', 'Tidak ada TNA sesuai filter') }}
             </option>
             <option v-for="t in tnaOptions" :key="t.id" :value="t.id">
-              {{ t.proposal_code }} — {{ t.department }} (FY {{ t.year }}) • {{ t.programs_count }} {{ $l('Programs', 'Program') }} • {{ t.classes_count }} {{ $l('Classes', 'Kelas') }} • {{ t.status }}
+              {{ t.proposal_code }} (FY {{ t.year }}) • {{ t.programs_count }} {{ $l('Programs', 'Program') }} • {{ t.classes_count }} {{ $l('Classes', 'Kelas') }} • {{ t.status }}
             </option>
           </select>
 
@@ -728,7 +728,6 @@ async function exportPdf() {
             <span class="font-mono text-xs font-extrabold px-3 py-1 rounded-full bg-[#002855] text-white">
               {{ selectedTnaNode.proposal_code }}
             </span>
-            <h3 class="text-base font-extrabold text-gray-900">{{ selectedTnaNode.department }}</h3>
             <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-700">FY {{ selectedTnaNode.year }}</span>
             <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full border" :class="statusBadgeClass(selectedTnaNode.status)">
               {{ selectedTnaNode.approval_status_badge || selectedTnaNode.status }}
