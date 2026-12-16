@@ -2,6 +2,7 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import * as XLSX from 'xlsx'
 import {
+  ArrowRightLeft,
   Award,
   BarChart3,
   BookOpen,
@@ -234,6 +235,8 @@ const partPage = ref(1)
 const partPerPage = ref(10)
 const payPage = ref(1)
 const payPerPage = ref(10)
+const transferPage = ref(1)
+const transferPerPage = ref(10)
 const classPageMap = reactive({})
 const classPerPageMap = reactive({})
 const rabPageMap = reactive({})
@@ -244,6 +247,7 @@ function resetAllTablePages() {
   evalPage.value = 1
   partPage.value = 1
   payPage.value = 1
+  transferPage.value = 1
   Object.keys(classPageMap).forEach((k) => { classPageMap[k] = 1 })
   Object.keys(rabPageMap).forEach((k) => { rabPageMap[k] = 1 })
 }
@@ -282,6 +286,13 @@ const paginatedPaymentDetails = computed(() =>
 )
 const paginatedPaymentTransactions = computed(() =>
   paginateSlice(paymentTransactionsList.value, payPage.value, payPerPage.value)
+)
+const budgetTransfersList = computed(() => activeDrillData.value?.budget_transfers || [])
+const totalBudgetTransferAmount = computed(() =>
+  budgetTransfersList.value.reduce((acc, tr) => acc + Number(tr.transfer_amount || 0), 0)
+)
+const paginatedBudgetTransfers = computed(() =>
+  paginateSlice(budgetTransfersList.value, transferPage.value, transferPerPage.value)
 )
 
 onMounted(() => {
@@ -483,6 +494,21 @@ async function exportExcel() {
     }))
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(payRows.length ? payRows : [{ Info: 'No payments' }]), '7. Realisasi Pembayaran')
 
+    // Sheet 8: Budget Transfers
+    const transferRows = (data.budget_transfers || activeDrillData.value?.budget_transfers || []).map((tr) => ({
+      'Transfer Code': tr.transfer_code,
+      'Date': tr.transferred_at || (tr.created_at ? String(tr.created_at).slice(0, 16).replace('T', ' ') : '-'),
+      'Source Program': tr.source_program_name || '-',
+      'Destination Program': tr.destination_program_name || '-',
+      'Transfer Amount (IDR)': Number(tr.transfer_amount || 0),
+      'Reason / Notes': tr.reason || '-',
+      'Memo Document': tr.memo_document_name || '-',
+      'Transferred By': tr.transferred_by_name || tr.transferred_by?.name || '-',
+      'Approved By': tr.approved_by_name || tr.approved_by?.name || '-',
+      'Status': formatStatusLabel(tr.status)
+    }))
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(transferRows.length ? transferRows : [{ Info: 'No budget transfers' }]), '8. Transfer Anggaran')
+
     const code = tna.proposal_code || `TNA-${selectedTnaId.value}`
     XLSX.writeFile(wb, `BWS_Monitoring_${code}_${new Date().toISOString().slice(0, 10)}.xlsx`)
   } catch (err) {
@@ -601,6 +627,19 @@ async function exportPdf() {
       </tr>
     `).join('')
 
+    const transfers = data.budget_transfers || activeDrillData.value?.budget_transfers || []
+    const transferRowsHtml = transfers.map((tr, idx) => `
+      <tr>
+        <td class="num">${idx + 1}</td>
+        <td><strong>${escHtml(tr.transfer_code)}</strong><br/><span style="color:#64748b">${escHtml(tr.transferred_at || '-')}</span></td>
+        <td>${escHtml(tr.source_program_name || '-')} &rarr; <strong>${escHtml(tr.destination_program_name || '-')}</strong></td>
+        <td>${escHtml(tr.reason || '-')}${tr.memo_document_name ? `<br/><span style="color:#0067AC">${escHtml(tr.memo_document_name)}</span>` : ''}</td>
+        <td>${escHtml(tr.transferred_by_name || tr.transferred_by?.name || '-')}</td>
+        <td>${escHtml(formatStatusLabel(tr.status))}</td>
+        <td class="num"><strong>${formatRupiah(tr.transfer_amount)}</strong></td>
+      </tr>
+    `).join('')
+
     const html = `<!DOCTYPE html>
 <html>
 <head>
@@ -685,6 +724,12 @@ async function exportPdf() {
   <table>
     <thead><tr><th class="num">#</th><th>Detail / TRX No</th><th>Form No</th><th>Program / Class</th><th>Category</th><th>Payee</th><th>Status</th><th class="num">Transfer</th></tr></thead>
     <tbody>${payRowsHtml || '<tr><td colspan="8" style="text-align:center;">No payment realizations.</td></tr>'}</tbody>
+  </table>
+
+  <div class="section-title">6. Budget Transfers (${transfers.length})</div>
+  <table>
+    <thead><tr><th class="num">#</th><th>Transfer Code</th><th>Source &rarr; Destination Program</th><th>Reason / Memo</th><th>Actor</th><th>Status</th><th class="num">Amount</th></tr></thead>
+    <tbody>${transferRowsHtml || '<tr><td colspan="7" style="text-align:center;">No budget transfers recorded.</td></tr>'}</tbody>
   </table>
 </body>
 </html>`
@@ -939,6 +984,7 @@ async function exportPdf() {
               { id: 'ALL', label: $l('Full View', 'Semua Turunan') },
               { id: 'HIERARCHY', label: $l(`Programs & Classes (${selectedTnaNode.programs_count}/${selectedTnaNode.classes_count})`, `Program & Kelas (${selectedTnaNode.programs_count}/${selectedTnaNode.classes_count})`) },
               { id: 'BUDGET', label: $l('Budget (RAB)', 'Rincian RAB') },
+              { id: 'TRANSFERS', label: $l(`Transfers (${budgetTransfersList.length})`, `Transfer Anggaran (${budgetTransfersList.length})`) },
               { id: 'EVALUATIONS', label: $l(`Evaluations (${selectedTnaNode.eval_count})`, `Evaluasi (${selectedTnaNode.eval_count})`) },
               { id: 'PARTICIPANTS', label: $l(`Participants (${selectedTnaNode.participants_count})`, `Peserta & Sertifikat (${selectedTnaNode.participants_count})`) },
               { id: 'PAYMENTS', label: $l(`Payments (${activeDrillData?.payment_details?.length || 0})`, `Pembayaran (${activeDrillData?.payment_details?.length || 0})`) }
@@ -1421,6 +1467,75 @@ async function exportPdf() {
           :total-items="paymentTotalCount"
           v-model:page="payPage"
           v-model:per-page="payPerPage"
+        />
+      </div>
+
+      <!-- SECTION 7: TNA BUDGET TRANSFERS -->
+      <div v-if="activeSection === 'ALL' || activeSection === 'TRANSFERS'" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
+        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
+            <ArrowRightLeft class="w-4 h-4 text-purple-600" />
+            <span>{{ $l('Level 8 — TNA Budget Transfers', 'Level 8 — Riwayat Transfer Anggaran TNA') }} ({{ budgetTransfersList.length }})</span>
+          </h4>
+          <span class="font-mono text-xs font-extrabold text-purple-700">{{ $l('Total:', 'Total:') }} {{ formatRupiah(totalBudgetTransferAmount) }}</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-[11px] whitespace-nowrap">
+            <thead class="bg-gray-100 text-[10px] uppercase text-gray-500 font-bold">
+              <tr>
+                <th class="px-4 py-2 text-left">{{ $l('Transfer Code & Date', 'Kode & Tanggal') }}</th>
+                <th class="px-3 py-2 text-left">{{ $l('Source -> Destination Program', 'Program Asal -> Tujuan') }}</th>
+                <th class="px-3 py-2 text-left">{{ $l('Reason / Memo', 'Alasan / Memo') }}</th>
+                <th class="px-3 py-2 text-left">{{ $l('Actor & Approver', 'Pengusul & Penyetuju') }}</th>
+                <th class="px-3 py-2 text-center">{{ $l('Status', 'Status') }}</th>
+                <th class="px-4 py-2 text-right">{{ $l('Transfer Amount', 'Nominal Transfer') }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <tr v-for="tr in paginatedBudgetTransfers" :key="`tr-${tr.id}`" class="hover:bg-purple-50/20">
+                <td class="px-4 py-2.5 font-mono">
+                  <strong class="text-[#0067AC]">{{ tr.transfer_code }}</strong>
+                  <span class="block text-[10px] text-gray-400">
+                    {{ tr.transferred_at ? String(tr.transferred_at).slice(0, 16).replace('T', ' ') : (tr.created_at ? String(tr.created_at).slice(0, 16).replace('T', ' ') : '-') }}
+                  </span>
+                </td>
+                <td class="px-3 py-2.5 whitespace-normal min-w-[220px]">
+                  <div class="text-gray-600">{{ tr.source_program_name || '-' }}</div>
+                  <div class="font-bold text-gray-900">&rarr; {{ tr.destination_program_name || '-' }}</div>
+                </td>
+                <td class="px-3 py-2.5 whitespace-normal max-w-[240px]">
+                  <p class="text-gray-700">{{ tr.reason || '-' }}</p>
+                  <span v-if="tr.memo_document_name" class="inline-block mt-0.5 px-2 py-0.5 rounded bg-blue-50 text-[#0067AC] text-[10px] font-semibold">
+                    {{ tr.memo_document_name }}
+                  </span>
+                </td>
+                <td class="px-3 py-2.5 text-gray-600">
+                  <div>{{ tr.transferred_by?.name || '-' }}</div>
+                  <div v-if="tr.approved_by?.name" class="text-[10px] text-emerald-700">
+                    {{ $l('Approved:', 'Disetujui:') }} {{ tr.approved_by.name }}
+                  </div>
+                </td>
+                <td class="px-3 py-2.5 text-center">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(tr.status)">
+                    {{ formatStatusLabel(tr.status) }}
+                  </span>
+                </td>
+                <td class="px-4 py-2.5 text-right font-mono font-extrabold text-purple-700">
+                  {{ formatRupiah(tr.transfer_amount) }}
+                </td>
+              </tr>
+              <tr v-if="!budgetTransfersList.length">
+                <td colspan="6" class="px-4 py-6 text-center text-gray-400">
+                  {{ $l('No budget transfers recorded for this TNA.', 'Belum ada transfer anggaran pada TNA ini.') }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <TablePagination
+          :total-items="budgetTransfersList.length"
+          v-model:page="transferPage"
+          v-model:per-page="transferPerPage"
         />
       </div>
     </template>

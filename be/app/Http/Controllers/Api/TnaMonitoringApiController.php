@@ -843,6 +843,7 @@ class TnaMonitoringApiController extends Controller
                 'participants' => [],
                 'evaluations' => [],
                 'payments' => [],
+                'budget_transfers' => [],
             ]);
         }
 
@@ -1026,12 +1027,36 @@ class TnaMonitoringApiController extends Controller
                 ->values();
         }
 
+        $budgetTransfers = ! empty($schemaMap['tna_budget_transfers'])
+            ? TnaBudgetTransfer::with(['transferredBy:id,name,nik', 'approvedBy:id,name,nik'])
+                ->whereIn('tna_proposal_id', $tnaIds)
+                ->orderByDesc('id')
+                ->get()
+                ->map(fn ($tr) => [
+                    'id' => $tr->id,
+                    'transfer_code' => $tr->transfer_code,
+                    'tna_proposal_id' => $tr->tna_proposal_id,
+                    'source_program_name' => $tr->source_program_name,
+                    'destination_program_name' => $tr->destination_program_name,
+                    'transfer_amount' => (float) $tr->transfer_amount,
+                    'reason' => $tr->reason,
+                    'approval_type' => $tr->approval_type,
+                    'status' => $tr->status,
+                    'memo_document_name' => $tr->memo_document_name,
+                    'transferred_by_name' => $tr->transferredBy?->name ?? '-',
+                    'approved_by_name' => $tr->approvedBy?->name ?? '-',
+                    'transferred_at' => $tr->transferred_at ? $tr->transferred_at->format('Y-m-d H:i') : ($tr->created_at ? $tr->created_at->format('Y-m-d H:i') : null),
+                ])
+                ->values()
+            : collect();
+
         return response()->json([
             'summary' => $this->computeSummaryFromTree($tree),
             'tree' => $tree,
             'participants' => $participants,
             'evaluations' => $evaluations,
             'payments' => $payments,
+            'budget_transfers' => $budgetTransfers,
         ]);
     }
 
