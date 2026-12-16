@@ -728,10 +728,6 @@ async function exportPdf() {
             <span class="font-mono text-xs font-extrabold px-3 py-1 rounded-full bg-[#002855] text-white">
               {{ selectedTnaNode.proposal_code }}
             </span>
-            <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-gray-100 text-gray-700">FY {{ selectedTnaNode.year }}</span>
-            <span class="text-[11px] font-bold px-2.5 py-0.5 rounded-full border" :class="statusBadgeClass(selectedTnaNode.status)">
-              {{ selectedTnaNode.approval_status_badge || selectedTnaNode.status }}
-            </span>
             <span v-if="selectedTnaNode.proposer_name" class="text-xs text-gray-500">
               &bull; {{ $l('Proposer:', 'Pengusul:') }} <strong class="text-gray-700">{{ selectedTnaNode.proposer_name }}</strong>
             </span>
