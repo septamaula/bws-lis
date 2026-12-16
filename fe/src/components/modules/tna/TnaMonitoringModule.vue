@@ -1071,12 +1071,81 @@ async function exportPdf() {
         />
       </div>
 
-      <!-- SECTION 2: PROGRAMS -> CLASS BATCHES FULL HIERARCHY -->
+      <!-- SECTION 2: TNA BUDGET TRANSFERS (RIGHT AFTER TNA ITEMS) -->
+      <div v-if="activeSection === 'ALL' || activeSection === 'TRANSFERS'" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
+        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
+            <ArrowRightLeft class="w-4 h-4 text-purple-600" />
+            <span>{{ $l('Level 2 — TNA Budget Transfers', 'Level 2 — Riwayat Transfer Anggaran TNA') }} ({{ budgetTransfersList.length }})</span>
+          </h4>
+          <span class="font-mono text-xs font-extrabold text-purple-700">{{ $l('Total:', 'Total:') }} {{ formatRupiah(totalBudgetTransferAmount) }}</span>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-[11px] whitespace-nowrap">
+            <thead class="bg-gray-100 text-[10px] uppercase text-gray-500 font-bold">
+              <tr>
+                <th class="px-4 py-2 text-left">{{ $l('Transfer Code & Date', 'Kode & Tanggal') }}</th>
+                <th class="px-3 py-2 text-left">{{ $l('Source -> Destination Program', 'Program Asal -> Tujuan') }}</th>
+                <th class="px-3 py-2 text-left">{{ $l('Reason / Memo', 'Alasan / Memo') }}</th>
+                <th class="px-3 py-2 text-left">{{ $l('Actor & Approver', 'Pengusul & Penyetuju') }}</th>
+                <th class="px-3 py-2 text-center">{{ $l('Status', 'Status') }}</th>
+                <th class="px-4 py-2 text-right">{{ $l('Transfer Amount', 'Nominal Transfer') }}</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-100">
+              <tr v-for="tr in paginatedBudgetTransfers" :key="`tr-${tr.id}`" class="hover:bg-purple-50/20">
+                <td class="px-4 py-2.5 font-mono">
+                  <strong class="text-[#0067AC]">{{ tr.transfer_code }}</strong>
+                  <span class="block text-[10px] text-gray-400">
+                    {{ tr.transferred_at ? String(tr.transferred_at).slice(0, 16).replace('T', ' ') : (tr.created_at ? String(tr.created_at).slice(0, 16).replace('T', ' ') : '-') }}
+                  </span>
+                </td>
+                <td class="px-3 py-2.5 whitespace-normal min-w-[220px]">
+                  <div class="text-gray-600">{{ tr.source_program_name || '-' }}</div>
+                  <div class="font-bold text-gray-900">&rarr; {{ tr.destination_program_name || '-' }}</div>
+                </td>
+                <td class="px-3 py-2.5 whitespace-normal max-w-[240px]">
+                  <p class="text-gray-700">{{ tr.reason || '-' }}</p>
+                  <span v-if="tr.memo_document_name" class="inline-block mt-0.5 px-2 py-0.5 rounded bg-blue-50 text-[#0067AC] text-[10px] font-semibold">
+                    {{ tr.memo_document_name }}
+                  </span>
+                </td>
+                <td class="px-3 py-2.5 text-gray-600">
+                  <div>{{ tr.transferred_by?.name || '-' }}</div>
+                  <div v-if="tr.approved_by?.name" class="text-[10px] text-emerald-700">
+                    {{ $l('Approved:', 'Disetujui:') }} {{ tr.approved_by.name }}
+                  </div>
+                </td>
+                <td class="px-3 py-2.5 text-center">
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(tr.status)">
+                    {{ formatStatusLabel(tr.status) }}
+                  </span>
+                </td>
+                <td class="px-4 py-2.5 text-right font-mono font-extrabold text-purple-700">
+                  {{ formatRupiah(tr.transfer_amount) }}
+                </td>
+              </tr>
+              <tr v-if="!budgetTransfersList.length">
+                <td colspan="6" class="px-4 py-6 text-center text-gray-400">
+                  {{ $l('No budget transfers recorded for this TNA.', 'Belum ada transfer anggaran pada TNA ini.') }}
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <TablePagination
+          :total-items="budgetTransfersList.length"
+          v-model:page="transferPage"
+          v-model:per-page="transferPerPage"
+        />
+      </div>
+
+      <!-- SECTION 3: PROGRAMS -> CLASS BATCHES FULL HIERARCHY -->
       <div v-if="activeSection === 'ALL' || activeSection === 'HIERARCHY'" class="space-y-3">
         <div class="flex items-center justify-between px-1">
           <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
             <Layers class="w-4 h-4 text-[#0067AC]" />
-            <span>{{ $l('Level 2 & 3 — Training Programs & Class Batches Inheritance', 'Level 2 & 3 — Turunan Program Pelatihan & Kelas Batch') }}</span>
+            <span>{{ $l('Level 3 & 4 — Training Programs & Class Batches Inheritance', 'Level 3 & 4 — Turunan Program Pelatihan & Kelas Batch') }}</span>
           </h4>
         </div>
 
@@ -1227,7 +1296,7 @@ async function exportPdf() {
       <div v-if="(activeSection === 'ALL' || activeSection === 'BUDGET') && activeDrillData?.programs?.length" class="space-y-3">
         <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2 px-1">
           <Wallet class="w-4 h-4 text-emerald-600" />
-          <span>{{ $l('Level 4 — Program Budget Breakdown (RAB)', 'Level 4 — Rincian Komponen Anggaran Program (RAB)') }}</span>
+          <span>{{ $l('Level 5 — Program Budget Breakdown (RAB)', 'Level 5 — Rincian Komponen Anggaran Program (RAB)') }}</span>
         </h4>
         <div v-for="prog in activeDrillData.programs" :key="`rab-${prog.id}`" class="bg-white border border-gray-200 rounded-3xl overflow-hidden shadow-2xs">
           <div class="px-5 py-3 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
@@ -1279,7 +1348,7 @@ async function exportPdf() {
         <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex items-center justify-between">
           <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
             <Star class="w-4 h-4 text-amber-500" />
-            <span>{{ $l('Level 5 — Class Evaluations & Feedback', 'Level 5 — Evaluasi Kelas & Masukan Peserta') }}</span>
+            <span>{{ $l('Level 6 — Class Evaluations & Feedback', 'Level 6 — Evaluasi Kelas & Masukan Peserta') }}</span>
           </h4>
           <span class="text-xs font-bold text-amber-700">★ {{ formatRating(selectedTnaNode.avg_eval_overall) }} ({{ selectedTnaNode.eval_count }} {{ $l('responses', 'responden') }})</span>
         </div>
@@ -1334,7 +1403,7 @@ async function exportPdf() {
         <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-3">
           <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
             <GraduationCap class="w-4 h-4 text-purple-600" />
-            <span>{{ $l('Level 6 — Participants, Scores & Issued Certificates', 'Level 6 — Daftar Peserta, Nilai & Sertifikat Terbit') }} ({{ filteredParticipants.length }})</span>
+            <span>{{ $l('Level 7 — Participants, Scores & Issued Certificates', 'Level 7 — Daftar Peserta, Nilai & Sertifikat Terbit') }} ({{ filteredParticipants.length }})</span>
           </h4>
           <div class="relative w-full sm:w-72">
             <Search class="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
@@ -1408,7 +1477,7 @@ async function exportPdf() {
         <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex items-center justify-between">
           <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
             <Wallet class="w-4 h-4 text-emerald-600" />
-            <span>{{ $l('Level 7 — Financial Realization & Payment Details', 'Level 7 — Realisasi Pembayaran & Klaim Keuangan') }}</span>
+            <span>{{ $l('Level 8 — Financial Realization & Payment Details', 'Level 8 — Realisasi Pembayaran & Klaim Keuangan') }}</span>
           </h4>
           <span class="font-mono text-xs font-extrabold text-emerald-700">{{ formatRupiah(selectedTnaNode.realization_amount) }}</span>
         </div>
@@ -1467,75 +1536,6 @@ async function exportPdf() {
           :total-items="paymentTotalCount"
           v-model:page="payPage"
           v-model:per-page="payPerPage"
-        />
-      </div>
-
-      <!-- SECTION 7: TNA BUDGET TRANSFERS -->
-      <div v-if="activeSection === 'ALL' || activeSection === 'TRANSFERS'" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
-        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
-          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
-            <ArrowRightLeft class="w-4 h-4 text-purple-600" />
-            <span>{{ $l('Level 8 — TNA Budget Transfers', 'Level 8 — Riwayat Transfer Anggaran TNA') }} ({{ budgetTransfersList.length }})</span>
-          </h4>
-          <span class="font-mono text-xs font-extrabold text-purple-700">{{ $l('Total:', 'Total:') }} {{ formatRupiah(totalBudgetTransferAmount) }}</span>
-        </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-[11px] whitespace-nowrap">
-            <thead class="bg-gray-100 text-[10px] uppercase text-gray-500 font-bold">
-              <tr>
-                <th class="px-4 py-2 text-left">{{ $l('Transfer Code & Date', 'Kode & Tanggal') }}</th>
-                <th class="px-3 py-2 text-left">{{ $l('Source -> Destination Program', 'Program Asal -> Tujuan') }}</th>
-                <th class="px-3 py-2 text-left">{{ $l('Reason / Memo', 'Alasan / Memo') }}</th>
-                <th class="px-3 py-2 text-left">{{ $l('Actor & Approver', 'Pengusul & Penyetuju') }}</th>
-                <th class="px-3 py-2 text-center">{{ $l('Status', 'Status') }}</th>
-                <th class="px-4 py-2 text-right">{{ $l('Transfer Amount', 'Nominal Transfer') }}</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-100">
-              <tr v-for="tr in paginatedBudgetTransfers" :key="`tr-${tr.id}`" class="hover:bg-purple-50/20">
-                <td class="px-4 py-2.5 font-mono">
-                  <strong class="text-[#0067AC]">{{ tr.transfer_code }}</strong>
-                  <span class="block text-[10px] text-gray-400">
-                    {{ tr.transferred_at ? String(tr.transferred_at).slice(0, 16).replace('T', ' ') : (tr.created_at ? String(tr.created_at).slice(0, 16).replace('T', ' ') : '-') }}
-                  </span>
-                </td>
-                <td class="px-3 py-2.5 whitespace-normal min-w-[220px]">
-                  <div class="text-gray-600">{{ tr.source_program_name || '-' }}</div>
-                  <div class="font-bold text-gray-900">&rarr; {{ tr.destination_program_name || '-' }}</div>
-                </td>
-                <td class="px-3 py-2.5 whitespace-normal max-w-[240px]">
-                  <p class="text-gray-700">{{ tr.reason || '-' }}</p>
-                  <span v-if="tr.memo_document_name" class="inline-block mt-0.5 px-2 py-0.5 rounded bg-blue-50 text-[#0067AC] text-[10px] font-semibold">
-                    {{ tr.memo_document_name }}
-                  </span>
-                </td>
-                <td class="px-3 py-2.5 text-gray-600">
-                  <div>{{ tr.transferred_by?.name || '-' }}</div>
-                  <div v-if="tr.approved_by?.name" class="text-[10px] text-emerald-700">
-                    {{ $l('Approved:', 'Disetujui:') }} {{ tr.approved_by.name }}
-                  </div>
-                </td>
-                <td class="px-3 py-2.5 text-center">
-                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(tr.status)">
-                    {{ formatStatusLabel(tr.status) }}
-                  </span>
-                </td>
-                <td class="px-4 py-2.5 text-right font-mono font-extrabold text-purple-700">
-                  {{ formatRupiah(tr.transfer_amount) }}
-                </td>
-              </tr>
-              <tr v-if="!budgetTransfersList.length">
-                <td colspan="6" class="px-4 py-6 text-center text-gray-400">
-                  {{ $l('No budget transfers recorded for this TNA.', 'Belum ada transfer anggaran pada TNA ini.') }}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <TablePagination
-          :total-items="budgetTransfersList.length"
-          v-model:page="transferPage"
-          v-model:per-page="transferPerPage"
         />
       </div>
     </template>
