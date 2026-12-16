@@ -608,6 +608,7 @@ function clearDateRange() {
               </td>
             </tr>
           </tbody>
+          <slot name="tfoot" />
         </table>
       </div>
     </div>

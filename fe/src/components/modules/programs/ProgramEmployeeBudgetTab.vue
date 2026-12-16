@@ -19,6 +19,7 @@ import {
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import AppNumberInput from '@/components/AppNumberInput.vue'
+import DataTable from '@/components/DataTable.vue'
 import { useI18n } from '@/i18n'
 import { useConfirm } from '@/composables/useConfirm'
 
@@ -244,6 +245,24 @@ const vendorRowsAll = computed(() => matrixRows.value.filter(r => r.allocation_s
 function getRowTotal(row) {
   return schema.value.reduce((acc, col) => acc + Number(row.budgets?.[col.key] || 0), 0)
 }
+
+const budgetTableColumns = computed(() => [
+  { key: 'program_code', label: 'Program ID', sortable: true },
+  { key: 'nik', label: 'NIK', sortable: true },
+  { key: 'employee_name', label: l('Name', 'Nama'), sortable: true },
+  { key: 'position', label: l('Position', 'Jabatan'), sortable: true },
+  { key: 'placement', label: l('Placement', 'Penempatan'), sortable: true },
+  { key: 'grade', label: 'Grade', sortable: true, align: 'center' },
+  { key: 'allocation_scope', label: l('Payment Method', 'Metode Pembayaran'), sortable: true },
+  ...schema.value.map((col) => ({
+    key: `budgets.${col.key}`,
+    label: colLabel(col),
+    sortable: true,
+    align: 'right',
+    headerClass: 'min-w-[160px]'
+  })),
+  { key: 'row_total', label: 'Total', sortable: false, align: 'right', headerClass: 'bg-blue-50/70 text-[#002855]' }
+])
 
 const liveEmployeeTotal = computed(() =>
   employeeRowsAll.value.reduce((acc, r) => acc + getRowTotal(r), 0)
@@ -1103,216 +1122,156 @@ onMounted(() => {
       </div>
     </div>
 
-    <!-- UNIFIED EXCEL-FORMAT TABLE (No Item column, clean horizontal columns without overlap) -->
-    <div class="bg-white rounded-3xl border border-gray-200 shadow-xs overflow-hidden">
-      <div v-if="loading" class="p-12 text-center text-xs text-gray-500">
-        {{ $l('Loading budget spreadsheet...', 'Memuat tabel anggaran format Excel...') }}
-      </div>
-
-      <div v-else class="overflow-x-auto">
-        <table class="w-full text-left border-collapse text-xs whitespace-nowrap">
-          <thead>
-            <tr class="bg-[#E2E8F0]/80 text-[10px] font-extrabold text-gray-700 uppercase tracking-wider border-b-2 border-gray-300">
-              <th class="py-3 px-2.5 w-10 text-center border-r border-gray-200 bg-gray-100 sticky left-0 z-20">No</th>
-              <th class="py-3 px-3 min-w-[95px] border-r border-gray-200">Program ID</th>
-              <th class="py-3 px-3 min-w-[125px] border-r border-gray-200">NIK</th>
-              <th class="py-3 px-3 min-w-[200px] border-r border-gray-200">Name</th>
-              <th class="py-3 px-3 min-w-[165px] border-r border-gray-200">Position</th>
-              <th class="py-3 px-3 min-w-[155px] border-r border-gray-200">Placement</th>
-              <th class="py-3 px-3 min-w-[125px] text-center border-r border-gray-200">Grade</th>
-              <th class="py-3 px-3 min-w-[170px] border-r border-gray-200">
-                {{ $l('Payment Method', 'Metode Pembayaran') }}
-              </th>
-              <th
-                v-for="col in schema"
-                :key="col.key"
-                class="py-3 px-3 min-w-[160px] border-r border-gray-200"
-              >
-                <div class="flex items-center gap-1">
-                  <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="col.is_custom ? 'bg-emerald-500' : 'bg-[#0067AC]'"></span>
-                  <span class="truncate" :title="colLabel(col)">{{ colLabel(col) }}</span>
-                </div>
-              </th>
-              <th class="py-3 px-3 min-w-[140px] text-right bg-blue-50 text-[#002855] border-r border-gray-200">
-                Total
-              </th>
-              <th class="py-3 px-2 w-12 text-center">{{ $l('Act', 'Hps') }}</th>
-            </tr>
-          </thead>
-
-          <tbody class="divide-y divide-gray-200">
-            <tr v-if="visibleRows.length === 0">
-              <td :colspan="10 + schema.length" class="py-10 text-center text-gray-400 font-semibold">
-                {{
-                  activeSubTab === 'VENDOR'
-                    ? $l('No Payment via PIC / Vendor rows yet. Add a row or switch a row to Payment via PIC.', 'Belum ada baris Payment via PIC / Vendor. Tambah baris atau pilih metode Payment via PIC.')
-                    : activeSubTab === 'EMPLOYEE'
-                      ? $l('No Reimburse Mandiri rows yet. Enroll participants in Class tab, add a row, or import Excel.', 'Belum ada baris Reimburse Mandiri. Daftarkan peserta di tab Class, tambah baris, atau Import Excel.')
-                      : $l('No budget rows yet. Click "Add Budget Row" or "Import Excel" above.', 'Belum ada data budget. Klik "Tambah Baris Baru" atau "Import Excel" di atas.')
-                }}
-              </td>
-            </tr>
-
-            <tr
-              v-for="(row, idx) in visibleRows"
-              :key="row.uid"
-              class="hover:bg-blue-50/20 transition"
-              :class="row.allocation_scope === 'BULKY' && activeSubTab === 'OVERVIEW' ? 'bg-amber-50/25' : ''"
-            >
-              <!-- No (Sticky left-0 only) -->
-              <td class="py-2 px-2.5 text-center font-mono text-gray-400 border-r border-gray-100 sticky left-0 bg-white z-10">
-                {{ idx + 1 }}
-              </td>
-
-              <!-- Program ID -->
-              <td class="py-2 px-3 font-mono text-[11px] text-gray-500 border-r border-gray-100">
-                {{ programCode || '-' }}
-              </td>
-
-              <!-- NIK -->
-              <td class="py-2 px-3 border-r border-gray-100">
-                <span v-if="row.is_enrollment" class="font-mono text-[11px] text-gray-700">{{ row.nik || '-' }}</span>
-                <input
-                  v-else
-                  v-model="row.nik"
-                  type="text"
-                  list="bws-budget-karyawan-niks"
-                  @change="onRowNikInput(row)"
-                  @blur="onRowNikInput(row)"
-                  :placeholder="$l('NIK or To Be Discuss', 'NIK / To Be Discuss')"
-                  class="w-full px-2 py-1 rounded-lg border border-gray-300 bg-white font-mono text-[11px] text-gray-900 focus:border-[#0067AC] focus:outline-none"
-                />
-              </td>
-
-              <!-- Name (editable for non-enrollment including "To Be Discuss") -->
-              <td class="py-2 px-3 border-r border-gray-100">
-                <span v-if="row.is_enrollment" class="font-bold text-gray-900 block truncate max-w-[200px]" :title="row.employee_name">
-                  {{ row.employee_name }}
-                </span>
-                <input
-                  v-else
-                  v-model="row.employee_name"
-                  type="text"
-                  :placeholder="$l('To Be Discuss / Employee Name', 'To Be Discuss / Nama')"
-                  class="w-full px-2 py-1 rounded-lg border border-gray-300 bg-white font-bold text-[11px] text-gray-900 focus:border-[#0067AC] focus:outline-none"
-                />
-              </td>
-
-              <!-- Position -->
-              <td class="py-2 px-3 border-r border-gray-100">
-                <span v-if="row.is_enrollment" class="text-[11px] text-gray-700 block truncate max-w-[165px]" :title="row.position || '-'">{{ row.position || '-' }}</span>
-                <input
-                  v-else
-                  v-model="row.position"
-                  type="text"
-                  :placeholder="$l('Position', 'Jabatan')"
-                  class="w-full px-2 py-1 rounded-lg border border-gray-300 bg-white text-[11px] text-gray-800 focus:border-[#0067AC] focus:outline-none"
-                />
-              </td>
-
-              <!-- Placement -->
-              <td class="py-2 px-3 border-r border-gray-100">
-                <span v-if="row.is_enrollment" class="text-[11px] text-gray-700 block truncate max-w-[155px]" :title="row.placement || '-'">{{ row.placement || '-' }}</span>
-                <input
-                  v-else
-                  v-model="row.placement"
-                  type="text"
-                  :placeholder="$l('Placement / Branch', 'Penempatan')"
-                  class="w-full px-2 py-1 rounded-lg border border-gray-300 bg-white text-[11px] text-gray-800 focus:border-[#0067AC] focus:outline-none"
-                />
-              </td>
-
-              <!-- Grade -->
-              <td class="py-2 px-3 text-center border-r border-gray-100 whitespace-nowrap">
-                <span v-if="row.is_enrollment" class="font-mono text-[11px] font-bold text-gray-700">{{ row.grade || '-' }}</span>
-                <input
-                  v-else
-                  v-model="row.grade"
-                  type="text"
-                  placeholder="-"
-                  class="w-24 px-1.5 py-1 rounded-lg border border-gray-300 bg-white text-center font-mono text-[11px] text-gray-800 focus:border-[#0067AC] focus:outline-none"
-                />
-              </td>
-
-              <!-- Payment Method / Budget Allocation (Editable on EVERY row!) -->
-              <td class="py-2 px-2 border-r border-gray-100">
-                <select
-                  :value="row.allocation_scope"
-                  @change="onRowScopeChange(row, $event.target.value)"
-                  class="w-full px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer"
-                  :class="row.allocation_scope === 'EMPLOYEE' ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-amber-50 border-amber-300 text-amber-800'"
-                >
-                  <option value="EMPLOYEE">{{ $l('Reimburse Mandiri', 'Reimburse Mandiri') }}</option>
-                  <option value="BULKY">{{ $l('Payment via PIC (Vendor)', 'Payment via PIC (Vendor)') }}</option>
-                </select>
-              </td>
-
-              <!-- Budget Component Amounts -->
-              <td
-                v-for="col in schema"
-                :key="col.key"
-                class="py-1.5 px-1.5 border-r border-gray-100"
-              >
-                <AppNumberInput
-                  v-model="row.budgets[col.key]"
-                  @update:model-value="onBudgetCellChanged"
-                  prefix="Rp"
-                  size="sm"
-                  align="right"
-                  placeholder="0"
-                />
-              </td>
-
-              <!-- Row Total -->
-              <td class="py-2 px-3 text-right font-mono font-extrabold text-[#002855] bg-blue-50/30 border-r border-gray-100 whitespace-nowrap">
-                {{ formatRupiah(getRowTotal(row)) }}
-              </td>
-
-              <!-- Delete / Clear Action -->
-              <td class="py-2 px-2 text-center">
-                <button
-                  type="button"
-                  @click="removeMatrixRow(row)"
-                  class="p-1 text-gray-400 hover:text-rose-600 rounded-lg transition cursor-pointer"
-                  :title="row.is_enrollment ? $l('Reset row amounts to 0', 'Kosongkan nominal baris') : $l('Remove row', 'Hapus baris')"
-                >
-                  <Trash2 class="w-3.5 h-3.5" />
-                </button>
-              </td>
-            </tr>
-          </tbody>
-
-          <!-- Excel-style Column Totals Footer -->
-          <tfoot v-if="visibleRows.length > 0" class="bg-[#F1F5F9] border-t-2 border-gray-300 font-extrabold text-xs">
-            <tr>
-              <td
-                colspan="8"
-                class="py-3 px-4 text-right text-gray-800 uppercase tracking-wider border-r border-gray-200"
-              >
-                {{ $l('TOTAL', 'TOTAL') }} ({{ visibleRows.length }} {{ $l('Rows', 'Baris') }})
-              </td>
-              <td
-                v-for="col in schema"
-                :key="col.key"
-                class="py-3 px-2.5 text-right font-mono text-gray-900 border-r border-gray-200 whitespace-nowrap"
-              >
-                {{ formatRupiah(getVisibleColumnSum(col.key)) }}
-              </td>
-              <td class="py-3 px-3 text-right font-mono text-sm text-[#0067AC] bg-blue-100/60 border-r border-gray-200 whitespace-nowrap">
-                {{ formatRupiah(visibleGrandTotal) }}
-              </td>
-              <td></td>
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-
-      <datalist id="bws-budget-karyawan-niks">
-        <option v-for="k in karyawans" :key="k.karyawan_id" :value="k.nik">
-          {{ k.nik }} — {{ k.nama }} ({{ k.jabatan }} • {{ k.kantor_cabang }})
-        </option>
-      </datalist>
+    <!-- STANDARD DATA TABLE -->
+    <div v-if="loading" class="bg-white rounded-3xl border border-gray-200 shadow-xs p-12 text-center text-xs text-gray-500">
+      {{ $l('Loading budget spreadsheet...', 'Memuat tabel anggaran format Excel...') }}
     </div>
+
+    <DataTable
+      v-else
+      :data="visibleRows"
+      :columns="budgetTableColumns"
+      :show-search="false"
+      :show-date-range="false"
+      :show-export="false"
+      :show-selection="false"
+      :show-numbering="true"
+      :default-per-page="25"
+    >
+      <template #cell-program_code>
+        <span class="font-mono text-[11px] text-gray-500">{{ programCode || '-' }}</span>
+      </template>
+
+      <template #cell-nik="{ row }">
+        <span v-if="row.is_enrollment" class="font-mono text-[11px] text-gray-700">{{ row.nik || '-' }}</span>
+        <input
+          v-else
+          v-model="row.nik"
+          type="text"
+          list="bws-budget-karyawan-niks"
+          @change="onRowNikInput(row)"
+          @blur="onRowNikInput(row)"
+          :placeholder="$l('NIK or To Be Discuss', 'NIK / To Be Discuss')"
+          class="w-32 px-2 py-1 rounded-lg border border-gray-300 bg-white font-mono text-[11px] text-gray-900 focus:border-[#0067AC] focus:outline-none"
+        />
+      </template>
+
+      <template #cell-employee_name="{ row }">
+        <span v-if="row.is_enrollment" class="font-bold text-gray-900 block truncate max-w-[200px]" :title="row.employee_name">
+          {{ row.employee_name }}
+        </span>
+        <input
+          v-else
+          v-model="row.employee_name"
+          type="text"
+          :placeholder="$l('To Be Discuss / Employee Name', 'To Be Discuss / Nama')"
+          class="w-44 px-2 py-1 rounded-lg border border-gray-300 bg-white font-bold text-[11px] text-gray-900 focus:border-[#0067AC] focus:outline-none"
+        />
+      </template>
+
+      <template #cell-position="{ row }">
+        <span v-if="row.is_enrollment" class="text-[11px] text-gray-700 block truncate max-w-[165px]" :title="row.position || '-'">{{ row.position || '-' }}</span>
+        <input
+          v-else
+          v-model="row.position"
+          type="text"
+          :placeholder="$l('Position', 'Jabatan')"
+          class="w-36 px-2 py-1 rounded-lg border border-gray-300 bg-white text-[11px] text-gray-800 focus:border-[#0067AC] focus:outline-none"
+        />
+      </template>
+
+      <template #cell-placement="{ row }">
+        <span v-if="row.is_enrollment" class="text-[11px] text-gray-700 block truncate max-w-[155px]" :title="row.placement || '-'">{{ row.placement || '-' }}</span>
+        <input
+          v-else
+          v-model="row.placement"
+          type="text"
+          :placeholder="$l('Placement / Branch', 'Penempatan')"
+          class="w-36 px-2 py-1 rounded-lg border border-gray-300 bg-white text-[11px] text-gray-800 focus:border-[#0067AC] focus:outline-none"
+        />
+      </template>
+
+      <template #cell-grade="{ row }">
+        <span v-if="row.is_enrollment" class="font-mono text-[11px] font-bold text-gray-700">{{ row.grade || '-' }}</span>
+        <input
+          v-else
+          v-model="row.grade"
+          type="text"
+          placeholder="-"
+          class="w-24 px-1.5 py-1 rounded-lg border border-gray-300 bg-white text-center font-mono text-[11px] text-gray-800 focus:border-[#0067AC] focus:outline-none"
+        />
+      </template>
+
+      <template #cell-allocation_scope="{ row }">
+        <select
+          :value="row.allocation_scope"
+          @change="onRowScopeChange(row, $event.target.value)"
+          class="w-40 px-2 py-1 rounded-lg border text-[11px] font-bold cursor-pointer"
+          :class="row.allocation_scope === 'EMPLOYEE' ? 'bg-emerald-50 border-emerald-300 text-emerald-800' : 'bg-amber-50 border-amber-300 text-amber-800'"
+        >
+          <option value="EMPLOYEE">{{ $l('Reimburse Mandiri', 'Reimburse Mandiri') }}</option>
+          <option value="BULKY">{{ $l('Payment via PIC (Vendor)', 'Payment via PIC (Vendor)') }}</option>
+        </select>
+      </template>
+
+      <template v-for="col in schema" :key="col.key" #[`cell-budgets-${col.key}`]="{ row }">
+        <div class="min-w-[140px]">
+          <AppNumberInput
+            v-model="row.budgets[col.key]"
+            @update:model-value="onBudgetCellChanged"
+            prefix="Rp"
+            size="sm"
+            align="right"
+            placeholder="0"
+          />
+        </div>
+      </template>
+
+      <template #cell-row_total="{ row }">
+        <span class="font-mono font-extrabold text-[#002855]">{{ formatRupiah(getRowTotal(row)) }}</span>
+      </template>
+
+      <template #action="{ row }">
+        <button
+          type="button"
+          @click="removeMatrixRow(row)"
+          :title="row.is_enrollment ? $l('Reset row amounts to 0', 'Kosongkan nominal baris') : $l('Remove row', 'Hapus baris')"
+          class="p-1.5 rounded-lg text-gray-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+        >
+          <Trash2 class="w-3.5 h-3.5" />
+        </button>
+      </template>
+
+      <template #tfoot>
+        <tfoot v-if="visibleRows.length > 0" class="bg-[#f8faf9] border-t-2 border-gray-200 font-extrabold text-xs">
+          <tr>
+            <td
+              colspan="8"
+              class="py-3 px-4 text-right text-gray-800 uppercase tracking-wider border-r border-gray-200"
+            >
+              {{ $l('TOTAL', 'TOTAL') }} ({{ visibleRows.length }} {{ $l('Rows', 'Baris') }})
+            </td>
+            <td
+              v-for="col in schema"
+              :key="col.key"
+              class="py-3 px-4 text-right font-mono text-gray-900 border-r border-gray-200 whitespace-nowrap"
+            >
+              {{ formatRupiah(getVisibleColumnSum(col.key)) }}
+            </td>
+            <td class="py-3 px-4 text-right font-mono text-[#0067AC] bg-blue-50/70 border-r border-gray-200 whitespace-nowrap">
+              {{ formatRupiah(visibleGrandTotal) }}
+            </td>
+            <td></td>
+          </tr>
+        </tfoot>
+      </template>
+    </DataTable>
+
+    <datalist id="bws-budget-karyawan-niks">
+      <option v-for="k in karyawans" :key="k.karyawan_id" :value="k.nik">
+        {{ k.nik }} — {{ k.nama }} ({{ k.jabatan }} • {{ k.kantor_cabang }})
+      </option>
+    </datalist>
 
     <!-- Modal Preview Import Excel Budget -->
     <div
