@@ -29,6 +29,7 @@ import {
 } from 'lucide-vue-next'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
+import TablePagination from '@/components/TablePagination.vue'
 
 const { l } = useI18n()
 
@@ -180,9 +181,69 @@ async function loadSingleTnaInheritance(tnaId, force = false) {
 watch(selectedTnaId, (newId) => {
   if (newId) {
     participantSearch.value = ''
+    resetAllTablePages()
     loadSingleTnaInheritance(newId)
   }
 })
+
+// Pagination state for all 6 tables in TNA Monitoring
+const tnaItemsPage = ref(1)
+const tnaItemsPerPage = ref(10)
+const evalPage = ref(1)
+const evalPerPage = ref(10)
+const partPage = ref(1)
+const partPerPage = ref(10)
+const payPage = ref(1)
+const payPerPage = ref(10)
+const classPageMap = reactive({})
+const classPerPageMap = reactive({})
+const rabPageMap = reactive({})
+const rabPerPageMap = reactive({})
+
+function resetAllTablePages() {
+  tnaItemsPage.value = 1
+  evalPage.value = 1
+  partPage.value = 1
+  payPage.value = 1
+  Object.keys(classPageMap).forEach((k) => { classPageMap[k] = 1 })
+  Object.keys(rabPageMap).forEach((k) => { rabPageMap[k] = 1 })
+}
+
+watch(participantSearch, () => {
+  partPage.value = 1
+})
+
+function paginateSlice(items, page, perPage) {
+  const list = Array.isArray(items) ? items : []
+  const size = Math.max(1, Number(perPage) || 10)
+  const totalPages = Math.max(1, Math.ceil(list.length / size))
+  const safePage = Math.min(Math.max(1, Number(page) || 1), totalPages)
+  const start = (safePage - 1) * size
+  return list.slice(start, start + size)
+}
+
+const paginatedTnaItems = computed(() =>
+  paginateSlice(activeDrillData.value?.proposal?.items || [], tnaItemsPage.value, tnaItemsPerPage.value)
+)
+const paginatedEvalClasses = computed(() =>
+  paginateSlice(activeDrillData.value?.classes || [], evalPage.value, evalPerPage.value)
+)
+const paginatedParticipants = computed(() =>
+  paginateSlice(filteredParticipants.value, partPage.value, partPerPage.value)
+)
+const paymentDetailsList = computed(() => activeDrillData.value?.payment_details || [])
+const paymentTransactionsList = computed(() =>
+  !paymentDetailsList.value.length ? (activeDrillData.value?.transactions || []) : []
+)
+const paymentTotalCount = computed(() =>
+  paymentDetailsList.value.length ? paymentDetailsList.value.length : paymentTransactionsList.value.length
+)
+const paginatedPaymentDetails = computed(() =>
+  paginateSlice(paymentDetailsList.value, payPage.value, payPerPage.value)
+)
+const paginatedPaymentTransactions = computed(() =>
+  paginateSlice(paymentTransactionsList.value, payPage.value, payPerPage.value)
+)
 
 onMounted(() => {
   fetchIndexAndSelect()
@@ -903,8 +964,8 @@ async function exportPdf() {
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
-              <tr v-for="(item, idx) in activeDrillData.proposal.items" :key="item.id" class="hover:bg-blue-50/20">
-                <td class="px-4 py-2.5 font-mono text-gray-400">{{ idx + 1 }}</td>
+              <tr v-for="(item, idx) in paginatedTnaItems" :key="item.id" class="hover:bg-blue-50/20">
+                <td class="px-4 py-2.5 font-mono text-gray-400">{{ (tnaItemsPage - 1) * tnaItemsPerPage + idx + 1 }}</td>
                 <td class="px-4 py-2.5 font-bold text-gray-900">{{ item.recommended_program || '-' }}</td>
                 <td class="px-4 py-2.5 text-gray-600">
                   {{ item.category?.name || item.category_name || '-' }}
@@ -918,6 +979,11 @@ async function exportPdf() {
             </tbody>
           </table>
         </div>
+        <TablePagination
+          :total-items="activeDrillData.proposal.items.length"
+          v-model:page="tnaItemsPage"
+          v-model:per-page="tnaItemsPerPage"
+        />
       </div>
 
       <!-- SECTION 2: PROGRAMS -> CLASS BATCHES FULL HIERARCHY -->
@@ -1010,7 +1076,7 @@ async function exportPdf() {
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100">
-                <tr v-for="cls in prog.classes" :key="cls.id" class="hover:bg-blue-50/30">
+                <tr v-for="cls in paginateSlice(prog.classes, classPageMap[prog.id] || 1, classPerPageMap[prog.id] || 10)" :key="cls.id" class="hover:bg-blue-50/30">
                   <td class="px-4 py-2.5">
                     <div class="font-mono font-extrabold text-[#0067AC]">{{ cls.class_code }}</div>
                     <div class="font-semibold text-gray-800">{{ cls.batch_name }}</div>
@@ -1054,6 +1120,14 @@ async function exportPdf() {
                 </tr>
               </tbody>
             </table>
+            <TablePagination
+              v-if="prog.classes?.length"
+              :total-items="prog.classes.length"
+              :page="classPageMap[prog.id] || 1"
+              :per-page="classPerPageMap[prog.id] || 10"
+              @update:page="classPageMap[prog.id] = $event"
+              @update:per-page="classPerPageMap[prog.id] = $event"
+            />
             <div v-else class="p-4 text-center text-[11px] text-gray-400">
               {{ $l('No class batches scheduled under this program yet.', 'Belum ada kelas/batch untuk program ini.') }}
             </div>
@@ -1089,7 +1163,7 @@ async function exportPdf() {
                 </tr>
               </thead>
               <tbody class="divide-y divide-gray-100">
-                <tr v-for="bi in prog.budget_items || []" :key="bi.id">
+                <tr v-for="bi in paginateSlice(prog.budget_items || [], rabPageMap[prog.id] || 1, rabPerPageMap[prog.id] || 10)" :key="bi.id">
                   <td class="px-4 py-2 font-semibold text-gray-800">{{ bi.description || bi.item_type }}</td>
                   <td class="px-4 py-2 text-right font-mono">{{ formatRupiah(bi.bulky_amount ?? bi.subtotal) }}</td>
                   <td class="px-4 py-2 text-right font-mono font-bold text-[#002855]">{{ formatRupiah(bi.subtotal) }}</td>
@@ -1101,6 +1175,14 @@ async function exportPdf() {
               </tbody>
             </table>
           </div>
+          <TablePagination
+            v-if="prog.budget_items?.length"
+            :total-items="prog.budget_items.length"
+            :page="rabPageMap[prog.id] || 1"
+            :per-page="rabPerPageMap[prog.id] || 10"
+            @update:page="rabPageMap[prog.id] = $event"
+            @update:per-page="rabPerPageMap[prog.id] = $event"
+          />
         </div>
       </div>
 
@@ -1126,7 +1208,7 @@ async function exportPdf() {
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
-              <tr v-for="cls in activeDrillData?.classes || []" :key="`ev-${cls.id}`">
+              <tr v-for="cls in paginatedEvalClasses" :key="`ev-${cls.id}`">
                 <td class="px-4 py-2.5">
                   <span class="font-mono font-bold text-[#0067AC]">{{ cls.class_code }}</span>
                   <span class="text-gray-700 ml-2">{{ cls.batch_name }}</span>
@@ -1143,6 +1225,11 @@ async function exportPdf() {
             </tbody>
           </table>
         </div>
+        <TablePagination
+          :total-items="(activeDrillData?.classes || []).length"
+          v-model:page="evalPage"
+          v-model:per-page="evalPerPage"
+        />
         <div v-if="activeDrillData?.evaluations?.length" class="p-4 border-t border-gray-100 grid grid-cols-1 md:grid-cols-2 gap-2.5 bg-[#FAFCFF]">
           <div v-for="ev in activeDrillData.evaluations.slice(0, 8)" :key="ev.id" class="p-3 rounded-2xl bg-white border border-gray-200 text-xs">
             <div class="flex items-center justify-between font-bold text-gray-800">
@@ -1185,7 +1272,7 @@ async function exportPdf() {
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
-              <tr v-for="p in filteredParticipants" :key="p.id" class="hover:bg-blue-50/20">
+              <tr v-for="p in paginatedParticipants" :key="p.id" class="hover:bg-blue-50/20">
                 <td class="px-4 py-2">
                   <div class="font-bold text-gray-900">{{ p.participant_name }}</div>
                   <div class="text-[10px] text-gray-500 font-mono">{{ p.nik }} &bull; {{ p.department || '-' }}</div>
@@ -1216,6 +1303,11 @@ async function exportPdf() {
             </tbody>
           </table>
         </div>
+        <TablePagination
+          :total-items="filteredParticipants.length"
+          v-model:page="partPage"
+          v-model:per-page="partPerPage"
+        />
       </div>
 
       <!-- SECTION 6: PAYMENT REALIZATION LEDGER -->
@@ -1239,7 +1331,7 @@ async function exportPdf() {
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-100">
-              <tr v-for="pd in activeDrillData?.payment_details || []" :key="`pd-${pd.id}`">
+              <tr v-for="pd in paginatedPaymentDetails" :key="`pd-${pd.id}`">
                 <td class="px-4 py-2 font-mono">
                   <strong class="text-[#0067AC]">{{ pd.detail_number }}</strong>
                   <span v-if="pd.payment_form?.form_number" class="block text-[10px] text-emerald-700">{{ pd.payment_form.form_number }}</span>
@@ -1257,7 +1349,7 @@ async function exportPdf() {
                 </td>
                 <td class="px-4 py-2 text-right font-mono font-extrabold text-emerald-700">{{ formatRupiah(pd.total_transfer ?? pd.amount) }}</td>
               </tr>
-              <tr v-for="trx in (!activeDrillData?.payment_details?.length ? (activeDrillData?.transactions || []) : [])" :key="`trx-${trx.id}`">
+              <tr v-for="trx in paginatedPaymentTransactions" :key="`trx-${trx.id}`">
                 <td class="px-4 py-2 font-mono font-bold text-[#0067AC]">{{ trx.trx_number }}</td>
                 <td class="px-3 py-2">
                   <span class="font-bold text-gray-800">{{ trx.training_program?.program_code || '-' }}</span>
@@ -1278,6 +1370,11 @@ async function exportPdf() {
             </tbody>
           </table>
         </div>
+        <TablePagination
+          :total-items="paymentTotalCount"
+          v-model:page="payPage"
+          v-model:per-page="payPerPage"
+        />
       </div>
     </template>
   </div>
