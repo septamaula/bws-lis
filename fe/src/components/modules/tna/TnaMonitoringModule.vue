@@ -14,6 +14,7 @@ import {
   ChevronsUpDown,
   Clock,
   Compass,
+  Download,
   ExternalLink,
   FileSpreadsheet,
   Filter,
@@ -52,12 +53,14 @@ const drilldownCache = reactive(new Map())
 const loadingDrill = ref(false)
 const activeSection = ref('ALL') // 'ALL' | 'HIERARCHY' | 'BUDGET' | 'TRANSFERS' | 'EVALUATIONS' | 'PARTICIPANTS' | 'PAYMENTS' | 'TIMELINE'
 const expandedPrograms = ref(new Set())
+const programSearch = ref('')
 const participantSearch = ref('')
 const stageFilter = ref('ALL')
 
 // Export state
 const exportingExcel = ref(false)
 const exportingPdf = ref(false)
+const exportingCsv = ref(false)
 
 function formatRupiah(val) {
   const n = Number(val || 0)
@@ -199,6 +202,40 @@ const filteredParticipants = computed(() => {
   )
 })
 
+const filteredPrograms = computed(() => {
+  const list = selectedTnaNode.value?.programs || []
+  const q = programSearch.value.trim().toLowerCase()
+  if (!q) return list
+
+  return list
+    .map((prog) => {
+      const progMatches =
+        String(prog.program_code || '').toLowerCase().includes(q)
+        || String(prog.title || '').toLowerCase().includes(q)
+        || String(prog.facilitator || '').toLowerCase().includes(q)
+        || String(prog.department || '').toLowerCase().includes(q)
+
+      if (progMatches) {
+        return prog
+      }
+
+      const matchedClasses = (prog.classes || []).filter((cls) =>
+        String(cls.class_code || '').toLowerCase().includes(q)
+        || String(cls.batch_name || '').toLowerCase().includes(q)
+        || String(cls.trainer_name || '').toLowerCase().includes(q)
+        || String(cls.pic_display || cls.pic_name || '').toLowerCase().includes(q)
+        || String(cls.method || '').toLowerCase().includes(q)
+      )
+
+      if (!matchedClasses.length) {
+        return null
+      }
+
+      return { ...prog, classes: matchedClasses }
+    })
+    .filter(Boolean)
+})
+
 async function fetchIndexAndSelect(forceRefresh = false) {
   loadingIndex.value = true
   errorMsg.value = ''
@@ -256,6 +293,7 @@ async function loadSingleTnaInheritance(tnaId, force = false) {
 
 watch(selectedTnaId, (newId) => {
   if (newId) {
+    programSearch.value = ''
     participantSearch.value = ''
     resetAllTablePages()
     loadSingleTnaInheritance(newId)
@@ -833,6 +871,165 @@ async function exportPdf() {
     exportingPdf.value = false
   }
 }
+
+async function exportCsv() {
+  if (!selectedTnaId.value) return
+  exportingCsv.value = true
+  try {
+    const { data } = await apiClient.get('/tna/monitoring/export', {
+      params: { tna_id: selectedTnaId.value }
+    })
+    const tree = data.tree || []
+    const tna = tree[0] || selectedTnaNode.value || {}
+    const transfers = data.budget_transfers || activeDrillData.value?.budget_transfers || []
+    const participants = data.participants || []
+    const payments = data.payments || []
+    const milestones = activeDrillData.value?.milestones || []
+
+    const rows = []
+    rows.push({
+      stage: l('TNA Document', 'Dokumen TNA'),
+      code: tna.proposal_code || '-',
+      parent: '-',
+      name: tna.department || 'Bank Wide',
+      actor: tna.proposer_name || '-',
+      schedule: `FY ${tna.year || '-'}`,
+      budget: Number(tna.total_budget_approved || tna.total_budget_requested || 0),
+      realization: Number(tna.realization_amount || 0),
+      status: formatStatusLabel(tna.status),
+      notes: `${tna.programs_count || 0} program, ${tna.classes_count || 0} kelas`
+    })
+
+    transfers.forEach((tr) => {
+      rows.push({
+        stage: l('Budget Transfer', 'Transfer Anggaran'),
+        code: tr.transfer_code || '-',
+        parent: tna.proposal_code || '-',
+        name: `${tr.source_program_name || '-'} -> ${tr.destination_program_name || '-'}`,
+        actor: tr.transferred_by_name || tr.transferred_by?.name || '-',
+        schedule: tr.transferred_at ? String(tr.transferred_at).slice(0, 16).replace('T', ' ') : '-',
+        budget: Number(tr.transfer_amount || 0),
+        realization: 0,
+        status: formatStatusLabel(tr.status),
+        notes: tr.reason || '-'
+      })
+    })
+
+    ;(tna.programs || []).forEach((p) => {
+      rows.push({
+        stage: l('Work Program', 'Program Kerja'),
+        code: p.program_code || '-',
+        parent: tna.proposal_code || '-',
+        name: p.title || '-',
+        actor: p.facilitator || '-',
+        schedule: `${p.start_date || '-'} s/d ${p.end_date || '-'}`,
+        budget: Number(p.total_budget || 0),
+        realization: Number(p.realized_amount || 0),
+        status: formatStatusLabel(p.status),
+        notes: `${p.classes_count || 0} kelas, ${p.participants_count || 0} peserta`
+      })
+
+      ;(p.classes || []).forEach((c) => {
+        rows.push({
+          stage: l('Class Batch', 'Kelas'),
+          code: c.class_code || '-',
+          parent: p.program_code || '-',
+          name: c.batch_name || '-',
+          actor: c.pic_display || c.pic_name || c.trainer_name || '-',
+          schedule: `${c.start_date || '-'} s/d ${c.end_date || '-'}`,
+          budget: 0,
+          realization: Number(c.realized_amount || 0),
+          status: formatStatusLabel(c.dual_control_status),
+          notes: `${c.method || '-'} | ${c.participants_count || 0} peserta, ${c.certificates_count || 0} sertifikat`
+        })
+      })
+    })
+
+    participants.forEach((pt) => {
+      rows.push({
+        stage: l('Participant', 'Peserta'),
+        code: pt.nik || '-',
+        parent: pt.class_code || '-',
+        name: pt.participant_name || '-',
+        actor: pt.department || '-',
+        schedule: pt.certificate_issued_at || '-',
+        budget: 0,
+        realization: pt.final_score !== null && pt.final_score !== undefined ? Number(pt.final_score) : '-',
+        status: formatStatusLabel(pt.completion_status || 'ENROLLED'),
+        notes: pt.certificate_number ? `${l('Cert', 'Sertifikat')}: ${pt.certificate_number}` : '-'
+      })
+    })
+
+    payments.forEach((pd) => {
+      rows.push({
+        stage: l('Payment', 'Pembayaran'),
+        code: pd.detail_number || '-',
+        parent: pd.cls_code || pd.program_code || '-',
+        name: `${pd.category || '-'} — ${pd.acc_name || pd.pic_name || '-'}`,
+        actor: pd.pic_name || '-',
+        schedule: pd.transaction_date || '-',
+        budget: Number(pd.amount || 0),
+        realization: Number(pd.total_transfer || 0),
+        status: formatStatusLabel(pd.validation_status),
+        notes: pd.form_number ? `Form: ${pd.form_number}` : '-'
+      })
+    })
+
+    milestones.forEach((m) => {
+      rows.push({
+        stage: stageBadgeMeta(m.stage).label,
+        code: m.code || '-',
+        parent: tna.proposal_code || '-',
+        name: locale.value === 'en' ? m.title_en : m.title_id,
+        actor: m.actor || '-',
+        schedule: formatDateTime(m.timestamp),
+        budget: '-',
+        realization: '-',
+        status: formatStatusLabel(m.status),
+        notes: locale.value === 'en' ? m.detail_en : m.detail_id
+      })
+    })
+
+    const headers = [
+      l('Stage', 'Tahapan'),
+      l('Reference Code', 'Kode Referensi'),
+      l('Parent Code', 'Kode Induk'),
+      l('Title / Description', 'Judul / Uraian'),
+      l('Person in Charge / Facilitator / Unit', 'Penanggung Jawab / Fasilitator / Unit'),
+      l('Schedule / Date', 'Jadwal / Tanggal'),
+      l('Budget / Amount (IDR)', 'Anggaran / Nominal (Rp)'),
+      l('Realization / Final Score', 'Realisasi / Nilai Akhir'),
+      l('Status', 'Status'),
+      l('Details & Notes', 'Rincian & Catatan')
+    ]
+    const escCsv = (val) => `"${String(val ?? '').replaceAll('"', '""')}"`
+    const lines = [
+      headers.map(escCsv).join(','),
+      ...rows.map((r) =>
+        [r.stage, r.code, r.parent, r.name, r.actor, r.schedule, r.budget, r.realization, r.status, r.notes]
+          .map(escCsv)
+          .join(',')
+      )
+    ]
+
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    const code = tna.proposal_code || `TNA-${selectedTnaId.value}`
+    a.href = url
+    a.download = `BWS_Monitoring_${code}_${new Date().toISOString().slice(0, 10)}.csv`
+    document.body.appendChild(a)
+    a.click()
+    setTimeout(() => {
+      document.body.removeChild(a)
+      URL.revokeObjectURL(url)
+    }, 150)
+  } catch (err) {
+    errorMsg.value = err.response?.data?.message || l('Failed to export CSV report.', 'Gagal mengekspor laporan CSV.')
+  } finally {
+    exportingCsv.value = false
+  }
+}
 </script>
 
 <template>
@@ -867,6 +1064,17 @@ async function exportPdf() {
             >
               <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin': loadingIndex || loadingDrill }" />
               <span>{{ $l('Refresh', 'Muat Ulang') }}</span>
+            </button>
+
+            <button
+              type="button"
+              @click="exportCsv"
+              :disabled="exportingCsv || !selectedTnaId"
+              class="px-4 py-2.5 rounded-full bg-white/15 hover:bg-white/25 text-white font-extrabold text-xs shadow-sm flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 border border-white/25"
+            >
+              <Loader2 v-if="exportingCsv" class="w-3.5 h-3.5 animate-spin" />
+              <Download v-else class="w-3.5 h-3.5" />
+              <span>{{ exportingCsv ? $l('Exporting...', 'Mengekspor...') : $l('Export CSV', 'Ekspor CSV') }}</span>
             </button>
 
             <button
@@ -1217,19 +1425,40 @@ async function exportPdf() {
 
       <!-- SECTION 3: PROGRAMS -> CLASS BATCHES FULL HIERARCHY -->
       <div v-if="activeSection === 'ALL' || activeSection === 'HIERARCHY'" class="space-y-3">
-        <div class="flex items-center justify-between px-1">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
           <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
             <Layers class="w-4 h-4 text-[#0067AC]" />
             <span>{{ $l('Level 3 & 4 — Training Programs & Class Batches Inheritance', 'Level 3 & 4 — Turunan Program Pelatihan & Kelas Batch') }}</span>
           </h4>
+          <div class="relative w-full sm:w-72">
+            <Search class="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              v-model="programSearch"
+              type="text"
+              :placeholder="$l('Search program, class, or PIC...', 'Cari program, kelas, atau penanggung jawab...')"
+              class="w-full pl-8 pr-7 py-1.5 rounded-full border border-gray-200 bg-white text-xs focus:ring-2 focus:ring-[#0067AC] focus:border-[#0067AC] outline-none"
+            />
+            <button
+              v-if="programSearch"
+              type="button"
+              @click="programSearch = ''"
+              class="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 cursor-pointer"
+            >
+              <X class="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         <div v-if="!selectedTnaNode.programs?.length" class="bg-white rounded-3xl p-8 border border-dashed border-gray-200 text-center text-xs text-gray-400">
           {{ $l('No Training Programs have been created under this TNA yet.', 'Belum ada Program Pelatihan yang diturunkan dari TNA ini.') }}
         </div>
 
+        <div v-else-if="!filteredPrograms.length" class="bg-white rounded-3xl p-8 border border-dashed border-gray-200 text-center text-xs text-gray-400">
+          {{ $l('No programs or classes match your search.', 'Tidak ada program atau kelas yang cocok dengan pencarian.') }}
+        </div>
+
         <div
-          v-for="prog in selectedTnaNode.programs"
+          v-for="prog in filteredPrograms"
           :key="prog.id"
           class="bg-white rounded-3xl border border-gray-200/90 shadow-2xs overflow-hidden"
         >
