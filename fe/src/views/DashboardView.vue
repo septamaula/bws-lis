@@ -1033,14 +1033,19 @@ const totalPendingApprovalsForUser = computed(() => {
           <img :src="`${baseUrl}images/bws-logo-primary.png`" alt="Bank Woori Saudara" class="h-8 sm:h-9 w-auto object-contain transition group-hover:scale-105" />
 
           <!-- Divider -->
-          <div class="h-7 w-px bg-slate-200 hidden sm:block"></div>
+          <div class="h-6 w-px bg-slate-200/90 hidden sm:block"></div>
 
           <!-- Right: LIS Information -->
-          <div class="leading-tight">
-            <span class="font-extrabold text-sm sm:text-base tracking-tight text-[#002855] group-hover:text-[#0067AC] transition block">
-              LIS
+          <div class="flex flex-col justify-center gap-0.5 whitespace-nowrap">
+            <div class="flex items-center gap-1.5">
+              <span class="font-black text-sm tracking-wide text-[#002855] group-hover:text-[#0067AC] transition leading-none">
+                LIS
+              </span>
+              <span class="hidden sm:inline-block w-1.5 h-1.5 rounded-full bg-[#00A0E9]"></span>
+            </div>
+            <span class="text-[10px] text-slate-500 font-semibold tracking-tight leading-none">
+              Learning Integrated System
             </span>
-            <span class="text-[10px] text-slate-500 font-medium block">Learning Integrated System</span>
           </div>
         </div>
 
