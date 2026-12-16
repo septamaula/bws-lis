@@ -76,7 +76,6 @@ const UserRbacModule = defineAsyncComponent(() => import('@/components/modules/U
 const TnaCreatePage = defineAsyncComponent(() => import('@/components/modules/tna/TnaCreatePage.vue'))
 const TnaDetailPage = defineAsyncComponent(() => import('@/components/modules/tna/TnaDetailPage.vue'))
 const TnaBudgetTransferModule = defineAsyncComponent(() => import('@/components/modules/tna/TnaBudgetTransferModule.vue'))
-const TnaHistoryModule = defineAsyncComponent(() => import('@/components/modules/tna/TnaHistoryModule.vue'))
 const TnaMonitoringModule = defineAsyncComponent(() => import('@/components/modules/tna/TnaMonitoringModule.vue'))
 const MultiApprovalSettingModule = defineAsyncComponent(() => import('@/components/modules/settings/MultiApprovalSettingModule.vue'))
 const CategoryMasterModule = defineAsyncComponent(() => import('@/components/modules/CategoryMasterModule.vue'))
@@ -130,10 +129,9 @@ const transactionViewMode = ref('list')
 const taskViewMode = ref('list')
 const competencyViewMode = ref('dashboard') // 'dashboard' | 'dictionary' | 'employees' | 'master'
 const selectedTnaProposalId = ref(null)
-const selectedTnaHistoryId = ref(null)
 const selectedProgramId = ref(null)
 const selectedClassId = ref(null)
-const breadcrumbSource = ref(null) // { type: 'program', id, label } | { type: 'tna-history', id, label }
+const breadcrumbSource = ref(null) // { type: 'program', id, label }
 const selectedTransactionId = ref(null)
 const programModuleRef = ref(null)
 const classModuleRef = ref(null)
@@ -164,8 +162,6 @@ function syncStateFromRoute() {
     } else if (view === 'list' || view === 'create') {
       selectedTnaProposalId.value = null
     }
-  } else if (tab === 'tna-history') {
-    selectedTnaHistoryId.value = route.params.id ? Number(route.params.id) : null
   } else if (tab === 'program') {
     const view = route.meta?.view || 'list'
     programViewMode.value = view
@@ -221,9 +217,6 @@ function buildUrlFromState() {
     if (tnaViewMode.value === 'detail' && selectedTnaProposalId.value) return `/tna/${selectedTnaProposalId.value}`
     if (tnaViewMode.value === 'edit' && selectedTnaProposalId.value) return `/tna/${selectedTnaProposalId.value}/edit`
     return '/tna'
-  }
-  if (tab === 'tna-history') {
-    return selectedTnaHistoryId.value ? `/tna-history/${selectedTnaHistoryId.value}` : '/tna-history'
   }
   if (tab === 'program') {
     if (programViewMode.value === 'create') return '/program/create'
@@ -308,7 +301,7 @@ watch(rbacSubTab, (val) => {
   }
 })
 
-watch([activeTab, tnaViewMode, programViewMode, classViewMode, transactionViewMode, taskViewMode, competencyViewMode, rbacSubTab, selectedTnaProposalId, selectedTnaHistoryId, selectedProgramId, selectedClassId, selectedTransactionId], () => {
+watch([activeTab, tnaViewMode, programViewMode, classViewMode, transactionViewMode, taskViewMode, competencyViewMode, rbacSubTab, selectedTnaProposalId, selectedProgramId, selectedClassId, selectedTransactionId], () => {
   if (isSyncingFromRoute) return
   const targetPath = buildUrlFromState()
   if (route.path !== targetPath) {
@@ -372,8 +365,6 @@ function handleOpenClassDetailFromProgram(classId) {
   if (activeTab.value === 'program' && selectedProgramId.value) {
     const prog = trainingPrograms.value.find(p => Number(p.id) === Number(selectedProgramId.value))
     breadcrumbSource.value = { type: 'program', id: selectedProgramId.value, label: prog?.title || prog?.program_code || `#${selectedProgramId.value}` }
-  } else if (activeTab.value === 'tna-history' && selectedTnaHistoryId.value) {
-    breadcrumbSource.value = { type: 'tna-history', id: selectedTnaHistoryId.value, label: l('TNA History', 'Riwayat TNA') }
   }
   activeTab.value = 'class'
   selectedClassId.value = classId
@@ -382,18 +373,12 @@ function handleOpenClassDetailFromProgram(classId) {
 }
 
 function handleOpenProgramDetailFromHistory(programId) {
-  if (activeTab.value === 'tna-history' && selectedTnaHistoryId.value) {
-    breadcrumbSource.value = { type: 'tna-history', id: selectedTnaHistoryId.value, label: l('TNA History', 'Riwayat TNA') }
-  }
   activeTab.value = 'program'
   selectedProgramId.value = programId
   programViewMode.value = 'detail'
 }
 
 function handleOpenTnaDetailFromHistory(proposalId) {
-  if (activeTab.value === 'tna-history' && selectedTnaHistoryId.value) {
-    breadcrumbSource.value = { type: 'tna-history', id: selectedTnaHistoryId.value, label: l('TNA History', 'Riwayat TNA') }
-  }
   activeTab.value = 'tna'
   selectedTnaProposalId.value = proposalId
   tnaViewMode.value = 'detail'
@@ -423,18 +408,6 @@ const breadcrumbItems = computed(() => {
   const currentClass = selectedClassId.value
     ? trainingClasses.value.find(c => Number(c.id) === Number(selectedClassId.value))
     : null
-
-  if (src?.type === 'tna-history' && activeTab.value !== 'tna-history') {
-    items.push({
-      key: 'src-tna-history',
-      label: l('TNA History', 'Riwayat TNA'),
-      onClick: () => {
-        selectedTnaHistoryId.value = src.id
-        activeTab.value = 'tna-history'
-        breadcrumbSource.value = null
-      }
-    })
-  }
 
   switch (activeTab.value) {
     case 'tna': {
@@ -475,22 +448,6 @@ const breadcrumbItems = computed(() => {
         key: 'tna-monitoring',
         label: l('TNA Monitoring', 'Monitoring TNA')
       })
-      break
-    }
-
-    case 'tna-history': {
-      items.push({
-        key: 'tna-history',
-        label: l('TNA History', 'Riwayat TNA'),
-        onClick: selectedTnaHistoryId.value ? () => { selectedTnaHistoryId.value = null } : null
-      })
-      if (selectedTnaHistoryId.value) {
-        const histTna = tnaProposals.value.find(t => Number(t.id) === Number(selectedTnaHistoryId.value))
-        items.push({
-          key: 'tna-history-item',
-          label: histTna?.proposal_code || `TNA #${selectedTnaHistoryId.value}`
-        })
-      }
       break
     }
 
@@ -654,7 +611,6 @@ const navigationModules = computed(() => [
   { id: 'dashboard', name: l('LIS Dashboard', 'Dasbor LIS') },
   { id: 'tna-monitoring', name: l('TNA Monitoring', 'Pemantauan TNA') },
   { id: 'tna', name: l('TNA & Plan', 'TNA & Perencanaan') },
-  { id: 'tna-history', name: l('TNA History', 'Riwayat TNA') },
   { id: 'program', name: l('Training Programs', 'Program Kerja') },
   { id: 'class', name: l('Class Schedule', 'Jadwal Kelas') },
   { id: 'participants', name: l('Participants', 'Peserta Pelatihan') },
@@ -678,7 +634,6 @@ const currentTabTitle = computed(() => {
       if (tnaViewMode.value === 'years') return l('Fiscal Years & TNA Status Master', 'Master Tahun Anggaran & Status TNA')
       if (tnaViewMode.value === 'budget_transfer') return l('TNA Budget Transfer Control', 'Modul Transfer Anggaran TNA')
       return l('TNA Directory', 'Daftar TNA')
-    case 'tna-history': return l('TNA History', 'Riwayat TNA')
     case 'program':
       if (programViewMode.value === 'facilitator') return l('Institutions & Facilitators', 'Lembaga & Fasilitator')
       if (programViewMode.value === 'bi_categories') return l('BI Regulatory Categories', 'Kategori Regulasi BI')
@@ -716,7 +671,6 @@ const currentTabSubtitle = computed(() => {
       if (tnaViewMode.value === 'years') return l('Manage fiscal budget years, regulatory ceilings, and active cycle statuses', 'Kelola tahun buku anggaran, batas pagu regulator, dan status periode aktif')
       if (tnaViewMode.value === 'budget_transfer') return l('Controlled budget reallocation between Approved & Open TNA training programs with non-negative remaining budget validation', 'Pemindahan pagu anggaran terkendali antar program pada TNA Approved & Open dengan validasi sisa anggaran tidak boleh minus')
       return l('Division Competency Needs Analysis & Annual Training Budget Proposals — Bank Woori Saudara', 'Perencanaan Kebutuhan Pelatihan & Usulan Anggaran Kompetensi Divisi — Bank Woori Saudara')
-    case 'tna-history': return l('Trace complete TNA lineage across programs, classes, participants, certificates, and financial claims', 'Telusuri seluruh jejak relasi TNA mulai dari program, kelas, peserta, sertifikat, hingga klaim keuangan')
     case 'program':
       if (programViewMode.value === 'facilitator') return l('Manage training partner institutions, external vendors, and internal instructors', 'Kelola basis data mitra lembaga pelatihan, vendor eksternal, institusi, dan instruktur')
       if (programViewMode.value === 'bi_categories') return l('Manage Bank Indonesia regulatory compliance classifications', 'Kelola klasifikasi kepatuhan regulasi Bank Indonesia')
@@ -1263,7 +1217,7 @@ const totalPendingApprovalsForUser = computed(() => {
                   @click="activeTab = 'tna'"
                   id="side-tna"
                   class="side-btn w-10 h-10 rounded-full flex items-center justify-center transition"
-                  :class="(activeTab === 'tna' || activeTab === 'tna-history') ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
+                  :class="activeTab === 'tna' ? 'bg-[#0067AC] text-white shadow-sm' : 'text-gray-500 group-hover:bg-[#0067AC] group-hover:text-white'"
                   :title="$l('TNA & Training Plan', 'TNA & Perencanaan Pelatihan')"
                 >
                   <Compass class="w-4 h-4" />
@@ -1297,19 +1251,6 @@ const totalPendingApprovalsForUser = computed(() => {
                           <span class="flex items-center gap-2">
                             <ArrowRightLeft class="w-3.5 h-3.5" />
                             {{ $l('TNA Budget Transfer', 'Transfer Anggaran TNA') }}
-                          </span>
-                          <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
-                        </button>
-                      </li>
-                      <li>
-                        <button
-                          @click="activeTab = 'tna-history'; selectedTnaHistoryId = null"
-                          class="w-full text-left flex items-center justify-between px-3 py-2 rounded-xl transition cursor-pointer"
-                          :class="activeTab === 'tna-history' ? 'bg-[#EBF4FC] text-[#0067AC] font-semibold' : 'hover:bg-[#f4f6f5] hover:text-[#0067AC]'"
-                        >
-                          <span class="flex items-center gap-2">
-                            <History class="w-3.5 h-3.5" />
-                            {{ $l('TNA History', 'Riwayat TNA') }}
                           </span>
                           <ChevronRight class="w-3.5 h-3.5 text-gray-400" />
                         </button>
@@ -2273,16 +2214,6 @@ const totalPendingApprovalsForUser = computed(() => {
               @open-tna="handleOpenTnaDetailFromHistory"
               @open-program="handleOpenProgramDetailFromHistory"
               @open-class="handleOpenClassDetailFromProgram"
-            />
-
-            <!-- Dedicated TNA End-to-End History Menu -->
-            <TnaHistoryModule
-              v-else-if="activeTab === 'tna-history'"
-              :initial-proposal-id="selectedTnaHistoryId"
-              @select-tna="selectedTnaHistoryId = $event"
-              @open-tna-detail="handleOpenTnaDetailFromHistory"
-              @open-program-detail="handleOpenProgramDetailFromHistory"
-              @open-class-detail="handleOpenClassDetailFromProgram"
             />
 
             <template v-else-if="activeTab === 'program'">

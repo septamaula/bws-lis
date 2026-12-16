@@ -79,9 +79,7 @@ const router = createRouter({
     },
     {
       path: '/tna-history/:id?',
-      name: 'tna-history',
-      component: DashboardView,
-      meta: { requiresAuth: true, tab: 'tna-history' },
+      redirect: '/tna-monitoring',
     },
     {
       path: '/program/competencies',
