@@ -412,7 +412,7 @@ async function exportExcel() {
           'Batch Name': c.batch_name,
           'Method': c.method,
           'Trainer': c.trainer_name || '-',
-          'PIC': c.pic_name || '-',
+          'Person in Charge': c.pic_display || c.pic_name || '-',
           'Start Date': c.start_date || '-',
           'End Date': c.end_date || '-',
           'Status': formatStatusLabel(c.dual_control_status),
@@ -548,7 +548,7 @@ async function exportPdf() {
         clsHtml += `
           <tr class="cls-row">
             <td style="padding-left:26px;">&#8627; <strong>${escHtml(c.class_code)}</strong> — ${escHtml(c.batch_name)}</td>
-            <td>${escHtml(c.method || '-')} | ${escHtml(c.trainer_name || '-')}</td>
+            <td>${escHtml(c.method || '-')} | ${escHtml(c.trainer_name || '-')}<br/><span style="color:#64748b">${escHtml(l('Person in Charge', 'Penanggung Jawab'))}: ${escHtml(c.pic_display || c.pic_name || '-')}</span></td>
             <td>${c.start_date || '-'} s/d ${c.end_date || '-'} (${c.sessions_count} sesi)</td>
             <td class="num">${c.participants_count} (${c.passed_count})</td>
             <td class="num">${formatScore(c.avg_pre_test)} &rarr; ${formatScore(c.avg_post_test)} (Fin: <strong>${formatScore(c.avg_final_score)}</strong>)</td>
@@ -1219,6 +1219,7 @@ async function exportPdf() {
                 <tr>
                   <th class="px-4 py-2.5 text-left">{{ $l('Class / Batch', 'Kelas / Batch') }}</th>
                   <th class="px-3 py-2.5 text-left">{{ $l('Schedule & Trainer', 'Jadwal & Pengajar') }}</th>
+                  <th class="px-3 py-2.5 text-left">{{ $l('Person in Charge', 'Penanggung Jawab') }}</th>
                   <th class="px-3 py-2.5 text-center">{{ $l('Status', 'Status') }}</th>
                   <th class="px-3 py-2.5 text-right">{{ $l('Participants', 'Peserta') }}</th>
                   <th class="px-3 py-2.5 text-right">{{ $l('Attend %', 'Hadir %') }}</th>
@@ -1237,7 +1238,15 @@ async function exportPdf() {
                   </td>
                   <td class="px-3 py-2.5 text-gray-600">
                     <div>{{ cls.start_date || '-' }} &rarr; {{ cls.end_date || '-' }}</div>
-                    <div class="text-[10px] text-gray-400">{{ cls.method || '-' }} &bull; {{ cls.trainer_name || cls.pic_name || '-' }} &bull; {{ cls.sessions_count }} {{ $l('sessions', 'sesi') }}</div>
+                    <div class="text-[10px] text-gray-400">{{ cls.method || '-' }} &bull; {{ cls.trainer_name || '-' }} &bull; {{ cls.sessions_count }} {{ $l('sessions', 'sesi') }}</div>
+                  </td>
+                  <td class="px-3 py-2.5 text-gray-700">
+                    <span
+                      class="block truncate max-w-[160px] font-medium"
+                      :title="cls.pic_display || cls.pic_name || '-'"
+                    >
+                      {{ cls.pic_display || cls.pic_name || '-' }}
+                    </span>
                   </td>
                   <td class="px-3 py-2.5 text-center">
                     <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(cls.dual_control_status)">{{ formatStatusLabel(cls.dual_control_status) }}</span>

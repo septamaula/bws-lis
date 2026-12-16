@@ -152,7 +152,7 @@ class TnaMonitoringApiController extends Controller
         // Batch 2: Classes linked via program_id OR directly via tna_proposal_id
         $clsSelect = $this->safeCols([
             'id', 'program_id', 'tna_proposal_id', 'class_code', 'batch_name', 'method',
-            'trainer_name', 'pic_name', 'location_or_url', 'start_date', 'end_date',
+            'trainer_name', 'pic_name', 'pic_user_ids', 'location_or_url', 'start_date', 'end_date',
             'max_quota', 'is_unlimited', 'dual_control_status', 'passing_grade',
             'duration_hours', 'duration_days',
         ], $clsCols);
@@ -350,6 +350,18 @@ class TnaMonitoringApiController extends Controller
             }
         }
 
+        $allPicUserIds = $classes
+            ->flatMap(fn ($c) => is_array($c->pic_user_ids) ? $c->pic_user_ids : [])
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $picUserNames = ! empty($allPicUserIds)
+            ? DB::table('users')->whereIn('id', $allPicUserIds)->orderBy('name')->pluck('name', 'id')->all()
+            : [];
+
         // Enrich classes map
         $classesByProgram = [];
         $orphanClassesByTna = [];
@@ -359,6 +371,21 @@ class TnaMonitoringApiController extends Controller
             $evAgg = $evalAgg->get($cls->id);
             $pdCls = $pdByClass->get($cls->id);
             $trxCls = $trxByClass->get($cls->id);
+
+            $picDisplay = null;
+            if (is_array($cls->pic_user_ids) && ! empty($cls->pic_user_ids)) {
+                $names = collect($cls->pic_user_ids)
+                    ->map(fn ($uid) => $picUserNames[(int) $uid] ?? null)
+                    ->filter()
+                    ->values()
+                    ->all();
+                if (! empty($names)) {
+                    $picDisplay = implode(', ', $names);
+                }
+            }
+            if (! $picDisplay) {
+                $picDisplay = $cls->pic_name ?: null;
+            }
 
             $realizedCls = (float) ($pdCls->approved_final_amount ?? 0);
             $committedCls = (float) ($pdCls->committed_amount ?? 0);
@@ -378,6 +405,7 @@ class TnaMonitoringApiController extends Controller
                 'method' => $cls->method,
                 'trainer_name' => $cls->trainer_name ?? null,
                 'pic_name' => $cls->pic_name,
+                'pic_display' => $picDisplay,
                 'location_or_url' => $cls->location_or_url,
                 'start_date' => $cls->start_date ? $cls->start_date->format('Y-m-d') : null,
                 'end_date' => $cls->end_date ? $cls->end_date->format('Y-m-d') : null,
@@ -646,7 +674,7 @@ class TnaMonitoringApiController extends Controller
 
         $clsSelect = $this->safeCols([
             'id', 'program_id', 'tna_proposal_id', 'class_code', 'batch_name', 'method',
-            'trainer_name', 'pic_name', 'location_or_url', 'start_date', 'end_date',
+            'trainer_name', 'pic_name', 'pic_user_ids', 'location_or_url', 'start_date', 'end_date',
             'max_quota', 'is_unlimited', 'dual_control_status', 'passing_grade',
             'duration_hours', 'duration_days',
         ], $clsCols);
