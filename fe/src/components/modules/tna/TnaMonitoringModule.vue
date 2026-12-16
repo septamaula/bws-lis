@@ -53,6 +53,9 @@ const drilldownCache = reactive(new Map())
 const loadingDrill = ref(false)
 const activeSection = ref('ALL') // 'ALL' | 'HIERARCHY' | 'BUDGET' | 'TRANSFERS' | 'EVALUATIONS' | 'PARTICIPANTS' | 'PAYMENTS' | 'TIMELINE'
 const expandedPrograms = ref(new Set())
+const ALL_SECTION_KEYS = ['ITEMS', 'TRANSFERS', 'HIERARCHY', 'BUDGET', 'EVALUATIONS', 'PARTICIPANTS', 'PAYMENTS', 'TIMELINE']
+const collapsedSections = ref(new Set())
+const collapsedRabPrograms = ref(new Set())
 const programSearch = ref('')
 const participantSearch = ref('')
 const stageFilter = ref('ALL')
@@ -404,13 +407,45 @@ function toggleProgram(programId) {
   expandedPrograms.value = next
 }
 
-function expandAllPrograms() {
+function isSectionOpen(key) {
+  return !collapsedSections.value.has(key)
+}
+
+function toggleSection(key) {
+  const next = new Set(collapsedSections.value)
+  if (next.has(key)) {
+    next.delete(key)
+  } else {
+    next.add(key)
+  }
+  collapsedSections.value = next
+}
+
+function isRabProgramOpen(programId) {
+  return !collapsedRabPrograms.value.has(programId)
+}
+
+function toggleRabProgram(programId) {
+  const next = new Set(collapsedRabPrograms.value)
+  if (next.has(programId)) {
+    next.delete(programId)
+  } else {
+    next.add(programId)
+  }
+  collapsedRabPrograms.value = next
+}
+
+function expandAllSections() {
+  collapsedSections.value = new Set()
+  collapsedRabPrograms.value = new Set()
   if (selectedTnaNode.value?.programs?.length) {
     expandedPrograms.value = new Set(selectedTnaNode.value.programs.map((p) => p.id))
   }
 }
 
-function collapseAllPrograms() {
+function collapseAllSections() {
+  collapsedSections.value = new Set(ALL_SECTION_KEYS)
+  collapsedRabPrograms.value = new Set((activeDrillData.value?.programs || []).map((p) => p.id))
   expandedPrograms.value = new Set()
 }
 
@@ -1282,21 +1317,21 @@ async function exportCsv() {
           </button>
         </div>
 
-        <div v-if="activeSection === 'ALL' || activeSection === 'HIERARCHY'" class="flex items-center gap-1.5 shrink-0 ml-auto">
+        <div class="flex items-center gap-1.5 shrink-0 ml-auto">
           <button
             type="button"
-            @click="expandAllPrograms"
-            :title="$l('Expand All', 'Buka Semua')"
-            :aria-label="$l('Expand All', 'Buka Semua')"
+            @click="expandAllSections"
+            :title="$l('Expand All Tables', 'Buka Semua Tabel')"
+            :aria-label="$l('Expand All Tables', 'Buka Semua Tabel')"
             class="w-8 h-8 rounded-xl bg-gray-100 hover:bg-[#EBF4FC] text-gray-600 hover:text-[#0067AC] flex items-center justify-center cursor-pointer transition"
           >
             <ChevronsUpDown class="w-4 h-4" />
           </button>
           <button
             type="button"
-            @click="collapseAllPrograms"
-            :title="$l('Collapse All', 'Tutup Semua')"
-            :aria-label="$l('Collapse All', 'Tutup Semua')"
+            @click="collapseAllSections"
+            :title="$l('Collapse All Tables', 'Tutup Semua Tabel')"
+            :aria-label="$l('Collapse All Tables', 'Tutup Semua Tabel')"
             class="w-8 h-8 rounded-xl bg-gray-100 hover:bg-[#EBF4FC] text-gray-600 hover:text-[#0067AC] flex items-center justify-center cursor-pointer transition"
           >
             <ChevronsDownUp class="w-4 h-4" />
@@ -1312,12 +1347,19 @@ async function exportCsv() {
 
       <!-- SECTION 1: TNA ITEMS (INHERITANCE ROOT) -->
       <div v-if="(activeSection === 'ALL' || activeSection === 'HIERARCHY') && activeDrillData?.proposal?.items?.length" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
-        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex items-center justify-between">
+        <div
+          @click="toggleSection('ITEMS')"
+          class="px-5 py-3.5 bg-[#F8FAFC] flex items-center justify-between cursor-pointer select-none hover:bg-blue-50/30 transition"
+          :class="{ 'border-b border-gray-200': isSectionOpen('ITEMS') }"
+        >
           <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
             <Compass class="w-4 h-4 text-[#0067AC]" />
             <span>{{ $l('Level 1 — TNA Needs Items', 'Level 1 — Rincian Kebutuhan Pelatihan (Item TNA)') }} ({{ activeDrillData.proposal.items.length }})</span>
           </h4>
+          <ChevronDown v-if="isSectionOpen('ITEMS')" class="w-4 h-4 text-gray-400 shrink-0" />
+          <ChevronRight v-else class="w-4 h-4 text-gray-400 shrink-0" />
         </div>
+        <template v-if="isSectionOpen('ITEMS')">
         <div class="overflow-x-auto">
           <table class="w-full text-xs">
             <thead class="bg-gray-100/80 text-[10px] uppercase text-gray-500 font-bold">
@@ -1352,17 +1394,27 @@ async function exportCsv() {
           v-model:page="tnaItemsPage"
           v-model:per-page="tnaItemsPerPage"
         />
+        </template>
       </div>
 
       <!-- SECTION 2: TNA BUDGET TRANSFERS (RIGHT AFTER TNA ITEMS) -->
       <div v-if="activeSection === 'ALL' || activeSection === 'TRANSFERS'" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
-        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+        <div
+          @click="toggleSection('TRANSFERS')"
+          class="px-5 py-3.5 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none hover:bg-blue-50/30 transition"
+          :class="{ 'border-b border-gray-200': isSectionOpen('TRANSFERS') }"
+        >
           <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
             <ArrowRightLeft class="w-4 h-4 text-purple-600" />
             <span>{{ $l('Level 2 — TNA Budget Transfers', 'Level 2 — Riwayat Transfer Anggaran TNA') }} ({{ budgetTransfersList.length }})</span>
           </h4>
-          <span class="font-mono text-xs font-extrabold text-purple-700">{{ $l('Total:', 'Total:') }} {{ formatRupiah(totalBudgetTransferAmount) }}</span>
+          <div class="flex items-center gap-3">
+            <span class="font-mono text-xs font-extrabold text-purple-700">{{ $l('Total:', 'Total:') }} {{ formatRupiah(totalBudgetTransferAmount) }}</span>
+            <ChevronDown v-if="isSectionOpen('TRANSFERS')" class="w-4 h-4 text-gray-400 shrink-0" />
+            <ChevronRight v-else class="w-4 h-4 text-gray-400 shrink-0" />
+          </div>
         </div>
+        <template v-if="isSectionOpen('TRANSFERS')">
         <div class="overflow-x-auto">
           <table class="w-full text-[11px] whitespace-nowrap">
             <thead class="bg-gray-100 text-[10px] uppercase text-gray-500 font-bold">
@@ -1421,16 +1473,22 @@ async function exportCsv() {
           v-model:page="transferPage"
           v-model:per-page="transferPerPage"
         />
+        </template>
       </div>
 
       <!-- SECTION 3: PROGRAMS -> CLASS BATCHES FULL HIERARCHY -->
       <div v-if="activeSection === 'ALL' || activeSection === 'HIERARCHY'" class="space-y-3">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
+        <div
+          @click="toggleSection('HIERARCHY')"
+          class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1 cursor-pointer select-none"
+        >
           <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
             <Layers class="w-4 h-4 text-[#0067AC]" />
             <span>{{ $l('Level 3 & 4 — Training Programs & Class Batches Inheritance', 'Level 3 & 4 — Turunan Program Pelatihan & Kelas Batch') }}</span>
+            <ChevronDown v-if="isSectionOpen('HIERARCHY')" class="w-4 h-4 text-gray-400 shrink-0" />
+            <ChevronRight v-else class="w-4 h-4 text-gray-400 shrink-0" />
           </h4>
-          <div class="relative w-full sm:w-72">
+          <div class="relative w-full sm:w-72" @click.stop>
             <Search class="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               v-model="programSearch"
@@ -1449,6 +1507,7 @@ async function exportCsv() {
           </div>
         </div>
 
+        <template v-if="isSectionOpen('HIERARCHY')">
         <div v-if="!selectedTnaNode.programs?.length" class="bg-white rounded-3xl p-8 border border-dashed border-gray-200 text-center text-xs text-gray-400">
           {{ $l('No Training Programs have been created under this TNA yet.', 'Belum ada Program Pelatihan yang diturunkan dari TNA ini.') }}
         </div>
@@ -1603,16 +1662,29 @@ async function exportCsv() {
             </div>
           </div>
         </div>
+        </template>
       </div>
 
       <!-- SECTION 3: PROGRAM BUDGET RAB BREAKDOWN -->
       <div v-if="(activeSection === 'ALL' || activeSection === 'BUDGET') && activeDrillData?.programs?.length" class="space-y-3">
-        <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2 px-1">
-          <Wallet class="w-4 h-4 text-emerald-600" />
-          <span>{{ $l('Level 5 — Program Budget Breakdown (RAB)', 'Level 5 — Rincian Komponen Anggaran Program (RAB)') }}</span>
-        </h4>
+        <div
+          @click="toggleSection('BUDGET')"
+          class="flex items-center justify-between px-1 cursor-pointer select-none"
+        >
+          <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
+            <Wallet class="w-4 h-4 text-emerald-600" />
+            <span>{{ $l('Level 5 — Program Budget Breakdown (RAB)', 'Level 5 — Rincian Komponen Anggaran Program (RAB)') }}</span>
+          </h4>
+          <ChevronDown v-if="isSectionOpen('BUDGET')" class="w-4 h-4 text-gray-400 shrink-0" />
+          <ChevronRight v-else class="w-4 h-4 text-gray-400 shrink-0" />
+        </div>
+        <template v-if="isSectionOpen('BUDGET')">
         <div v-for="prog in activeDrillData.programs" :key="`rab-${prog.id}`" class="bg-white border border-gray-200 rounded-3xl overflow-hidden shadow-2xs">
-          <div class="px-5 py-3 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
+          <div
+            @click="toggleRabProgram(prog.id)"
+            class="px-5 py-3 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none hover:bg-blue-50/30 transition"
+            :class="{ 'border-b border-gray-200': isRabProgramOpen(prog.id) }"
+          >
             <div>
               <span class="font-mono text-xs font-extrabold text-[#0067AC]">{{ prog.program_code }}</span>
               <span class="text-xs font-extrabold text-gray-900 ml-2">{{ prog.title }}</span>
@@ -1620,8 +1692,11 @@ async function exportCsv() {
             <div class="font-mono text-xs flex items-center gap-4">
               <span>RAB: <strong>{{ formatRupiah(prog.total_budget) }}</strong></span>
               <span class="text-emerald-700">{{ $l('Realization:', 'Realisasi:') }} <strong>{{ formatRupiah(prog.realization_amount) }}</strong></span>
+              <ChevronDown v-if="isRabProgramOpen(prog.id)" class="w-4 h-4 text-gray-400 shrink-0" />
+              <ChevronRight v-else class="w-4 h-4 text-gray-400 shrink-0" />
             </div>
           </div>
+          <template v-if="isRabProgramOpen(prog.id)">
           <div class="overflow-x-auto">
             <table class="w-full text-xs">
               <thead class="bg-gray-100 text-[10px] uppercase text-gray-500 font-bold">
@@ -1653,18 +1728,29 @@ async function exportCsv() {
             @update:page="rabPageMap[prog.id] = $event"
             @update:per-page="rabPerPageMap[prog.id] = $event"
           />
+          </template>
         </div>
+        </template>
       </div>
 
       <!-- SECTION 4: CLASS EVALUATIONS -->
       <div v-if="activeSection === 'ALL' || activeSection === 'EVALUATIONS'" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
-        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex items-center justify-between">
+        <div
+          @click="toggleSection('EVALUATIONS')"
+          class="px-5 py-3.5 bg-[#F8FAFC] flex items-center justify-between cursor-pointer select-none hover:bg-blue-50/30 transition"
+          :class="{ 'border-b border-gray-200': isSectionOpen('EVALUATIONS') }"
+        >
           <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
             <Star class="w-4 h-4 text-amber-500" />
             <span>{{ $l('Level 6 — Class Evaluations & Feedback', 'Level 6 — Evaluasi Kelas & Masukan Peserta') }}</span>
           </h4>
-          <span class="text-xs font-bold text-amber-700">★ {{ formatRating(selectedTnaNode.avg_eval_overall) }} ({{ selectedTnaNode.eval_count }} {{ $l('responses', 'responden') }})</span>
+          <div class="flex items-center gap-3">
+            <span class="text-xs font-bold text-amber-700">★ {{ formatRating(selectedTnaNode.avg_eval_overall) }} ({{ selectedTnaNode.eval_count }} {{ $l('responses', 'responden') }})</span>
+            <ChevronDown v-if="isSectionOpen('EVALUATIONS')" class="w-4 h-4 text-gray-400 shrink-0" />
+            <ChevronRight v-else class="w-4 h-4 text-gray-400 shrink-0" />
+          </div>
         </div>
+        <template v-if="isSectionOpen('EVALUATIONS')">
         <div class="overflow-x-auto">
           <table class="w-full text-xs">
             <thead class="bg-gray-100 text-[10px] uppercase text-gray-500 font-bold">
@@ -1709,25 +1795,35 @@ async function exportCsv() {
             <p class="text-gray-600 mt-1">{{ ev.feedback_notes || '-' }}</p>
           </div>
         </div>
+        </template>
       </div>
 
       <!-- SECTION 5: PARTICIPANTS, SCORES & CERTIFICATES -->
       <div v-if="activeSection === 'ALL' || activeSection === 'PARTICIPANTS'" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
-        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-3">
+        <div
+          @click="toggleSection('PARTICIPANTS')"
+          class="px-5 py-3.5 bg-[#F8FAFC] flex flex-wrap items-center justify-between gap-3 cursor-pointer select-none hover:bg-blue-50/30 transition"
+          :class="{ 'border-b border-gray-200': isSectionOpen('PARTICIPANTS') }"
+        >
           <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
             <GraduationCap class="w-4 h-4 text-purple-600" />
             <span>{{ $l('Level 7 — Participants, Scores & Issued Certificates', 'Level 7 — Daftar Peserta, Nilai & Sertifikat Terbit') }} ({{ filteredParticipants.length }})</span>
           </h4>
-          <div class="relative w-full sm:w-72">
-            <Search class="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
-            <input
-              v-model="participantSearch"
-              type="text"
-              :placeholder="$l('Filter NIK, Name, Class, Certificate No...', 'Cari NIK, Nama, Kelas, No Sertifikat...')"
-              class="w-full pl-8 pr-3 py-1.5 bg-white border border-gray-200 rounded-full text-xs focus:border-[#0067AC] focus:outline-none"
-            />
+          <div class="flex items-center gap-3 w-full sm:w-auto">
+            <div class="relative flex-1 sm:w-72" @click.stop>
+              <Search class="w-3.5 h-3.5 text-gray-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                v-model="participantSearch"
+                type="text"
+                :placeholder="$l('Filter NIK, Name, Class, Certificate No...', 'Cari NIK, Nama, Kelas, No Sertifikat...')"
+                class="w-full pl-8 pr-3 py-1.5 bg-white border border-gray-200 rounded-full text-xs focus:border-[#0067AC] focus:outline-none"
+              />
+            </div>
+            <ChevronDown v-if="isSectionOpen('PARTICIPANTS')" class="w-4 h-4 text-gray-400 shrink-0" />
+            <ChevronRight v-else class="w-4 h-4 text-gray-400 shrink-0" />
           </div>
         </div>
+        <template v-if="isSectionOpen('PARTICIPANTS')">
         <div class="overflow-x-auto">
           <table class="w-full text-[11px] whitespace-nowrap">
             <thead class="bg-gray-100 text-[10px] uppercase text-gray-500 font-bold">
@@ -1783,17 +1879,27 @@ async function exportCsv() {
           v-model:page="partPage"
           v-model:per-page="partPerPage"
         />
+        </template>
       </div>
 
       <!-- SECTION 6: PAYMENT REALIZATION LEDGER -->
       <div v-if="activeSection === 'ALL' || activeSection === 'PAYMENTS'" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
-        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex items-center justify-between">
+        <div
+          @click="toggleSection('PAYMENTS')"
+          class="px-5 py-3.5 bg-[#F8FAFC] flex items-center justify-between cursor-pointer select-none hover:bg-blue-50/30 transition"
+          :class="{ 'border-b border-gray-200': isSectionOpen('PAYMENTS') }"
+        >
           <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
             <Wallet class="w-4 h-4 text-emerald-600" />
             <span>{{ $l('Level 8 — Financial Realization & Payment Details', 'Level 8 — Realisasi Pembayaran & Klaim Keuangan') }}</span>
           </h4>
-          <span class="font-mono text-xs font-extrabold text-emerald-700">{{ formatRupiah(selectedTnaNode.realization_amount) }}</span>
+          <div class="flex items-center gap-3">
+            <span class="font-mono text-xs font-extrabold text-emerald-700">{{ formatRupiah(selectedTnaNode.realization_amount) }}</span>
+            <ChevronDown v-if="isSectionOpen('PAYMENTS')" class="w-4 h-4 text-gray-400 shrink-0" />
+            <ChevronRight v-else class="w-4 h-4 text-gray-400 shrink-0" />
+          </div>
         </div>
+        <template v-if="isSectionOpen('PAYMENTS')">
         <div class="overflow-x-auto">
           <table class="w-full text-[11px] whitespace-nowrap">
             <thead class="bg-gray-100 text-[10px] uppercase text-gray-500 font-bold">
@@ -1850,11 +1956,16 @@ async function exportCsv() {
           v-model:page="payPage"
           v-model:per-page="payPerPage"
         />
+        </template>
       </div>
 
       <!-- SECTION 7: ACTIVITY TIMELINE & APPROVAL LOG -->
       <div v-if="activeSection === 'ALL' || activeSection === 'TIMELINE'" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
-        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div
+          @click="toggleSection('TIMELINE')"
+          class="px-5 py-3.5 bg-[#F8FAFC] flex flex-col lg:flex-row lg:items-center justify-between gap-3 cursor-pointer select-none hover:bg-blue-50/30 transition"
+          :class="{ 'border-b border-gray-200': isSectionOpen('TIMELINE') }"
+        >
           <div>
             <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
               <History class="w-4 h-4 text-[#0067AC]" />
@@ -1865,7 +1976,7 @@ async function exportCsv() {
             </p>
           </div>
 
-          <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px]" @click.stop>
             <Filter class="w-3.5 h-3.5 text-gray-400 mr-1" />
             <button
               v-for="opt in [
@@ -1884,9 +1995,18 @@ async function exportCsv() {
             >
               {{ opt.label }}
             </button>
+            <button
+              type="button"
+              @click="toggleSection('TIMELINE')"
+              class="ml-1 text-gray-400 hover:text-gray-600 cursor-pointer"
+            >
+              <ChevronDown v-if="isSectionOpen('TIMELINE')" class="w-4 h-4" />
+              <ChevronRight v-else class="w-4 h-4" />
+            </button>
           </div>
         </div>
 
+        <template v-if="isSectionOpen('TIMELINE')">
         <div class="p-5">
           <div v-if="filteredMilestones.length === 0" class="py-8 text-center text-xs text-gray-400">
             {{ $l('No chronological events match the selected stage filter.', 'Tidak ada riwayat aktivitas pada filter tahapan ini.') }}
@@ -1932,6 +2052,7 @@ async function exportCsv() {
           v-model:page="timelinePage"
           v-model:per-page="timelinePerPage"
         />
+        </template>
       </div>
     </template>
   </div>
