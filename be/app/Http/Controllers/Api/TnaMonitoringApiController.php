@@ -646,6 +646,7 @@ class TnaMonitoringApiController extends Controller
             'approver:id,name,nik,department',
             'items.category:id,name',
             'items.subCategory:id,name',
+            'approvalHistories.approver:id,name,nik',
         ];
         if (isset($tnaCols['fiscal_year_id']) && ! empty($schemaMap['fiscal_years'])) {
             $tnaRelations[] = 'fiscalYear:id,year,status';
@@ -657,11 +658,12 @@ class TnaMonitoringApiController extends Controller
             'id', 'tna_proposal_id', 'tna_item_id', 'program_code', 'title',
             'category', 'bi_category', 'program_type', 'execution_type', 'department',
             'facilitator', 'start_date', 'end_date', 'total_budget', 'realization_amount', 'status',
+            'created_by', 'created_at',
         ], $progCols);
 
         $programsQuery = TrainingProgram::query()
             ->select($progSelect)
-            ->with(['budgetItems'])
+            ->with(['budgetItems', 'creator:id,name,nik', 'approvalHistories.approver:id,name,nik'])
             ->where('tna_proposal_id', $tnaId)
             ->orderBy('id');
 
@@ -676,13 +678,13 @@ class TnaMonitoringApiController extends Controller
             'id', 'program_id', 'tna_proposal_id', 'class_code', 'batch_name', 'method',
             'trainer_name', 'pic_name', 'pic_user_ids', 'location_or_url', 'start_date', 'end_date',
             'max_quota', 'is_unlimited', 'dual_control_status', 'passing_grade',
-            'duration_hours', 'duration_days',
+            'duration_hours', 'duration_days', 'maker_id', 'created_at',
         ], $clsCols);
 
         $classes = TrainingClass::query()
             ->select($clsSelect)
-            ->with(['program:id,program_code,title'])
-            ->withCount('sessions')
+            ->with(['program:id,program_code,title', 'maker:id,name,nik'])
+            ->withCount(['sessions', 'enrollments'])
             ->where(function ($q) use ($tnaId, $programIds) {
                 $q->where('tna_proposal_id', $tnaId);
                 if (! empty($programIds)) {
@@ -836,6 +838,14 @@ class TnaMonitoringApiController extends Controller
             ];
         })->values();
 
+        $milestones = $this->buildActivityMilestones(
+            $proposal,
+            $transfers,
+            $programs,
+            $classes,
+            $transactions
+        );
+
         return response()->json([
             'proposal' => $proposal,
             'programs' => $programs,
@@ -846,6 +856,7 @@ class TnaMonitoringApiController extends Controller
             'transactions' => $transactions,
             'payment_details' => $paymentDetails,
             'budget_transfers' => $transfers,
+            'milestones' => $milestones,
         ]);
     }
 
@@ -1241,5 +1252,150 @@ class TnaMonitoringApiController extends Controller
             'eval_count' => 0,
             'avg_eval_rating' => null,
         ];
+    }
+
+    /**
+     * Build chronological activity milestones across TNA, budget transfers, programs, classes, and finance.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function buildActivityMilestones(
+        TnaProposal $proposal,
+        $budgetTransfers,
+        $programs,
+        $classes,
+        $transactions
+    ): array {
+        $milestones = [];
+
+        $picUserIds = [];
+        foreach ($classes as $cls) {
+            if (is_array($cls->pic_user_ids)) {
+                foreach ($cls->pic_user_ids as $uid) {
+                    $picUserIds[] = (int) $uid;
+                }
+            }
+        }
+        $picUserIds = array_values(array_unique(array_filter($picUserIds)));
+        $picUsersById = ! empty($picUserIds)
+            ? DB::table('users')->whereIn('id', $picUserIds)->pluck('name', 'id')->all()
+            : [];
+
+        $yearLabel = $proposal->fiscalYear?->year ?? $proposal->year ?? '-';
+        $milestones[] = [
+            'stage' => 'TNA',
+            'code' => $proposal->proposal_code,
+            'title_en' => "TNA Document Created ({$yearLabel})",
+            'title_id' => "Dokumen TNA Dibuat (Tahun {$yearLabel})",
+            'detail_en' => 'Budget projection: Rp '.number_format((float) $proposal->total_budget_requested, 0, ',', '.')." ({$proposal->items->count()} planned items)",
+            'detail_id' => 'Proyeksi anggaran: Rp '.number_format((float) $proposal->total_budget_requested, 0, ',', '.')." ({$proposal->items->count()} item rencana)",
+            'actor' => $proposal->proposer?->name ?? 'System',
+            'status' => $proposal->status,
+            'timestamp' => optional($proposal->created_at)->toIso8601String(),
+        ];
+
+        foreach ($proposal->approvalHistories as $ah) {
+            $milestones[] = [
+                'stage' => 'TNA_APPROVAL',
+                'code' => $proposal->proposal_code,
+                'title_en' => "TNA Workflow: {$ah->step_name} ({$ah->action})",
+                'title_id' => "Alur Persetujuan TNA: {$ah->step_name} ({$ah->action})",
+                'detail_en' => $ah->notes ?: 'Processed in TNA multi-approval workflow.',
+                'detail_id' => $ah->notes ?: 'Diproses dalam alur persetujuan berjenjang TNA.',
+                'actor' => $ah->approver_name ?: ($ah->approver?->name ?? 'Approver'),
+                'status' => $ah->action,
+                'timestamp' => optional($ah->action_at ?? $ah->created_at)->toIso8601String(),
+            ];
+        }
+
+        foreach ($budgetTransfers as $bt) {
+            $amtFmt = number_format((float) $bt->transfer_amount, 0, ',', '.');
+            $milestones[] = [
+                'stage' => 'BUDGET_TRANSFER',
+                'code' => $bt->transfer_code,
+                'title_en' => "Budget Transfer {$bt->source_program_name} -> {$bt->destination_program_name}",
+                'title_id' => "Transfer Anggaran {$bt->source_program_name} -> {$bt->destination_program_name}",
+                'detail_en' => "Amount: Rp {$amtFmt}".($bt->reason ? " • {$bt->reason}" : ''),
+                'detail_id' => "Nominal: Rp {$amtFmt}".($bt->reason ? " • {$bt->reason}" : ''),
+                'actor' => $bt->transferredBy?->name ?? 'Admin',
+                'status' => $bt->status ?? 'APPROVED',
+                'timestamp' => optional($bt->transferred_at ?? $bt->created_at)->toIso8601String(),
+            ];
+        }
+
+        foreach ($programs as $prog) {
+            $progAmt = number_format((float) $prog->total_budget, 0, ',', '.');
+            $milestones[] = [
+                'stage' => 'PROGRAM',
+                'code' => $prog->program_code,
+                'title_en' => "Training Program Created: {$prog->title}",
+                'title_id' => "Program Pelatihan Dibuat: {$prog->title}",
+                'detail_en' => "Budget ceiling: Rp {$progAmt} • Facilitator: ".($prog->facilitator ?: '-'),
+                'detail_id' => "Pagu anggaran: Rp {$progAmt} • Fasilitator: ".($prog->facilitator ?: '-'),
+                'actor' => $prog->creator?->name ?? 'Maker',
+                'status' => $prog->status,
+                'timestamp' => optional($prog->created_at)->toIso8601String(),
+            ];
+
+            foreach ($prog->approvalHistories as $pah) {
+                $milestones[] = [
+                    'stage' => 'PROGRAM_APPROVAL',
+                    'code' => $prog->program_code,
+                    'title_en' => "Program Authorization ({$prog->program_code}): {$pah->action}",
+                    'title_id' => "Otorisasi Program ({$prog->program_code}): {$pah->action}",
+                    'detail_en' => $pah->notes ?: $pah->step_name,
+                    'detail_id' => $pah->notes ?: $pah->step_name,
+                    'actor' => $pah->approver_name ?: ($pah->approver?->name ?? 'Approver'),
+                    'status' => $pah->action,
+                    'timestamp' => optional($pah->action_at ?? $pah->created_at)->toIso8601String(),
+                ];
+            }
+        }
+
+        foreach ($classes as $cls) {
+            $quotaEn = ($cls->is_unlimited || ! $cls->max_quota) ? 'Unlimited' : $cls->max_quota;
+            $quotaId = ($cls->is_unlimited || ! $cls->max_quota) ? 'Tanpa Batas' : $cls->max_quota;
+            $picNames = [];
+            if (is_array($cls->pic_user_ids)) {
+                foreach ($cls->pic_user_ids as $uid) {
+                    if (isset($picUsersById[(int) $uid])) {
+                        $picNames[] = $picUsersById[(int) $uid];
+                    }
+                }
+            }
+            $picLabel = ! empty($picNames) ? implode(', ', $picNames) : ($cls->pic_name ?: '-');
+            $enrolledCount = (int) ($cls->enrollments_count ?? 0);
+
+            $milestones[] = [
+                'stage' => 'CLASS',
+                'code' => $cls->class_code,
+                'title_en' => "Training Class Opened: {$cls->batch_name}",
+                'title_id' => "Kelas Pelatihan Dibuka: {$cls->batch_name}",
+                'detail_en' => "Method: {$cls->method} • Enrolled: {$enrolledCount}/{$quotaEn} • Person in Charge: {$picLabel}",
+                'detail_id' => "Metode: {$cls->method} • Peserta: {$enrolledCount}/{$quotaId} • Penanggung Jawab: {$picLabel}",
+                'actor' => $cls->maker?->name ?? ($picLabel !== '-' ? $picLabel : 'Maker'),
+                'status' => $cls->dual_control_status,
+                'timestamp' => optional($cls->created_at)->toIso8601String(),
+            ];
+        }
+
+        foreach ($transactions as $trx) {
+            $trxAmt = number_format((float) $trx->amount, 0, ',', '.');
+            $milestones[] = [
+                'stage' => 'FINANCE',
+                'code' => $trx->trx_number,
+                'title_en' => "Financial Claim / Voucher: {$trx->description}",
+                'title_id' => "Klaim Biaya / Voucher: {$trx->description}",
+                'detail_en' => "Category: {$trx->category} • Amount: Rp {$trxAmt}",
+                'detail_id' => "Kategori: {$trx->category} • Nominal: Rp {$trxAmt}",
+                'actor' => $trx->maker?->name ?? 'Maker',
+                'status' => $trx->status,
+                'timestamp' => optional($trx->created_at)->toIso8601String(),
+            ];
+        }
+
+        usort($milestones, fn (array $a, array $b) => strcmp((string) ($b['timestamp'] ?? ''), (string) ($a['timestamp'] ?? '')));
+
+        return $milestones;
     }
 }

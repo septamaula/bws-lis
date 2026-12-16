@@ -12,10 +12,13 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  Clock,
   Compass,
   ExternalLink,
   FileSpreadsheet,
+  Filter,
   GraduationCap,
+  History,
   Layers,
   Loader2,
   Presentation,
@@ -32,7 +35,7 @@ import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
 import TablePagination from '@/components/TablePagination.vue'
 
-const { l } = useI18n()
+const { l, locale } = useI18n()
 
 const emit = defineEmits(['open-tna', 'open-program', 'open-class'])
 
@@ -47,9 +50,10 @@ const selectedTnaId = ref(null)
 // Single-TNA full inheritance payload (cached per TNA id -> 0ms re-switch)
 const drilldownCache = reactive(new Map())
 const loadingDrill = ref(false)
-const activeSection = ref('ALL') // 'ALL' | 'HIERARCHY' | 'BUDGET' | 'EVALUATIONS' | 'PARTICIPANTS' | 'PAYMENTS'
+const activeSection = ref('ALL') // 'ALL' | 'HIERARCHY' | 'BUDGET' | 'TRANSFERS' | 'EVALUATIONS' | 'PARTICIPANTS' | 'PAYMENTS' | 'TIMELINE'
 const expandedPrograms = ref(new Set())
 const participantSearch = ref('')
+const stageFilter = ref('ALL')
 
 // Export state
 const exportingExcel = ref(false)
@@ -81,6 +85,38 @@ function formatRating(val) {
   if (val === null || val === undefined || val === '') return '-'
   const n = Number(val)
   return Number.isNaN(n) ? '-' : n.toFixed(2)
+}
+
+function formatDateTime(iso) {
+  if (!iso) return '-'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return String(iso).slice(0, 16).replace('T', ' ')
+  return new Intl.DateTimeFormat(locale.value === 'en' ? 'en-GB' : 'id-ID', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  }).format(d)
+}
+
+function stageBadgeMeta(stage) {
+  switch (stage) {
+    case 'TNA':
+    case 'TNA_APPROVAL':
+      return { label: l('TNA', 'TNA'), cls: 'bg-sky-50 text-[#0067AC] border-sky-200' }
+    case 'BUDGET_TRANSFER':
+      return { label: l('Budget Transfer', 'Transfer Anggaran'), cls: 'bg-purple-50 text-purple-700 border-purple-200' }
+    case 'PROGRAM':
+    case 'PROGRAM_APPROVAL':
+      return { label: l('Program', 'Program'), cls: 'bg-indigo-50 text-indigo-700 border-indigo-200' }
+    case 'CLASS':
+      return { label: l('Class', 'Kelas'), cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' }
+    case 'FINANCE':
+      return { label: l('Finance', 'Keuangan'), cls: 'bg-amber-50 text-amber-700 border-amber-200' }
+    default:
+      return { label: stage || '-', cls: 'bg-gray-100 text-gray-700 border-gray-200' }
+  }
 }
 
 function statusBadgeClass(st) {
@@ -237,6 +273,8 @@ const payPage = ref(1)
 const payPerPage = ref(10)
 const transferPage = ref(1)
 const transferPerPage = ref(10)
+const timelinePage = ref(1)
+const timelinePerPage = ref(10)
 const classPageMap = reactive({})
 const classPerPageMap = reactive({})
 const rabPageMap = reactive({})
@@ -248,12 +286,17 @@ function resetAllTablePages() {
   partPage.value = 1
   payPage.value = 1
   transferPage.value = 1
+  timelinePage.value = 1
   Object.keys(classPageMap).forEach((k) => { classPageMap[k] = 1 })
   Object.keys(rabPageMap).forEach((k) => { rabPageMap[k] = 1 })
 }
 
 watch(participantSearch, () => {
   partPage.value = 1
+})
+
+watch(stageFilter, () => {
+  timelinePage.value = 1
 })
 
 function paginateSlice(items, page, perPage) {
@@ -293,6 +336,20 @@ const totalBudgetTransferAmount = computed(() =>
 )
 const paginatedBudgetTransfers = computed(() =>
   paginateSlice(budgetTransfersList.value, transferPage.value, transferPerPage.value)
+)
+const milestonesList = computed(() => activeDrillData.value?.milestones || [])
+const filteredMilestones = computed(() => {
+  if (stageFilter.value === 'ALL') return milestonesList.value
+  if (stageFilter.value === 'TNA') {
+    return milestonesList.value.filter((m) => m.stage === 'TNA' || m.stage === 'TNA_APPROVAL')
+  }
+  if (stageFilter.value === 'PROGRAM') {
+    return milestonesList.value.filter((m) => m.stage === 'PROGRAM' || m.stage === 'PROGRAM_APPROVAL')
+  }
+  return milestonesList.value.filter((m) => m.stage === stageFilter.value)
+})
+const paginatedMilestones = computed(() =>
+  paginateSlice(filteredMilestones.value, timelinePage.value, timelinePerPage.value)
 )
 
 onMounted(() => {
@@ -508,6 +565,23 @@ async function exportExcel() {
       'Status': formatStatusLabel(tr.status)
     }))
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(transferRows.length ? transferRows : [{ Info: 'No budget transfers' }]), '8. Transfer Anggaran')
+
+    // Sheet 9: Chronological Activity Timeline
+    const timelineRows = (activeDrillData.value?.milestones || []).map((m, idx) => ({
+      No: idx + 1,
+      [l('Timestamp', 'Waktu')]: formatDateTime(m.timestamp),
+      [l('Stage', 'Tahapan')]: stageBadgeMeta(m.stage).label,
+      [l('Code', 'Kode')]: m.code || '-',
+      [l('Activity', 'Aktivitas')]: locale.value === 'en' ? m.title_en : m.title_id,
+      [l('Detail', 'Rincian')]: locale.value === 'en' ? m.detail_en : m.detail_id,
+      [l('Executed By', 'Pelaksana')]: m.actor || '-',
+      [l('Status', 'Status')]: formatStatusLabel(m.status)
+    }))
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.json_to_sheet(timelineRows.length ? timelineRows : [{ Info: l('No activity recorded', 'Belum ada aktivitas tercatat') }]),
+      l('9. Activity Timeline', '9. Riwayat Aktivitas')
+    )
 
     const code = tna.proposal_code || `TNA-${selectedTnaId.value}`
     XLSX.writeFile(wb, `BWS_Monitoring_${code}_${new Date().toISOString().slice(0, 10)}.xlsx`)
@@ -987,7 +1061,8 @@ async function exportPdf() {
               { id: 'TRANSFERS', label: $l(`Transfers (${budgetTransfersList.length})`, `Transfer Anggaran (${budgetTransfersList.length})`) },
               { id: 'EVALUATIONS', label: $l(`Evaluations (${selectedTnaNode.eval_count})`, `Evaluasi (${selectedTnaNode.eval_count})`) },
               { id: 'PARTICIPANTS', label: $l(`Participants (${selectedTnaNode.participants_count})`, `Peserta & Sertifikat (${selectedTnaNode.participants_count})`) },
-              { id: 'PAYMENTS', label: $l(`Payments (${activeDrillData?.payment_details?.length || 0})`, `Pembayaran (${activeDrillData?.payment_details?.length || 0})`) }
+              { id: 'PAYMENTS', label: $l(`Payments (${activeDrillData?.payment_details?.length || 0})`, `Pembayaran (${activeDrillData?.payment_details?.length || 0})`) },
+              { id: 'TIMELINE', label: $l(`Activity Timeline (${milestonesList.length})`, `Riwayat Aktivitas (${milestonesList.length})`) }
             ]"
             :key="tab.id"
             type="button"
@@ -1545,6 +1620,88 @@ async function exportPdf() {
           :total-items="paymentTotalCount"
           v-model:page="payPage"
           v-model:per-page="payPerPage"
+        />
+      </div>
+
+      <!-- SECTION 7: ACTIVITY TIMELINE & APPROVAL LOG -->
+      <div v-if="activeSection === 'ALL' || activeSection === 'TIMELINE'" class="bg-white rounded-3xl border border-gray-200/80 shadow-2xs overflow-hidden">
+        <div class="px-5 py-3.5 bg-[#F8FAFC] border-b border-gray-200 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div>
+            <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] flex items-center gap-2">
+              <History class="w-4 h-4 text-[#0067AC]" />
+              <span>{{ $l('Level 9 — Activity Timeline & Approval Log', 'Level 9 — Riwayat Aktivitas & Jejak Persetujuan') }}</span>
+            </h4>
+            <p class="text-[11px] text-gray-500 mt-0.5">
+              {{ $l('Ordered from newest to oldest across TNA, budget transfers, programs, classes, and financial vouchers.', 'Diurutkan dari aktivitas terbaru hingga awal pembuatan TNA.') }}
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+            <Filter class="w-3.5 h-3.5 text-gray-400 mr-1" />
+            <button
+              v-for="opt in [
+                { key: 'ALL', label: $l('All Stages', 'Semua Tahap') },
+                { key: 'TNA', label: 'TNA' },
+                { key: 'BUDGET_TRANSFER', label: $l('Budget Transfers', 'Transfer Anggaran') },
+                { key: 'PROGRAM', label: $l('Programs', 'Program') },
+                { key: 'CLASS', label: $l('Classes', 'Kelas') },
+                { key: 'FINANCE', label: $l('Finance', 'Keuangan') }
+              ]"
+              :key="opt.key"
+              type="button"
+              @click="stageFilter = opt.key"
+              class="px-2.5 py-1 rounded-full font-bold transition cursor-pointer"
+              :class="stageFilter === opt.key ? 'bg-[#0067AC] text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'"
+            >
+              {{ opt.label }}
+            </button>
+          </div>
+        </div>
+
+        <div class="p-5">
+          <div v-if="filteredMilestones.length === 0" class="py-8 text-center text-xs text-gray-400">
+            {{ $l('No chronological events match the selected stage filter.', 'Tidak ada riwayat aktivitas pada filter tahapan ini.') }}
+          </div>
+
+          <div v-else class="relative pl-6 space-y-3 before:content-[''] before:absolute before:left-2.5 before:top-2 before:bottom-2 before:w-0.5 before:bg-gray-200">
+            <div
+              v-for="(item, idx) in paginatedMilestones"
+              :key="`${item.stage}-${item.code}-${idx}`"
+              class="relative bg-[#F8FAFC] hover:bg-blue-50/30 transition rounded-2xl p-4 border border-gray-200/80"
+            >
+              <span class="w-3 h-3 rounded-full bg-[#0067AC] ring-4 ring-white absolute -left-[21px] top-5"></span>
+              <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center gap-2">
+                  <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold border" :class="stageBadgeMeta(item.stage).cls">
+                    {{ stageBadgeMeta(item.stage).label }}
+                  </span>
+                  <span v-if="item.code" class="font-mono text-xs font-bold text-[#0067AC]">{{ item.code }}</span>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border" :class="statusBadgeClass(item.status)">
+                    {{ formatStatusLabel(item.status) }}
+                  </span>
+                </div>
+                <span class="font-mono text-[11px] text-gray-500 flex items-center gap-1">
+                  <Clock class="w-3 h-3 text-gray-400" />
+                  {{ formatDateTime(item.timestamp) }}
+                </span>
+              </div>
+              <p class="text-xs font-extrabold text-gray-900 mt-1.5">
+                {{ locale === 'en' ? item.title_en : item.title_id }}
+              </p>
+              <p class="text-[11px] text-gray-600 mt-0.5">
+                {{ locale === 'en' ? item.detail_en : item.detail_id }}
+              </p>
+              <p class="text-[10px] text-gray-400 mt-1 font-semibold">
+                {{ $l('Executed by', 'Oleh') }}: {{ item.actor || '-' }}
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <TablePagination
+          :total-items="filteredMilestones.length"
+          v-model:page="timelinePage"
+          v-model:per-page="timelinePerPage"
         />
       </div>
     </template>
