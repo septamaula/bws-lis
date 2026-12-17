@@ -257,9 +257,9 @@ async function confirmSubmitDraftToApproval() {
   <div class="space-y-6">
     <SubpageHeader
       :back-label="$l('Back to Transactions List', 'Kembali ke Daftar Transaksi')"
-      :title="trx ? `${trx.trx_number} — ${trx.description}` : $l('Transaction Detail', 'Rincian Transaksi')"
+      :title="trx ? trx.trx_number : $l('Transaction Detail', 'Rincian Transaksi')"
       :badge="trx?.claim_scope === 'BULKY' ? $l('Payment (Company / Vendor)', 'Pembayaran (Perusahaan / Vendor)') : $l('Claim / Reimburse (Employee)', 'Klaim / Reimburse (Karyawan)')"
-      :subtitle="trx?.training_program ? `${trx.training_program.program_code} — ${trx.training_program.title}` : ''"
+      :subtitle="trx?.training_program ? `${trx.training_program.program_code} — ${trx.training_program.title}` : (trx?.description || '')"
       :status-badge="trx?.approval_status_badge || trx?.status || ''"
       :status-class="statusBadgeClass"
       @back="emit('back')"
