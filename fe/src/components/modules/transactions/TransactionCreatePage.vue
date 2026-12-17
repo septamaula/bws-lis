@@ -931,8 +931,7 @@ const vendorSelectOptions = computed(() => {
 function formatAttendanceTag(emp) {
   const pct = Number(emp?.attendance_percentage || 0)
   const hadirCount = Number(emp?.hadir_count || 0)
-  if (pct > 0) return l(`Attendance: ${pct}%`, `Hadir: ${pct}%`)
-  if (hadirCount > 0) return l(`Present (${hadirCount}x)`, `Hadir (${hadirCount}x)`)
+  if (pct > 0 || hadirCount > 0) return l('Present', 'Hadir')
   return l('Not Present Yet', 'Belum Hadir')
 }
 

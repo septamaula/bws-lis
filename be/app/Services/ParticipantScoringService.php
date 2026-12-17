@@ -207,7 +207,7 @@ class ParticipantScoringService
     }
 
     /**
-     * Check certificate eligibility (PASSED AND attendance >= 80%) and issue
+     * Check certificate eligibility (PASSED AND attended at least once) and issue
      * unified certificate number format CERT/BWS-LIS/{YEAR}/{CLASS_CODE}/{SEQ}.
      */
     public function isEligibleForCertificate(ClassEnrollment $enrollment): bool
@@ -216,14 +216,15 @@ class ParticipantScoringService
             return false;
         }
 
-        $attendancePct = $enrollment->attendance_percentage;
-        if ($attendancePct === null) {
-            $attendancePct = ($enrollment->attendance_status === 'PRESENT' || (int) $enrollment->point_add >= 1)
-                ? 100.0
-                : 0.0;
+        if ($enrollment->attendance_status === 'PRESENT' || (int) ($enrollment->point_add ?? 0) >= 1) {
+            return true;
         }
 
-        return (float) $attendancePct >= self::MIN_CERTIFICATE_ATTENDANCE;
+        if ((float) ($enrollment->attendance_percentage ?? 0) > 0) {
+            return true;
+        }
+
+        return $enrollment->attendances()->where('status', 'HADIR')->exists();
     }
 
     /**

@@ -844,10 +844,10 @@ async function applyAttendanceImport() {
       <div class="flex items-center justify-between pb-2 border-b border-gray-100">
         <div>
           <h4 class="text-sm font-extrabold text-[#002855]">{{ $l('Class Attendance Summary', 'Rekapitulasi Kehadiran Peserta') }}</h4>
-          <p class="text-[11px] text-gray-500">{{ $l('Minimum attendance requirement for certification is ≥ 80%.', 'Syarat minimal kelulusan sertifikasi adalah kehadiran ≥ 80%.') }}</p>
+          <p class="text-[11px] text-gray-500">{{ $l('Participant attendance status in this class batch.', 'Status kehadiran peserta pada batch kelas ini.') }}</p>
         </div>
         <span class="text-xs font-bold text-[#0067AC]">
-          {{ classStats?.eligible_for_cert_count || 0 }} / {{ trainingClass?.enrollments?.length || 0 }} {{ $l('Eligible ≥ 80%', 'Memenuhi Syarat ≥ 80%') }}
+          {{ (trainingClass?.enrollments || []).filter(e => e.attendances?.[0]?.status === 'HADIR' || e.attendance_status === 'PRESENT' || Number(e.attendance_percentage || 0) > 0).length }} / {{ trainingClass?.enrollments?.length || 0 }} {{ $l('Present', 'Hadir') }}
         </span>
       </div>
 
@@ -857,9 +857,7 @@ async function applyAttendanceImport() {
             <tr>
               <th class="py-2.5 px-3 w-10 text-center whitespace-nowrap">No</th>
               <th class="py-2.5 px-3 min-w-[220px] whitespace-nowrap">{{ $l('Employee Name', 'Nama Pegawai') }}</th>
-              <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Status', 'Status') }}</th>
-              <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Attendance', 'Kehadiran') }}</th>
-              <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Eligibility Status', 'Status Kelayakan') }}</th>
+              <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Attendance Status', 'Status Kehadiran') }}</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-gray-100 text-gray-700">
@@ -868,21 +866,10 @@ async function applyAttendanceImport() {
               <td class="py-2.5 px-3 font-bold text-gray-900 whitespace-nowrap">{{ e.participant_name || e.user?.name }}</td>
               <td class="py-2.5 px-3 text-center whitespace-nowrap">
                 <span
-                  class="inline-block px-2 py-0.5 rounded text-[10px] font-bold"
+                  class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold"
                   :class="e.attendances?.[0]?.status === 'HADIR' ? 'bg-emerald-100 text-emerald-800' : e.attendances?.[0]?.status === 'IZIN' ? 'bg-amber-100 text-amber-800' : e.attendances?.[0]?.status === 'SAKIT' ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-500'"
                 >
                   {{ formatAttendanceShort(e.attendances?.[0]?.status) }}
-                </span>
-              </td>
-              <td class="py-2.5 px-3 text-center font-mono font-black text-[#0067AC] whitespace-nowrap">
-                {{ e.attendance_percentage || 0 }}%
-              </td>
-              <td class="py-2.5 px-3 text-center whitespace-nowrap">
-                <span
-                  class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap"
-                  :class="e.attendance_percentage >= 80 ? 'bg-emerald-50 text-emerald-700 border border-emerald-200' : 'bg-rose-50 text-rose-700 border border-rose-200'"
-                >
-                  {{ e.attendance_percentage >= 80 ? $l('Eligible', 'Memenuhi Syarat') : $l('Not Eligible', 'Belum Memenuhi') }}
                 </span>
               </td>
             </tr>
