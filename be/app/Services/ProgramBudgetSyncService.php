@@ -2,6 +2,8 @@
 
 namespace App\Services;
 
+use App\Models\ClassAttendance;
+use App\Models\ClassEnrollment;
 use App\Models\FinancialTransaction;
 use App\Models\Karyawan;
 use App\Models\ProgramBudgetItem;
@@ -483,10 +485,26 @@ class ProgramBudgetSyncService
         $employeeClaimedTotal = 0.0;
         $employeeRemainingTotal = 0.0;
 
+        // Preload program-wide attendance summary per enrollment & per NIK/user in 2 fast queries
+        $programClassIds = collect($empPayload['classes'])->pluck('id')->filter()->values()->all();
+        $enrollmentMetaById = ! empty($programClassIds)
+            ? ClassEnrollment::whereIn('training_class_id', $programClassIds)
+                ->get(['id', 'user_id', 'nik', 'attendance_percentage', 'attendance_status'])
+                ->keyBy('id')
+            : collect();
+        $hadirByEnrollmentId = ! empty($programClassIds)
+            ? ClassAttendance::whereIn('training_class_id', $programClassIds)
+                ->where('status', 'HADIR')
+                ->selectRaw('class_enrollment_id, COUNT(*) as cnt')
+                ->groupBy('class_enrollment_id')
+                ->pluck('cnt', 'class_enrollment_id')
+            : collect();
+
         foreach ($empPayload['classes'] as $cls) {
             $enrollList = [];
             foreach ($cls['enrollments'] as $enroll) {
                 $eId = (int) $enroll['class_enrollment_id'];
+                $enrMeta = $enrollmentMetaById->get($eId);
                 $items = [];
                 $allocSum = 0.0;
                 $claimedSum = 0.0;
@@ -532,6 +550,9 @@ class ProgramBudgetSyncService
                     'participant_name' => $enroll['participant_name'],
                     'position' => $enroll['position'],
                     'department' => $enroll['department'],
+                    'attendance_percentage' => $enrMeta ? (float) ($enrMeta->attendance_percentage ?? 0) : 0.0,
+                    'attendance_status' => $enrMeta?->attendance_status,
+                    'hadir_count' => (int) ($hadirByEnrollmentId[$eId] ?? 0),
                     'items' => $items,
                     'total_allocated' => $allocSum,
                     'total_claimed' => $claimedSum,

@@ -593,6 +593,9 @@ class ClassApiController extends Controller
                         'invitation_point' => 1,
                         'point_add' => 0,
                     ]);
+                    if ($class->program_id) {
+                        $this->relinkDetachedProgramBudget((int) $class->program_id, $createdEnr);
+                    }
                     $keptEnrollmentIds[] = $createdEnr->id;
                 }
             }
@@ -601,7 +604,7 @@ class ClassApiController extends Controller
             foreach ($removedEnrollments as $rem) {
                 $rem->attendances()->delete();
                 $rem->evaluation()->delete();
-                ProgramEmployeeBudget::where('class_enrollment_id', $rem->id)->delete();
+                $this->detachProgramBudget($rem, $class->program_id ? (int) $class->program_id : null);
                 $rem->delete();
             }
 
@@ -780,7 +783,7 @@ class ClassApiController extends Controller
                     continue;
                 }
 
-                ClassEnrollment::create([
+                $createdEnr = ClassEnrollment::create([
                     'participant_code' => $p['participant_code'] ?? $this->scoring->generateParticipantCode(),
                     'training_class_id' => $class->id,
                     'user_id' => $uid,
@@ -795,6 +798,9 @@ class ClassApiController extends Controller
                     'invitation_point' => 1,
                     'point_add' => 0,
                 ]);
+                if ($class->program_id) {
+                    $this->relinkDetachedProgramBudget((int) $class->program_id, $createdEnr);
+                }
 
                 if ($uid) {
                     $existingUserIds[$uid] = true;
@@ -826,7 +832,7 @@ class ClassApiController extends Controller
 
         $enrollment->attendances()->delete();
         $enrollment->evaluation()->delete();
-        ProgramEmployeeBudget::where('class_enrollment_id', $enrollment->id)->delete();
+        $this->detachProgramBudget($enrollment, $class->program_id ? (int) $class->program_id : null);
         $enrollment->delete();
 
         $class->update(['enrolled_count' => $class->enrollments()->count()]);
@@ -903,7 +909,7 @@ class ClassApiController extends Controller
      */
     public function saveAttendance(Request $request, int $id): JsonResponse
     {
-        $class = TrainingClass::findOrFail($id);
+        $class = TrainingClass::with('program')->findOrFail($id);
 
         $validated = $request->validate([
             'session_id' => 'nullable|exists:class_sessions,id',
@@ -938,6 +944,10 @@ class ClassApiController extends Controller
                 if ((int) $enrollment->training_class_id !== (int) $class->id) {
                     $transferredParticipants[] = $this->transferEnrollmentToClass($enrollment, $class, $session, $user?->id);
                     $enrollment->refresh();
+                }
+
+                if (strtoupper((string) ($att['status'] ?? '')) === 'HADIR') {
+                    $this->assertNoOtherBatchAttendance($class, $enrollment);
                 }
 
                 ClassAttendance::updateOrCreate(
@@ -1400,6 +1410,10 @@ class ClassApiController extends Controller
 
         $isDryRun = $request->boolean('dry_run', false);
 
+        if ($class->program_id) {
+            $this->assertNoDuplicateProgramEnrollments((int) $class->program_id, $validated['rows'], $class->id);
+        }
+
         $nikList = collect($validated['rows'])
             ->map(fn (array $r): string => trim((string) $r['nik']))
             ->filter()
@@ -1557,6 +1571,9 @@ class ClassApiController extends Controller
                         $savedEnrollment = $existing;
                     } else {
                         $savedEnrollment = ClassEnrollment::create($payload);
+                        if ($class->program_id) {
+                            $this->relinkDetachedProgramBudget((int) $class->program_id, $savedEnrollment);
+                        }
                     }
 
                     if ($evaluated['completion_status'] === 'PASSED') {
@@ -2098,5 +2115,95 @@ class ClassApiController extends Controller
             'to_class_id' => $targetClass->id,
             'to_batch' => $targetClass->batch_name ?: $targetClass->class_code,
         ];
+    }
+
+    /**
+     * Detach program-level employee budgets when an enrollment is removed from a class
+     * so allocated program budgets survive batch transfers.
+     */
+    private function detachProgramBudget(ClassEnrollment $enrollment, ?int $programId = null): void
+    {
+        $resolvedProgramId = $programId ?: (int) (TrainingClass::where('id', $enrollment->training_class_id)->value('program_id') ?? 0);
+        $nik = trim((string) ($enrollment->nik ?? ''));
+
+        if ($resolvedProgramId > 0 && $nik !== '') {
+            ProgramEmployeeBudget::where('class_enrollment_id', $enrollment->id)
+                ->update([
+                    'training_program_id' => $resolvedProgramId,
+                    'class_enrollment_id' => null,
+                    'training_class_id' => null,
+                    'payee_key' => 'nik:'.strtolower($nik),
+                ]);
+
+            return;
+        }
+
+        ProgramEmployeeBudget::where('class_enrollment_id', $enrollment->id)->delete();
+    }
+
+    /**
+     * Re-link detached program-level employee budgets to a newly created batch enrollment by NIK.
+     */
+    private function relinkDetachedProgramBudget(int $programId, ClassEnrollment $enrollment): void
+    {
+        $nik = strtolower(trim((string) ($enrollment->nik ?? '')));
+        if ($nik === '') {
+            return;
+        }
+
+        ProgramEmployeeBudget::where('training_program_id', $programId)
+            ->whereNull('class_enrollment_id')
+            ->whereRaw('LOWER(nik) = ?', [$nik])
+            ->update([
+                'class_enrollment_id' => $enrollment->id,
+                'training_class_id' => $enrollment->training_class_id,
+                'payee_key' => 'enroll:'.$enrollment->id,
+            ]);
+    }
+
+    /**
+     * Ensure an employee in a BATCH program cannot be marked HADIR in more than one batch.
+     */
+    private function assertNoOtherBatchAttendance(TrainingClass $targetClass, ClassEnrollment $enrollment): void
+    {
+        if (! $targetClass->program_id) {
+            return;
+        }
+
+        $execType = $targetClass->program?->execution_type ?? TrainingProgram::where('id', $targetClass->program_id)->value('execution_type');
+        if ($execType === 'OPEN_FOR_ALL') {
+            return;
+        }
+
+        $nik = strtolower(trim((string) ($enrollment->nik ?? '')));
+        $userId = $enrollment->user_id ? (int) $enrollment->user_id : null;
+        if ($nik === '' && ! $userId) {
+            return;
+        }
+
+        $conflict = ClassAttendance::with(['trainingClass:id,batch_name,class_code'])
+            ->where('status', 'HADIR')
+            ->where('training_class_id', '!=', $targetClass->id)
+            ->whereHas('trainingClass', fn ($q) => $q->where('program_id', $targetClass->program_id))
+            ->where(function ($q) use ($nik, $userId) {
+                if ($userId) {
+                    $q->where('user_id', $userId);
+                }
+                if ($nik !== '') {
+                    $method = $userId ? 'orWhereHas' : 'whereHas';
+                    $q->{$method}('enrollment', fn ($eq) => $eq->whereRaw('LOWER(nik) = ?', [$nik]));
+                }
+            })
+            ->first();
+
+        if ($conflict) {
+            $empName = $enrollment->participant_name ?: ($enrollment->nik ?: 'Karyawan');
+            $batchLabel = $conflict->trainingClass?->batch_name ?: ($conflict->trainingClass?->class_code ?: 'batch lain');
+            throw ValidationException::withMessages([
+                'attendances' => [
+                    "Karyawan {$empName} sudah tercatat HADIR di {$batchLabel}. Pada program tipe Batch, setiap peserta hanya boleh hadir di 1 batch.",
+                ],
+            ]);
+        }
     }
 }

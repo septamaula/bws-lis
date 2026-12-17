@@ -928,6 +928,14 @@ const vendorSelectOptions = computed(() => {
   return list
 })
 
+function formatAttendanceTag(emp) {
+  const pct = Number(emp?.attendance_percentage || 0)
+  const hadirCount = Number(emp?.hadir_count || 0)
+  if (pct > 0) return l(`Attendance: ${pct}%`, `Hadir: ${pct}%`)
+  if (hadirCount > 0) return l(`Present (${hadirCount}x)`, `Hadir (${hadirCount}x)`)
+  return l('Not Present Yet', 'Belum Hadir')
+}
+
 const participantSelectOptions = computed(() => {
   const clsList = classScopedEnrollments.value
   const mapSeen = new Set()
@@ -936,10 +944,12 @@ const participantSelectOptions = computed(() => {
     if (!e.nik || mapSeen.has(e.nik)) return
     mapSeen.add(e.nik)
     const kar = karyawansBank.value.find(k => k.nik === e.nik)
+    const attTag = formatAttendanceTag(e)
+    const bankOrPos = kar?.account_number ? `${kar.bank_name || ''} ${kar.account_number}` : (e.position || '-')
     opts.push({
       value: e.nik,
       label: `${e.participant_name} (${e.nik})`,
-      subLabel: kar?.account_number ? `${kar.bank_name || ''} ${kar.account_number}` : `${e.position || '-'} • ${e._classCode}`
+      subLabel: `${bankOrPos} • ${attTag}`
     })
   })
   karyawansBank.value.forEach((k) => {
@@ -1511,25 +1521,14 @@ async function submitForm(isSubmit = false) {
           </span>
         </div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
-          <div class="lg:col-span-6">
+        <div class="grid grid-cols-1 gap-4 items-end">
+          <div>
             <label class="block text-xs font-bold text-gray-700 mb-1.5">{{ $l('Select Training Program', 'Pilih Program Pelatihan') }} *</label>
             <AppSearchableSelect
               v-model="selectedProgramId"
               :options="programOptions"
               :placeholder="$l('-- Select Training Program --', '-- Pilih Program Pelatihan --')"
               :search-placeholder="$l('Search program code or title...', 'Cari kode atau judul program...')"
-              input-class="bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border-transparent font-semibold text-gray-900"
-            />
-          </div>
-
-          <div class="lg:col-span-6">
-            <label class="block text-xs font-bold text-gray-700 mb-1.5">{{ $l('Select Class Batch (Class ID)', 'Pilih Batch Kelas (Class ID)') }}</label>
-            <AppSearchableSelect
-              v-model="selectedFormClassId"
-              :options="formClassOptions"
-              :placeholder="$l('-- All Classes in Program --', '-- Semua Class di Program Ini --')"
-              :search-placeholder="$l('Search class code or PIC...', 'Cari kode class atau PIC...')"
               input-class="bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border-transparent font-semibold text-gray-900"
             />
           </div>
@@ -1651,9 +1650,6 @@ async function submitForm(isSubmit = false) {
               <div class="flex items-center gap-2 text-xs font-extrabold">
                 <Receipt class="w-4 h-4 text-sky-300" />
                 <span>{{ $l(`Payment Entry #${lIdx + 1}`, `Form Pembayaran #${lIdx + 1}`) }}</span>
-                <span v-if="selectedFormClassObj" class="px-2 py-0.5 rounded bg-white/15 font-mono text-[10px]">
-                  {{ selectedFormClassObj.class_code }}
-                </span>
               </div>
               <button
                 v-if="paymentFormLines.length > 1"
@@ -1674,8 +1670,8 @@ async function submitForm(isSubmit = false) {
                 <AlertTriangle class="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
                 <span>
                   {{ $l(
-                    'Please check first: there was already a previous payment with matching Class ID, Payment Purpose, and Account Number/NIK!',
-                    'Mohon cek terlebih dahulu: sudah ada pembayaran sebelumnya untuk Class ID, Komponen Pembayaran, dan No. Rekening / NIK yang sama!'
+                    'Please check first: there was already a previous payment with matching Program, Payment Purpose, and Account Number/NIK!',
+                    'Mohon cek terlebih dahulu: sudah ada pembayaran sebelumnya untuk Program, Komponen Pembayaran, dan No. Rekening / NIK yang sama!'
                   ) }}
                 </span>
               </div>
@@ -1930,9 +1926,19 @@ async function submitForm(isSubmit = false) {
                   >
                     <span>{{ emp.participant_name }}</span>
                     <span class="opacity-75 font-mono text-[10px]">({{ emp.nik }})</span>
+                    <span
+                      class="px-1.5 py-0.5 rounded text-[9px] font-bold"
+                      :class="isParticipantChecked(line, emp)
+                        ? 'bg-white/20 text-white'
+                        : (Number(emp.attendance_percentage || 0) > 0 || Number(emp.hadir_count || 0) > 0)
+                          ? 'bg-emerald-50 text-emerald-700'
+                          : 'bg-gray-100 text-gray-500'"
+                    >
+                      {{ formatAttendanceTag(emp) }}
+                    </span>
                   </button>
                   <p v-if="classScopedEnrollments.length === 0" class="text-[11px] text-gray-400 italic p-1">
-                    {{ $l('No enrolled participants found in selected class.', 'Belum ada peserta terdaftar pada class ini.') }}
+                    {{ $l('No enrolled participants found in selected program.', 'Belum ada peserta terdaftar pada program ini.') }}
                   </p>
                 </div>
 
