@@ -97,10 +97,14 @@ const normalizedOptions = computed(() => {
       const val = opt[props.valueKey] !== undefined ? opt[props.valueKey] : (opt.value !== undefined ? opt.value : opt.id)
       const lbl = opt[props.labelKey] !== undefined ? opt[props.labelKey] : (opt.label !== undefined ? opt.label : (opt.name || opt.title || String(val ?? '')))
       const sub = opt.subLabel || opt.description || ''
+      const badge = opt.badge || ''
+      const badgeClass = opt.badgeClass || ''
       return {
         value: val,
         label: String(lbl ?? ''),
         subLabel: String(sub ?? ''),
+        badge: String(badge ?? ''),
+        badgeClass: String(badgeClass ?? ''),
         raw: opt
       }
     }
@@ -108,6 +112,8 @@ const normalizedOptions = computed(() => {
       value: opt,
       label: String(opt ?? ''),
       subLabel: '',
+      badge: '',
+      badgeClass: '',
       raw: opt
     }
   })
@@ -118,7 +124,9 @@ const filteredOptions = computed(() => {
   if (!searchQuery.value.trim()) return normalizedOptions.value
   const q = searchQuery.value.toLowerCase().trim()
   return normalizedOptions.value.filter(opt => {
-    return opt.label.toLowerCase().includes(q) || (opt.subLabel && opt.subLabel.toLowerCase().includes(q))
+    return opt.label.toLowerCase().includes(q)
+      || (opt.subLabel && opt.subLabel.toLowerCase().includes(q))
+      || (opt.badge && opt.badge.toLowerCase().includes(q))
   })
 })
 
@@ -327,6 +335,13 @@ onBeforeUnmount(() => {
               <span class="truncate" :class="{ 'font-bold text-[#0067AC]': String(opt.value) === String(modelValue) }">{{ opt.label }}</span>
               <span v-if="opt.subLabel" class="text-[10px] text-gray-400 truncate font-normal mt-0.5">{{ opt.subLabel }}</span>
             </div>
+            <span
+              v-if="opt.badge"
+              class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 whitespace-nowrap"
+              :class="opt.badgeClass || 'bg-gray-100 text-gray-600'"
+            >
+              {{ opt.badge }}
+            </span>
             <Check
               v-if="String(opt.value) === String(modelValue)"
               class="w-3.5 h-3.5 text-[#0067AC] shrink-0"

@@ -928,10 +928,12 @@ const vendorSelectOptions = computed(() => {
   return list
 })
 
+function isParticipantPresent(emp) {
+  return Number(emp?.attendance_percentage || 0) > 0 || Number(emp?.hadir_count || 0) > 0
+}
+
 function formatAttendanceTag(emp) {
-  const pct = Number(emp?.attendance_percentage || 0)
-  const hadirCount = Number(emp?.hadir_count || 0)
-  if (pct > 0 || hadirCount > 0) return l('Present', 'Hadir')
+  if (isParticipantPresent(emp)) return l('Present', 'Hadir')
   return l('Not Present Yet', 'Belum Hadir')
 }
 
@@ -943,12 +945,16 @@ const participantSelectOptions = computed(() => {
     if (!e.nik || mapSeen.has(e.nik)) return
     mapSeen.add(e.nik)
     const kar = karyawansBank.value.find(k => k.nik === e.nik)
-    const attTag = formatAttendanceTag(e)
+    const present = isParticipantPresent(e)
     const bankOrPos = kar?.account_number ? `${kar.bank_name || ''} ${kar.account_number}` : (e.position || '-')
     opts.push({
       value: e.nik,
       label: `${e.participant_name} (${e.nik})`,
-      subLabel: `${bankOrPos} • ${attTag}`
+      subLabel: bankOrPos,
+      badge: formatAttendanceTag(e),
+      badgeClass: present
+        ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+        : 'bg-rose-100 text-rose-700 border border-rose-300'
     })
   })
   karyawansBank.value.forEach((k) => {
@@ -1928,10 +1934,10 @@ async function submitForm(isSubmit = false) {
                     <span
                       class="px-1.5 py-0.5 rounded text-[9px] font-bold"
                       :class="isParticipantChecked(line, emp)
-                        ? 'bg-white/20 text-white'
-                        : (Number(emp.attendance_percentage || 0) > 0 || Number(emp.hadir_count || 0) > 0)
-                          ? 'bg-emerald-50 text-emerald-700'
-                          : 'bg-gray-100 text-gray-500'"
+                        ? (isParticipantPresent(emp) ? 'bg-white/20 text-white' : 'bg-rose-500 text-white')
+                        : isParticipantPresent(emp)
+                          ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                          : 'bg-rose-100 text-rose-700 border border-rose-300'"
                     >
                       {{ formatAttendanceTag(emp) }}
                     </span>

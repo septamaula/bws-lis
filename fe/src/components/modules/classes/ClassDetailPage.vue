@@ -999,7 +999,7 @@ onMounted(() => {
       <div class="bg-white p-5 rounded-3xl border border-gray-100 shadow-2xs space-y-4">
 
         <!-- Metric KPI Ribbon Strip -->
-        <div class="grid grid-cols-2 md:grid-cols-5 gap-3 pt-3 border-t border-gray-100 text-xs">
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3 pt-3 border-t border-gray-100 text-xs">
           <div class="bg-blue-50/50 p-3 rounded-2xl border border-blue-100/60">
             <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Participant Capacity', 'Kapasitas Peserta') }}</span>
             <span class="text-base font-extrabold text-[#002855]">
@@ -1018,13 +1018,6 @@ onMounted(() => {
             <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Attendance', 'Kehadiran') }}</span>
             <span class="text-base font-extrabold text-emerald-700 font-mono">
               {{ presentEnrollmentsCount }} / {{ trainingClass.enrollments?.length || 0 }} {{ $l('Present', 'Hadir') }}
-            </span>
-          </div>
-
-          <div class="bg-amber-50/50 p-3 rounded-2xl border border-amber-100/60">
-            <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Skill Gain (Δ%)', 'Peningkatan Kompetensi (Δ%)') }}</span>
-            <span class="text-base font-extrabold text-amber-700 font-mono">
-              +{{ classStats.competency_gain_pct || 0 }}%
             </span>
           </div>
 
@@ -1320,7 +1313,6 @@ onMounted(() => {
                   <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Pre-Test', 'Tes Awal') }}</th>
                   <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Post-Test', 'Tes Akhir') }}</th>
                   <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Final Score', 'Nilai Akhir') }}</th>
-                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Delta (Δ%)', 'Selisih (Δ%)') }}</th>
                   <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Completion Status', 'Status Kelulusan') }}</th>
                   <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('E-Certificate', 'E-Sertifikat') }}</th>
                 </tr>
@@ -1367,15 +1359,6 @@ onMounted(() => {
                   <!-- Calculated Final Score -->
                   <td class="py-2 px-3 text-center font-mono font-black text-gray-900">
                     {{ e.final_score !== null ? e.final_score : '-' }}
-                  </td>
-
-                  <!-- Delta Gain % -->
-                  <td class="py-2 px-3 text-center font-mono font-bold">
-                    <span v-if="e.pre_test_score && e.post_test_score"
-                      :class="Number(e.post_test_score) >= Number(e.pre_test_score) ? 'text-emerald-700' : 'text-rose-600'">
-                      {{ Number(e.post_test_score) >= Number(e.pre_test_score) ? '+' : '' }}{{ Math.round(((Number(e.post_test_score) - Number(e.pre_test_score)) / Number(e.pre_test_score)) * 100) }}%
-                    </span>
-                    <span v-else class="text-gray-300">-</span>
                   </td>
 
                   <!-- Status Kelulusan Badge -->
@@ -1757,15 +1740,14 @@ onMounted(() => {
         <div class="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 pb-3 border-b border-gray-100">
           <div>
             <h3 class="text-sm font-extrabold text-[#002855]">{{ $l('Enrolled Participants (Batch Roster)', 'Daftar Peserta Terdaftar (Anggota Angkatan)') }}</h3>
-            <p class="text-[11px] text-gray-500">
+            <p class="text-[11px] text-gray-500 mt-0.5">
               {{ $l('Currently enrolled participants:', 'Total peserta terdaftar saat ini:') }}
-              <strong>{{ trainingClass.enrollments?.length || 0 }}</strong>
+              <strong class="mx-1 text-gray-700">{{ trainingClass.enrollments?.length || 0 }}</strong>
               <template v-if="isUnlimitedClass">
-                • <span class="font-bold text-emerald-700">{{ $l('Open for All — Unlimited Quota', 'Open for All — Kuota Tanpa Batas (Unlimited)') }}</span>
+                <span class="mr-1">•</span>
+                <span class="font-bold text-emerald-700">{{ $l('Open for All — Unlimited Quota', 'Open for All — Kuota Tanpa Batas (Unlimited)') }}</span>
               </template>
-              <template v-else>
-                {{ $l('of quota', 'dari kuota') }} {{ trainingClass.max_quota }} {{ $l('seats.', 'kursi.') }}
-              </template>
+              <span v-else>{{ $l('of quota', 'dari kuota') }} {{ trainingClass.max_quota }} {{ $l('seats.', 'kursi.') }}</span>
             </p>
           </div>
 
