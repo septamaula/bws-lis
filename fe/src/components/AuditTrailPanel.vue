@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted } from 'vue'
 import { History, Eye, RefreshCw, ChevronDown, Lock, X } from 'lucide-vue-next'
 import apiClient from '@/api/client'
+import DataTable from '@/components/DataTable.vue'
 import { useI18n } from '@/i18n'
 import {
   getActionMeta,
@@ -29,7 +30,7 @@ const props = defineProps({
   },
   limit: {
     type: Number,
-    default: 20
+    default: 100
   },
   defaultExpanded: {
     type: Boolean,
@@ -77,6 +78,31 @@ const selectedLogDiffs = computed(() => {
   }
   return all
 })
+
+const auditTableColumns = computed(() => [
+  { key: 'time_label', label: l('Time', 'Waktu'), sortable: true },
+  { key: 'actor_name', label: l('User', 'Dilakukan Oleh'), sortable: true },
+  { key: 'activity_label', label: l('Activity', 'Aktivitas'), sortable: true },
+  { key: 'summary_text', label: l('Summary', 'Keterangan Perubahan'), sortable: true }
+])
+
+const formattedLogs = computed(() =>
+  (logs.value || []).map((log) => {
+    const meta = getActionMeta(log.action, locale.value)
+    return {
+      id: log.id,
+      created_at: log.created_at,
+      time_label: formatFriendlyDate(log.created_at, locale.value),
+      actor_name: log.user_name || log.user?.name || l('System', 'Sistem'),
+      actor_role: log.role || log.user?.role_name || '-',
+      activity_label: meta.label,
+      activity_tone: meta.tone,
+      entity_label: getEntityDisplayLabel(log),
+      summary_text: getHumanSummary(log, locale.value),
+      _raw: log
+    }
+  })
+)
 
 watch(() => [props.entityTypes, props.entityId], () => {
   if (isExpanded.value) {
@@ -135,64 +161,68 @@ defineExpose({ refresh: fetchLogs })
       </div>
     </div>
 
-    <!-- Collapsible Table Body -->
-    <div v-if="isExpanded" class="border-t border-gray-100 overflow-x-auto">
-      <table class="w-full text-left border-collapse text-xs">
-        <thead>
-          <tr class="bg-gray-50 text-[11px] font-bold text-gray-500 uppercase tracking-wider border-b border-gray-100">
-            <th class="py-2.5 px-4 whitespace-nowrap">{{ $l('Time', 'Waktu') }}</th>
-            <th class="py-2.5 px-4 whitespace-nowrap">{{ $l('User', 'Dilakukan Oleh') }}</th>
-            <th class="py-2.5 px-4 whitespace-nowrap">{{ $l('Activity', 'Aktivitas') }}</th>
-            <th class="py-2.5 px-4">{{ $l('Summary', 'Keterangan Perubahan') }}</th>
-            <th class="py-2.5 px-4 text-center whitespace-nowrap">{{ $l('Detail', 'Rincian') }}</th>
-          </tr>
-        </thead>
-        <tbody class="divide-y divide-gray-100">
-          <tr v-if="loading && logs.length === 0">
-            <td colspan="5" class="py-6 text-center text-gray-400 font-medium">
-              {{ $l('Loading history...', 'Memuat riwayat aktivitas...') }}
-            </td>
-          </tr>
-          <tr v-else-if="logs.length === 0">
-            <td colspan="5" class="py-6 text-center text-gray-400 font-medium">
-              {{ $l('No activity recorded yet.', 'Belum ada riwayat aktivitas tercatat.') }}
-            </td>
-          </tr>
-          <tr v-for="log in logs" :key="log.id" class="hover:bg-blue-50/20 transition">
-            <td class="py-3 px-4 text-[11px] text-gray-600 whitespace-nowrap">
-              {{ formatFriendlyDate(log.created_at, locale) }}
-            </td>
-            <td class="py-3 px-4 whitespace-nowrap">
-              <span class="font-bold text-gray-900">{{ log.user_name || log.user?.name || $l('System', 'Sistem') }}</span>
-              <span class="block text-[10px] text-gray-400">{{ log.role || log.user?.role_name || '-' }}</span>
-            </td>
-            <td class="py-3 px-4">
-              <span
-                class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap"
-                :class="getActionBadgeClass(getActionMeta(log.action, locale).tone)"
-              >
-                {{ getActionMeta(log.action, locale).label }}
-              </span>
-              <span class="block text-[11px] text-gray-500 mt-0.5 truncate max-w-[240px]" :title="getEntityDisplayLabel(log)">
-                {{ getEntityDisplayLabel(log) }}
-              </span>
-            </td>
-            <td class="py-3 px-4 text-xs text-gray-700">
-              {{ getHumanSummary(log, locale) }}
-            </td>
-            <td class="py-3 px-4 text-center whitespace-nowrap">
-              <button
-                type="button"
-                @click="selectedLog = log"
-                class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-[#0067AC] text-[11px] font-bold border border-blue-200 transition cursor-pointer"
-              >
-                <Eye class="w-3 h-3" />
-                <span>{{ $l('View Detail', 'Lihat Detail') }}</span>
-              </button>
-            </td>
-          </tr>
-        </tbody>
-      </table>
+    <!-- Collapsible Table Body (Standard DataTable) -->
+    <div v-if="isExpanded" class="border-t border-gray-100 p-4">
+      <div v-if="loading && logs.length === 0" class="py-8 text-center text-xs text-gray-400 font-medium">
+        {{ $l('Loading history...', 'Memuat riwayat aktivitas...') }}
+      </div>
+
+      <DataTable
+        v-else
+        :data="formattedLogs"
+        :columns="auditTableColumns"
+        date-key="created_at"
+        export-filename="bws_riwayat_aktivitas"
+        :show-search="true"
+        :show-date-range="false"
+        :show-export="true"
+        :show-selection="false"
+        :show-numbering="true"
+        :default-per-page="10"
+        :embedded="true"
+      >
+        <template #cell-time_label="{ row }">
+          <span class="text-[11px] text-gray-600 whitespace-nowrap">{{ row.time_label }}</span>
+        </template>
+
+        <template #cell-actor_name="{ row }">
+          <div class="whitespace-nowrap">
+            <span class="font-bold text-gray-900">{{ row.actor_name }}</span>
+            <span class="block text-[10px] text-gray-400">{{ row.actor_role }}</span>
+          </div>
+        </template>
+
+        <template #cell-activity_label="{ row }">
+          <div>
+            <span
+              class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border whitespace-nowrap"
+              :class="getActionBadgeClass(row.activity_tone)"
+            >
+              {{ row.activity_label }}
+            </span>
+            <span class="block text-[11px] text-gray-500 mt-0.5 truncate max-w-[240px]" :title="row.entity_label">
+              {{ row.entity_label }}
+            </span>
+          </div>
+        </template>
+
+        <template #cell-summary_text="{ row }">
+          <span class="text-xs text-gray-700 block truncate max-w-[360px]" :title="row.summary_text">
+            {{ row.summary_text }}
+          </span>
+        </template>
+
+        <template #action="{ row }">
+          <button
+            type="button"
+            @click="selectedLog = row._raw"
+            class="inline-flex items-center gap-1 px-3 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-[#0067AC] text-[11px] font-bold border border-blue-200 transition cursor-pointer"
+          >
+            <Eye class="w-3 h-3" />
+            <span>{{ $l('View Detail', 'Lihat Detail') }}</span>
+          </button>
+        </template>
+      </DataTable>
     </div>
 
     <!-- Human-Friendly Diff Modal -->
