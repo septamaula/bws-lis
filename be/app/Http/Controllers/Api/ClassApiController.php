@@ -564,6 +564,7 @@ class ClassApiController extends Controller
                     if ($pNik && $e->nik && strtolower(trim((string) $e->nik)) === $pNik) {
                         return true;
                     }
+
                     return $pName !== '' && $e->participant_name && strtolower(trim((string) $e->participant_name)) === $pName;
                 });
 
@@ -1410,10 +1411,6 @@ class ClassApiController extends Controller
 
         $isDryRun = $request->boolean('dry_run', false);
 
-        if ($class->program_id) {
-            $this->assertNoDuplicateProgramEnrollments((int) $class->program_id, $validated['rows'], $class->id);
-        }
-
         $nikList = collect($validated['rows'])
             ->map(fn (array $r): string => trim((string) $r['nik']))
             ->filter()
@@ -1431,7 +1428,16 @@ class ClassApiController extends Controller
         $existingByNik = ClassEnrollment::where('training_class_id', $class->id)
             ->whereIn('nik', $nikList)
             ->get()
-            ->keyBy('nik');
+            ->keyBy(fn (ClassEnrollment $e): string => strtolower(trim((string) $e->nik)));
+
+        $isBatchProgram = $class->program_id && ($class->program?->execution_type ?? 'BATCH') !== 'OPEN_FOR_ALL';
+        $otherBatchByNik = ($isBatchProgram && ! empty($nikList))
+            ? ClassEnrollment::with('trainingClass:id,program_id,batch_name,class_code')
+                ->whereHas('trainingClass', fn ($q) => $q->where('program_id', $class->program_id)->where('id', '!=', $class->id))
+                ->whereIn(DB::raw('LOWER(nik)'), array_map('strtolower', $nikList))
+                ->get()
+                ->keyBy(fn (ClassEnrollment $e): string => strtolower(trim((string) $e->nik)))
+            : collect();
 
         $previewRows = [];
         $created = 0;
@@ -1449,6 +1455,7 @@ class ClassApiController extends Controller
             $karyawanByNik,
             $usersByKaryawanId,
             $existingByNik,
+            $otherBatchByNik,
             &$previewRows,
             &$created,
             &$updated,
@@ -1482,7 +1489,13 @@ class ClassApiController extends Controller
                 }
 
                 /** @var ClassEnrollment|null $existing */
-                $existing = $existingByNik->get($nik);
+                $existing = $existingByNik->get(strtolower($nik));
+                /** @var ClassEnrollment|null $otherBatchEnr */
+                $otherBatchEnr = ! $existing ? $otherBatchByNik->get(strtolower($nik)) : null;
+
+                if ($otherBatchEnr) {
+                    $this->assertCanAutoTransferOnImport($otherBatchEnr);
+                }
 
                 $att = $this->scoring->mapAttendanceRemark($row['attendance_remark'] ?? 'Present');
                 $pre = array_key_exists('pre_test_score', $row) && $row['pre_test_score'] !== null && $row['pre_test_score'] !== ''
@@ -1492,16 +1505,17 @@ class ClassApiController extends Controller
                     ? (float) $row['post_test_score']
                     : null;
 
-                $existingTask = $existing?->task_score !== null ? (float) $existing->task_score : null;
+                $baseEnr = $existing ?: $otherBatchEnr;
+                $existingTask = $baseEnr?->task_score !== null ? (float) $baseEnr->task_score : null;
                 $evaluated = $this->scoring->evaluateScores(
                     $pre,
                     $post,
                     $existingTask,
                     $passingGrade,
-                    $existing?->completion_status ?? 'ONGOING'
+                    $baseEnr?->completion_status ?? 'ONGOING'
                 );
 
-                $action = $existing ? 'UPDATE' : 'CREATE';
+                $action = $existing ? 'UPDATE' : ($otherBatchEnr ? 'TRANSFER' : 'CREATE');
                 if ($action === 'CREATE') {
                     $created++;
                 } else {
@@ -1515,13 +1529,13 @@ class ClassApiController extends Controller
                 }
 
                 $resolvedName = trim((string) ($row['name'] ?? ''))
-                    ?: ($karyawan?->nama ?? $user?->name ?? $existing?->participant_name ?? $nik);
+                    ?: ($karyawan?->nama ?? $user?->name ?? $baseEnr?->participant_name ?? $nik);
                 $resolvedPos = trim((string) ($row['position'] ?? ''))
-                    ?: ($karyawan?->jabatan ?? $existing?->position ?? 'Staff');
+                    ?: ($karyawan?->jabatan ?? $baseEnr?->position ?? 'Staff');
                 $resolvedUnit = trim((string) ($row['working_unit'] ?? ''))
-                    ?: ($karyawan?->departemen ?? $user?->department ?? $existing?->department ?? 'Operations');
+                    ?: ($karyawan?->departemen ?? $user?->department ?? $baseEnr?->department ?? 'Operations');
 
-                $participantCode = $existing?->participant_code
+                $participantCode = $baseEnr?->participant_code
                     ?: $prefix.str_pad((string) ($nextCodeSeed++), 6, '0', STR_PAD_LEFT);
 
                 $previewRows[] = [
@@ -1543,15 +1557,21 @@ class ClassApiController extends Controller
                 ];
 
                 if (! $isDryRun) {
+                    if ($otherBatchEnr) {
+                        $this->transferEnrollmentToClass($otherBatchEnr, $class, null, $request->user()?->id);
+                        $otherBatchEnr->refresh();
+                    }
+
+                    $targetEnr = $existing ?: $otherBatchEnr;
                     $payload = [
                         'participant_code' => $participantCode,
                         'training_class_id' => $class->id,
-                        'user_id' => $user?->id ?? $existing?->user_id,
+                        'user_id' => $user?->id ?? $targetEnr?->user_id,
                         'nik' => $nik,
                         'participant_name' => $resolvedName,
                         'position' => $resolvedPos,
                         'department' => $resolvedUnit,
-                        'branch' => $karyawan?->kantor_cabang ?? $user?->branch ?? $existing?->branch ?? 'Kantor Pusat',
+                        'branch' => $karyawan?->kantor_cabang ?? $user?->branch ?? $targetEnr?->branch ?? 'Kantor Pusat',
                         'attendance_remark' => $att['remark'],
                         'attendance_status' => $att['enrollment_status'],
                         'invitation_point' => $att['invitation_point'],
@@ -1562,13 +1582,13 @@ class ClassApiController extends Controller
                         'final_score' => $evaluated['final_score'],
                         'grade' => $evaluated['grade'],
                         'completion_status' => $evaluated['completion_status'],
-                        'elapse_progress_pct' => $evaluated['elapse_progress_pct'] ?? ($existing?->elapse_progress_pct ?? 0),
+                        'elapse_progress_pct' => $evaluated['elapse_progress_pct'] ?? ($targetEnr?->elapse_progress_pct ?? 0),
                         'imported_at' => now(),
                     ];
 
-                    if ($existing) {
-                        $existing->update($payload);
-                        $savedEnrollment = $existing;
+                    if ($targetEnr) {
+                        $targetEnr->update($payload);
+                        $savedEnrollment = $targetEnr;
                     } else {
                         $savedEnrollment = ClassEnrollment::create($payload);
                         if ($class->program_id) {
@@ -1580,8 +1600,11 @@ class ClassApiController extends Controller
                         $this->competencySync->syncFromEnrollment($savedEnrollment, $request->user()?->id);
                     }
 
-                    // Sync attendance sessions when no manual attendance records exist yet
-                    if ($class->sessions->isNotEmpty() && ! $savedEnrollment->attendances()->exists()) {
+                    // Sync attendance sessions when no manual attendance records exist yet in target class
+                    $hasTargetAttendance = ClassAttendance::where('class_enrollment_id', $savedEnrollment->id)
+                        ->where('training_class_id', $class->id)
+                        ->exists();
+                    if ($class->sessions->isNotEmpty() && ! $hasTargetAttendance) {
                         foreach ($class->sessions as $session) {
                             ClassAttendance::create([
                                 'training_class_id' => $class->id,
@@ -2037,7 +2060,7 @@ class ClassApiController extends Controller
             ]);
         }
 
-        // 2. Check existing attendance records in source batch against target material session
+        // 2. Check existing HADIR attendance records in source batch against target material session
         $sourceAttendances = ClassAttendance::with('session')
             ->where('class_enrollment_id', $enrollment->id)
             ->where('training_class_id', $sourceClass->id)
@@ -2047,6 +2070,9 @@ class ClassApiController extends Controller
         $targetDay = (int) ($targetSession?->day ?? 1);
 
         foreach ($sourceAttendances as $srcAtt) {
+            if ($srcAtt->status !== 'HADIR') {
+                continue;
+            }
             $srcSessionNum = (int) ($srcAtt->session?->session_number ?? 1);
             $srcDay = (int) ($srcAtt->session?->day ?? 1);
             $isConflict = ! $targetSession || $srcSessionNum >= $targetSessionNumber || $srcDay > $targetDay;
@@ -2060,9 +2086,14 @@ class ClassApiController extends Controller
             }
         }
 
-        // 3. Remap earlier completed sessions (if any) to matching sessions in targetClass
+        // 3. Remap earlier HADIR sessions (if any) when transferring during session attendance, otherwise clear non-HADIR placeholders
         $targetSessions = $targetClass->sessions()->get();
         foreach ($sourceAttendances as $srcAtt) {
+            if (! $targetSession || $srcAtt->status !== 'HADIR') {
+                $srcAtt->delete();
+
+                continue;
+            }
             $srcMatId = $srcAtt->session?->training_material_id;
             $srcSessionNum = (int) ($srcAtt->session?->session_number ?? 0);
             $mappedTargetSession = $srcMatId
@@ -2159,6 +2190,42 @@ class ClassApiController extends Controller
                 'training_class_id' => $enrollment->training_class_id,
                 'payee_key' => 'enroll:'.$enrollment->id,
             ]);
+    }
+
+    /**
+     * Validate whether an enrollment from another batch can be auto-transferred on Excel attendance import.
+     * Blocks only if the employee already attended (HADIR), has scores/evaluations, or holds a certificate in the source batch.
+     */
+    private function assertCanAutoTransferOnImport(ClassEnrollment $sourceEnrollment): void
+    {
+        $sourceBatchLabel = $sourceEnrollment->trainingClass?->batch_name ?: ($sourceEnrollment->trainingClass?->class_code ?: 'batch sebelumnya');
+        $empName = $sourceEnrollment->participant_name ?: ($sourceEnrollment->nik ?: 'Peserta');
+
+        if (
+            $sourceEnrollment->pre_test_score !== null
+            || $sourceEnrollment->post_test_score !== null
+            || $sourceEnrollment->final_score !== null
+            || ! empty($sourceEnrollment->certificate_number)
+            || $sourceEnrollment->evaluation()->exists()
+        ) {
+            throw ValidationException::withMessages([
+                'rows' => [
+                    "Peserta {$empName} sudah memiliki nilai ujian, evaluasi, atau sertifikat di {$sourceBatchLabel} sehingga tidak dapat dipindahkan ke batch ini.",
+                ],
+            ]);
+        }
+
+        $hasHadirInSource = ClassAttendance::where('class_enrollment_id', $sourceEnrollment->id)
+            ->where('status', 'HADIR')
+            ->exists();
+
+        if ($hasHadirInSource) {
+            throw ValidationException::withMessages([
+                'rows' => [
+                    "Peserta {$empName} sudah tercatat HADIR di {$sourceBatchLabel}. Pada program tipe Batch, setiap peserta hanya boleh hadir di 1 batch.",
+                ],
+            ]);
+        }
     }
 
     /**
