@@ -212,6 +212,32 @@ function clearClassMaterialModule(row) {
   row.material_file_name = ''
 }
 
+const presentEnrollmentsCount = computed(() =>
+  (trainingClass.value?.enrollments || []).filter(e =>
+    e.attendance_status === 'PRESENT' || Number(e.attendance_percentage || 0) > 0 || e.attendances?.some(a => a.status === 'HADIR')
+  ).length
+)
+
+function enrollmentAttendanceBadge(e) {
+  const remark = String(e?.attendance_remark || '').toLowerCase()
+  const status = String(e?.attendance_status || '').toUpperCase()
+  const attStatus = String(e?.attendances?.[0]?.status || '').toUpperCase()
+
+  if (attStatus === 'HADIR' || status === 'PRESENT' || Number(e?.attendance_percentage || 0) > 0 || remark.startsWith('present')) {
+    return { label: l('Present', 'Hadir'), cls: 'bg-emerald-50 text-emerald-700 border border-emerald-200' }
+  }
+  if (attStatus === 'SAKIT' || remark.includes('sick')) {
+    return { label: l('Sick', 'Sakit'), cls: 'bg-blue-50 text-blue-700 border border-blue-200' }
+  }
+  if (attStatus === 'IZIN' || status === 'PERMISSION' || remark.includes('busy')) {
+    return { label: l('Excused', 'Izin'), cls: 'bg-amber-50 text-amber-800 border border-amber-200' }
+  }
+  if (attStatus === 'ALPA' || status === 'ABSENT' || remark.includes('absent')) {
+    return { label: l('Absent', 'Alpa'), cls: 'bg-rose-50 text-rose-700 border border-rose-200' }
+  }
+  return { label: l('Not Marked', 'Belum Absen'), cls: 'bg-gray-100 text-gray-500 border border-gray-200' }
+}
+
 async function saveClassMaterials() {
   if (!trainingClass.value) return
   const validRows = materialRows.value.filter(r => String(r.topic || '').trim() !== '')
@@ -989,9 +1015,9 @@ onMounted(() => {
           </div>
 
           <div class="bg-emerald-50/50 p-3 rounded-2xl border border-emerald-100/60">
-            <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Average Attendance', 'Rata-rata Kehadiran') }}</span>
+            <span class="text-[10px] text-gray-500 block font-medium">{{ $l('Attendance', 'Kehadiran') }}</span>
             <span class="text-base font-extrabold text-emerald-700 font-mono">
-              {{ classStats.avg_attendance_pct || 0 }}%
+              {{ presentEnrollmentsCount }} / {{ trainingClass.enrollments?.length || 0 }} {{ $l('Present', 'Hadir') }}
             </span>
           </div>
 
@@ -1290,7 +1316,7 @@ onMounted(() => {
                 <tr>
                   <th class="py-2.5 px-3 w-10 text-center whitespace-nowrap">No</th>
                   <th class="py-2.5 px-3 min-w-[220px] whitespace-nowrap">{{ $l('Employee Name & NIK', 'Nama Pegawai & NIK') }}</th>
-                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Present (%)', 'Hadir (%)') }}</th>
+                  <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Attendance', 'Kehadiran') }}</th>
                   <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Pre-Test', 'Tes Awal') }}</th>
                   <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Post-Test', 'Tes Akhir') }}</th>
                   <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Final Score', 'Nilai Akhir') }}</th>
@@ -1308,9 +1334,10 @@ onMounted(() => {
                       {{ e.nik || e.user?.nik || '-' }}<span v-if="e.participant_code"> • {{ e.participant_code }}</span>
                     </p>
                   </td>
-                  <td class="py-2 px-3 text-center font-mono font-bold"
-                    :class="e.attendance_percentage >= 80 ? 'text-emerald-700' : 'text-rose-600'">
-                    {{ e.attendance_percentage || 0 }}%
+                  <td class="py-2 px-3 text-center whitespace-nowrap">
+                    <span class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold" :class="enrollmentAttendanceBadge(e).cls">
+                      {{ enrollmentAttendanceBadge(e).label }}
+                    </span>
                   </td>
 
                   <!-- Input Pre-Test -->
@@ -1780,7 +1807,7 @@ onMounted(() => {
                 <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('NIK & Code', 'NIK & Kode') }}</th>
                 <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('Full Name & Position', 'Nama Lengkap & Jabatan') }}</th>
                 <th class="py-2.5 px-3 whitespace-nowrap">{{ $l('Division / Work Unit', 'Divisi / Unit Kerja') }}</th>
-                <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Attendance & Points', 'Kehadiran & Poin') }}</th>
+                <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Attendance Status', 'Status Kehadiran') }}</th>
                 <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('E-Commitment', 'E-Komitmen') }}</th>
                 <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Final Score', 'Nilai Akhir') }}</th>
                 <th class="py-2.5 px-3 text-center whitespace-nowrap">{{ $l('Completion Status', 'Status Kelulusan') }}</th>
@@ -1799,15 +1826,11 @@ onMounted(() => {
                   <p class="text-[10px] text-gray-400">{{ e.position || e.user?.role_name || '-' }}</p>
                 </td>
                 <td class="py-2 px-3 text-gray-600">{{ e.department || e.user?.department || 'Operations' }}</td>
-                <td class="py-2 px-3 text-center">
-                  <p class="font-mono font-bold" :class="e.attendance_percentage >= 80 ? 'text-emerald-700' : 'text-rose-600'">
-                    {{ e.attendance_percentage || 0 }}%
-                  </p>
-                  <p class="text-[10px] text-gray-500">
-                    {{ e.attendance_remark || e.attendance_status || '-' }}
-                    ({{ $l('Inv', 'Und') }}:{{ e.invitation_point ?? 1 }}/{{ $l('Add', 'Had') }}:{{ e.point_add ?? 0 }})
-                  </p>
-                  <div v-if="e.leave_status" class="mt-0.5 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-bold">
+                <td class="py-2 px-3 text-center whitespace-nowrap">
+                  <span class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold" :class="enrollmentAttendanceBadge(e).cls">
+                    {{ enrollmentAttendanceBadge(e).label }}
+                  </span>
+                  <div v-if="e.leave_status" class="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-bold">
                     <span>{{ e.leave_status }}</span>
                     <a
                       v-if="e.leave_attachment_url"
