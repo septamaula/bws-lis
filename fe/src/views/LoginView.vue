@@ -97,13 +97,32 @@ async function submit() {
     const status = err.response?.status
     const resp = err.response?.data || {}
     if (status === 403 && ['NO_SUPERAPP_ACCESS', 'NO_EMPLOYEE_PORTAL_ACCESS', 'NO_APP_ACCESS', 'ACCOUNT_INACTIVE'].includes(resp.code)) {
+      // Bilingual copy lives on the client so the message follows the
+      // language switcher; the backend message is Indonesian-only.
+      const accessCopy = {
+        ACCOUNT_INACTIVE: {
+          title: l('Account Inactive', 'Akun Tidak Aktif'),
+          message: l('Your account is inactive. Please contact the Administrator.', 'Akun Anda tidak aktif. Silakan hubungi Administrator.')
+        },
+        NO_SUPERAPP_ACCESS: {
+          title: l('Portal Access Restricted', 'Akses Aplikasi Dibatasi'),
+          message: l('Your account does not have access to the selected application. Please choose another available application or contact the Administrator.', 'Akun Anda tidak memiliki akses ke aplikasi yang dipilih. Silakan pilih aplikasi lain yang tersedia atau hubungi Administrator.')
+        },
+        NO_EMPLOYEE_PORTAL_ACCESS: {
+          title: l('Portal Access Restricted', 'Akses Aplikasi Dibatasi'),
+          message: l('Your account does not have access to the selected application. Please choose another available application or contact the Administrator.', 'Akun Anda tidak memiliki akses ke aplikasi yang dipilih. Silakan pilih aplikasi lain yang tersedia atau hubungi Administrator.')
+        },
+        NO_APP_ACCESS: {
+          title: l('Portal Access Restricted', 'Akses Aplikasi Dibatasi'),
+          message: l('Your account has not been granted access to any application. Please contact the Administrator.', 'Akun Anda belum diberikan akses ke aplikasi mana pun. Silakan hubungi Administrator.')
+        }
+      }
+      const copy = accessCopy[resp.code]
       noAccessModal.value = {
         open: true,
         code: resp.code,
-        title: resp.code === 'ACCOUNT_INACTIVE'
-          ? l('Account Inactive', 'Akun Tidak Aktif')
-          : l('Portal Access Restricted', 'Akses Aplikasi Dibatasi'),
-        message: resp.message || l('You do not have permission to enter the selected portal.', 'Anda tidak memiliki akses masuk ke portal yang dipilih.'),
+        title: copy?.title || l('Portal Access Restricted', 'Akses Aplikasi Dibatasi'),
+        message: copy?.message || l('You do not have permission to enter the selected application.', 'Anda tidak memiliki akses masuk ke aplikasi yang dipilih.'),
         canSwitchEmployee: Boolean(resp.allowed_apps?.employee) && targetApp.value !== 'employee',
         canSwitchSuperapp: Boolean(resp.allowed_apps?.superapp) && targetApp.value !== 'superapp'
       }

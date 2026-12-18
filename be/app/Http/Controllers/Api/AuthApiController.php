@@ -122,7 +122,7 @@ class AuthApiController extends Controller
         if ($targetApp === 'superapp' && ! $canSuperapp) {
             return response()->json([
                 'code' => 'NO_SUPERAPP_ACCESS',
-                'message' => 'Akun Anda tidak memiliki akses ke aplikasi Superapps (LIS Admin). Anda hanya dapat masuk melalui Portal Employee atau silakan minta akses Superapps ke Admin RBAC.',
+                'message' => 'Akun Anda tidak memiliki akses ke aplikasi yang dipilih. Silakan pilih aplikasi lain yang tersedia atau hubungi Administrator.',
                 'allowed_apps' => [
                     'employee' => $canEmployee,
                     'superapp' => false,
@@ -133,7 +133,7 @@ class AuthApiController extends Controller
         if ($targetApp === 'employee' && ! $canEmployee) {
             return response()->json([
                 'code' => 'NO_EMPLOYEE_PORTAL_ACCESS',
-                'message' => 'Akun Anda tidak memiliki akses ke Portal Employee. Silakan pilih tujuan Superapps (LIS Admin) atau hubungi Admin RBAC.',
+                'message' => 'Akun Anda tidak memiliki akses ke aplikasi yang dipilih. Silakan pilih aplikasi lain yang tersedia atau hubungi Administrator.',
                 'allowed_apps' => [
                     'employee' => false,
                     'superapp' => $canSuperapp,
