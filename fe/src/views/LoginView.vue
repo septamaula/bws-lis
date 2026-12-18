@@ -386,8 +386,8 @@ async function switchDestinationAndRetry(nextApp) {
             @click="switchDestinationAndRetry('employee')"
             class="px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
           >
-            <Smartphone class="w-3.5 h-3.5" />
-            <span>{{ $l('Enter Portal Employee', 'Masuk ke Portal Employee') }}</span>
+            <ArrowRight class="w-3.5 h-3.5" />
+            <span>{{ $l('Continue', 'Lanjutkan') }}</span>
           </button>
           <button
             v-if="noAccessModal.canSwitchSuperapp"
