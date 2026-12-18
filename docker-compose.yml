@@ -5,8 +5,7 @@
 # Services:
 #   1. mysql      - MySQL 8.4 LTS Relational Database (Internal 3306, External 3307)
 #   2. backend    - Laravel 13 REST API & Security Engine (PHP 8.5 LTS, Port 8000)
-#   3. frontend   - Vue 3.5 LTS Admin Portal with Live Hot Reload (Port 5173)
-#   4. pwa-portal - Vue 3.5 TS Mobile PWA with Live Hot Reload (Port 5174)
+#   3. frontend   - Vue 3.5 LTS Unified Portal (Admin Panel + Employee PWA, Port 5173)
 # ==============================================================================
 
 name: bws-lis
@@ -79,7 +78,7 @@ services:
       - bws-network
 
   # ----------------------------------------------------------------------------
-  # 3. Vue 3.5 LTS Admin Portal (Frontend)
+  # 3. Vue 3.5 LTS Unified Portal (Admin Panel + Employee PWA)
   # ----------------------------------------------------------------------------
   frontend:
     build:
@@ -97,29 +96,6 @@ services:
       - "${DOCKER_FE_PORT:-5173}:5173"
     volumes:
       - ./fe:/app
-      - /app/node_modules
-    networks:
-      - bws-network
-
-  # ----------------------------------------------------------------------------
-  # 4. React 19 TS Mobile PWA Portal
-  # ----------------------------------------------------------------------------
-  pwa-portal:
-    build:
-      context: ./pwa-portal
-      dockerfile: Dockerfile
-      target: development
-    container_name: bws-lis-pwa-portal
-    restart: unless-stopped
-    depends_on:
-      - backend
-    environment:
-      VITE_BACKEND_URL: http://backend:8000
-      VITE_HMR_PORT: ${DOCKER_PWA_PORT:-5174}
-    ports:
-      - "${DOCKER_PWA_PORT:-5174}:5174"
-    volumes:
-      - ./pwa-portal:/app
       - /app/node_modules
     networks:
       - bws-network

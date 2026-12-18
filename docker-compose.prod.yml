@@ -72,20 +72,6 @@ services:
     networks:
       - bws-network
 
-  pwa-portal:
-    build:
-      context: ./pwa-portal
-      dockerfile: Dockerfile
-      target: production
-    container_name: bws-lis-pwa-prod
-    restart: always
-    depends_on:
-      - backend
-    ports:
-      - "${DOCKER_PWA_PROD_PORT:-8081}:80"
-    networks:
-      - bws-network
-
 networks:
   bws-network:
     driver: bridge

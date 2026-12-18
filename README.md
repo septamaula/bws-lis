@@ -35,10 +35,9 @@
 ```
 bws-lis/
 ├── be/                  # Central Backend REST API (Laravel 13 + PHP 8.5 LTS + Sanctum)
-├── fe/                  # Aplikasi 1: Portal Operasional & Admin (Vue 3.5 LTS + Vite 6 + Tailwind CSS)
-├── pwa-portal/          # Aplikasi 2: Portal Belajar Pegawai (React 19 + TypeScript + Vite PWA)
+├── fe/                  # Portal Terpadu: Admin Panel + Portal Belajar Karyawan PWA (/employee) (Vue 3.5 LTS + Vite + Tailwind CSS)
 ├── _dokumentasi/        # Handover Arsitektur, Skema RBAC, dan Spesifikasi Teknis
-├── docker-compose.yml   # Konfigurasi 4 Container Microservices
+├── docker-compose.yml   # Konfigurasi 3 Container Microservices
 └── index.php            # Laragon Hub Launcher
 ```
 
@@ -51,9 +50,10 @@ Cukup jalankan satu perintah:
 ```bash
 docker compose up -d
 ```
-Semua 4 service akan langsung berjalan otomatis:
-- **Aplikasi 1 (Portal Admin & Operasional)**: [http://localhost:5173](http://localhost:5173)
-- **Aplikasi 2 (Portal Mobile Belajar Peserta)**: [http://localhost:5174](http://localhost:5174)
+Semua 3 service akan langsung berjalan otomatis:
+- **Portal Terpadu** (satu login, switch Admin Panel / Employee Portal): [http://localhost:5173](http://localhost:5173)
+  - Admin Panel: [http://localhost:5173/dashboard](http://localhost:5173/dashboard)
+  - Portal Belajar Karyawan (PWA): [http://localhost:5173/employee](http://localhost:5173/employee)
 - **Backend REST API**: [http://localhost:8001/api](http://localhost:8001/api) (Internal Container: Port `8000`)
 - **MySQL 8.4 Database**: Port `3307` (Internal Container: Port `3306`, DB: `bws_lis_db`)
 

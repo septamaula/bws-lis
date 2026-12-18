@@ -1,5 +1,6 @@
-<script setup lang="ts">
+<script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { useRouter } from 'vue-router';
 import {
   LayoutDashboard,
   Calendar,
@@ -41,84 +42,65 @@ import {
   useSubmitCourseEvaluation,
   useSignCommitment,
 } from '@/composables/useLearnerData';
-import type {
-  DocumentationPhotoItem,
-  EnrolledClass,
-  LearnerTask,
-  LearnerUser,
-  PortalTransaction,
-} from '@/types/learner';
-import apiClient from '@/api/client';
+import { useAuthStore } from '@/stores/auth';
 import { useI18n } from '@/i18n';
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue';
 
-const props = defineProps<{
-  user: LearnerUser;
-}>();
-
-const emit = defineEmits<{
-  (e: 'logout'): void;
-}>();
+const router = useRouter();
+const auth = useAuthStore();
 
 const { l, locale } = useI18n();
-const activeTab = ref<'dashboard' | 'classes' | 'transactions' | 'tasks' | 'certificates'>('dashboard');
-const isOnline = ref<boolean>(navigator.onLine);
-const selectedCert = ref<EnrolledClass | null>(null);
-const toastMsg = ref<string>('');
-const toastError = ref<string>('');
+const activeTab = ref('dashboard');
+const isOnline = ref(navigator.onLine);
+const selectedCert = ref(null);
+const toastMsg = ref('');
+const toastError = ref('');
 
 // Dashboard & History UI states
-const classHistorySearch = ref<string>('');
-const showAllClassHistory = ref<boolean>(false);
-const trxHistorySearch = ref<string>('');
-const showAllTrxHistory = ref<boolean>(false);
-const previewPhoto = ref<DocumentationPhotoItem | null>(null);
+const classHistorySearch = ref('');
+const showAllClassHistory = ref(false);
+const trxHistorySearch = ref('');
+const showAllTrxHistory = ref(false);
+const previewPhoto = ref(null);
 
 // Class Info Modal & Join Class Modal
-const classInfoModal = ref<EnrolledClass | null>(null);
-const showJoinClassModal = ref<boolean>(false);
-const joinClassCode = ref<string>('');
-const joinClassError = ref<string>('');
+const classInfoModal = ref(null);
+const showJoinClassModal = ref(false);
+const joinClassCode = ref('');
+const joinClassError = ref('');
 
 // Create / Edit Transaction & Your Transaction Modals
-interface DraftTransactionItem {
-  remarks: string;
-  amount: number | string;
-  file: File | null;
-  existing_file_url: string | null;
-  existing_file_name: string | null;
-}
-const showTrxFormModal = ref<boolean>(false);
-const editingTransaction = ref<PortalTransaction | null>(null);
-const trxFormClassCode = ref<string>('');
-const trxFormItems = ref<DraftTransactionItem[]>([]);
-const trxFormError = ref<string>('');
-const viewTrxModal = ref<PortalTransaction | null>(null);
+const showTrxFormModal = ref(false);
+const editingTransaction = ref(null);
+const trxFormClassCode = ref('');
+const trxFormItems = ref([]);
+const trxFormError = ref('');
+const viewTrxModal = ref(null);
 
 // Task upload modal state
-const taskModal = ref<LearnerTask | null>(null);
-const taskNotes = ref<string>('');
-const taskFile = ref<File | null>(null);
+const taskModal = ref(null);
+const taskNotes = ref('');
+const taskFile = ref(null);
 
 // Leave confirmation modal state
-const leaveClass = ref<EnrolledClass | null>(null);
-const leaveStatus = ref<string>('Absent - Sick');
-const leaveNotes = ref<string>('');
-const leaveAttachment = ref<File | null>(null);
+const leaveClass = ref(null);
+const leaveStatus = ref('Absent - Sick');
+const leaveNotes = ref('');
+const leaveAttachment = ref(null);
 
 // List Evl Evaluation modal state (1-4 scale)
-const evalClass = ref<EnrolledClass | null>(null);
-const materialScores = ref<number[]>([4, 4, 4]);
-const instructorScores = ref<Array<{ slot: string; name: string; scores: number[] }>>([]);
-const committeeScores = ref<number[]>([4, 4, 4]);
-const evalFeedback = ref<string>('');
+const evalClass = ref(null);
+const materialScores = ref([4, 4, 4]);
+const instructorScores = ref([]);
+const committeeScores = ref([4, 4, 4]);
+const evalFeedback = ref('');
 
 // E-Commitment modal state
-const commitmentClass = ref<EnrolledClass | null>(null);
-const commitmentAgreed = ref<boolean>(false);
+const commitmentClass = ref(null);
+const commitmentAgreed = ref(false);
 
 // Materials drawer modal state
-const materialsClass = ref<EnrolledClass | null>(null);
+const materialsClass = ref(null);
 
 const { data, isLoading, refetch, isFetching } = useLearnerPortal(true);
 const joinClassMutation = useJoinClass();
@@ -141,6 +123,10 @@ function handleOffline() {
 onMounted(() => {
   window.addEventListener('online', handleOnline);
   window.addEventListener('offline', handleOffline);
+  // PWA service worker is registered ONLY inside the employee area.
+  if (import.meta.env.PROD) {
+    import('virtual:pwa-register').then(({ registerSW }) => registerSW({ immediate: true }));
+  }
 });
 
 onUnmounted(() => {
@@ -148,7 +134,7 @@ onUnmounted(() => {
   window.removeEventListener('offline', handleOffline);
 });
 
-const currentUser = computed(() => data.value?.user || props.user);
+const currentUser = computed(() => data.value?.user || auth.user);
 const kpis = computed(() => data.value?.kpis);
 const enrolledClasses = computed(() => data.value?.enrolledClasses || []);
 const tasks = computed(() => data.value?.tasks || []);
@@ -214,9 +200,10 @@ const certifiedClasses = computed(() =>
 );
 
 const baseUrl = import.meta.env.BASE_URL || '/';
-const opsPortalUrl = import.meta.env.VITE_OPS_URL || 'http://localhost:5174';
+const adminPortalUrl = '/';
+const canOpenAdminPortal = computed(() => Boolean(auth.user?.can_access_superapp));
 
-function notifySuccess(msg: string) {
+function notifySuccess(msg) {
   toastError.value = '';
   toastMsg.value = msg;
   setTimeout(() => {
@@ -224,7 +211,7 @@ function notifySuccess(msg: string) {
   }, 4500);
 }
 
-function notifyError(msg: string) {
+function notifyError(msg) {
   toastMsg.value = '';
   toastError.value = msg;
   setTimeout(() => {
@@ -232,7 +219,7 @@ function notifyError(msg: string) {
   }, 5000);
 }
 
-function formatRupiah(amount: number): string {
+function formatRupiah(amount) {
   return new Intl.NumberFormat(locale.value === 'id' ? 'id-ID' : 'en-US', {
     style: 'currency',
     currency: 'IDR',
@@ -240,7 +227,7 @@ function formatRupiah(amount: number): string {
   }).format(amount || 0);
 }
 
-function getClassHistoryStatusLabel(cls: EnrolledClass): { text: string; tone: string } {
+function getClassHistoryStatusLabel(cls) {
   if (cls.completion_status === 'PASSED' || cls.attendance_percentage >= 80 || cls.point_add > 0) {
     return { text: l('Present', 'Hadir'), tone: 'bg-emerald-50 text-emerald-700 border border-emerald-200' };
   }
@@ -253,7 +240,7 @@ function getClassHistoryStatusLabel(cls: EnrolledClass): { text: string; tone: s
   return { text: l('Absent', 'Tidak Hadir'), tone: 'bg-rose-50 text-rose-700 border border-rose-200' };
 }
 
-function getTrxStatusDisplay(trx: PortalTransaction): { text: string; tone: string } {
+function getTrxStatusDisplay(trx) {
   if (trx.status === 'APPROVED' || trx.status === 'DISBURSED') {
     return {
       text: trx.status === 'DISBURSED' ? l('Disbursed', 'Dicairkan') : l('Approved', 'Disetujui'),
@@ -267,14 +254,8 @@ function getTrxStatusDisplay(trx: PortalTransaction): { text: string; tone: stri
 }
 
 async function handleLogoutClick() {
-  try {
-    await apiClient.post('/auth/logout');
-  } catch {
-    // ignore offline logout
-  }
-  sessionStorage.removeItem('bws_pwa_token');
-  sessionStorage.removeItem('bws_pwa_user');
-  emit('logout');
+  await auth.logout();
+  router.push({ name: 'login' });
 }
 
 function openJoinModal() {
@@ -292,8 +273,8 @@ async function handleJoinClassSubmit() {
     notifySuccess(
       res.message || l('Successfully joined the training class.', 'Berhasil bergabung ke kelas pelatihan.')
     );
-  } catch (err: unknown) {
-    const axiosErr = err as { response?: { data?: { message?: string } } };
+  } catch (err) {
+    const axiosErr = err || {};
     joinClassError.value =
       axiosErr.response?.data?.message ||
       l('Unable to join class. Check the Class ID.', 'Gagal bergabung ke kelas. Periksa kode Class ID Anda.');
@@ -311,7 +292,7 @@ function openCreateTransactionModal(prefillClassCode = '') {
   showTrxFormModal.value = true;
 }
 
-function openEditTransactionModal(trx: PortalTransaction) {
+function openEditTransactionModal(trx) {
   editingTransaction.value = trx;
   trxFormClassCode.value = trx.class_code;
   trxFormItems.value =
@@ -339,13 +320,13 @@ function addTransactionItemRow() {
   });
 }
 
-function removeTransactionItemRow(idx: number) {
+function removeTransactionItemRow(idx) {
   if (trxFormItems.value.length <= 1) return;
   trxFormItems.value.splice(idx, 1);
 }
 
-function onTrxItemFileChange(e: Event, idx: number) {
-  const input = e.target as HTMLInputElement;
+function onTrxItemFileChange(e, idx) {
+  const input = e.target;
   trxFormItems.value[idx].file = input.files?.[0] || null;
 }
 
@@ -385,23 +366,23 @@ async function handleSaveTransactionForm() {
       notifySuccess(l('Transaction submitted successfully!', 'Pengajuan transaksi berhasil dikirim!'));
     }
     showTrxFormModal.value = false;
-  } catch (err: unknown) {
-    const axiosErr = err as { response?: { data?: { message?: string } } };
+  } catch (err) {
+    const axiosErr = err || {};
     trxFormError.value =
       axiosErr.response?.data?.message ||
       l('Failed to submit transaction.', 'Gagal mengirim pengajuan transaksi.');
   }
 }
 
-async function handleDeleteTransaction(trx: PortalTransaction) {
+async function handleDeleteTransaction(trx) {
   try {
     await deleteTransactionMutation.mutateAsync({ id: trx.id });
     if (viewTrxModal.value?.id === trx.id) {
       viewTrxModal.value = null;
     }
     notifySuccess(l('Transaction deleted.', 'Transaksi berhasil dihapus.'));
-  } catch (err: unknown) {
-    const axiosErr = err as { response?: { data?: { message?: string } } };
+  } catch (err) {
+    const axiosErr = err || {};
     notifyError(
       axiosErr.response?.data?.message ||
         l('Failed to delete transaction.', 'Gagal menghapus transaksi.')
@@ -409,14 +390,14 @@ async function handleDeleteTransaction(trx: PortalTransaction) {
   }
 }
 
-function openTaskUploadModal(task: LearnerTask) {
+function openTaskUploadModal(task) {
   taskModal.value = task;
   taskNotes.value = '';
   taskFile.value = null;
 }
 
-function onTaskFileChange(e: Event) {
-  const input = e.target as HTMLInputElement;
+function onTaskFileChange(e) {
+  const input = e.target;
   taskFile.value = input.files?.[0] || null;
 }
 
@@ -448,15 +429,15 @@ async function handleSubmitTaskForm() {
   }
 }
 
-function openLeaveModal(cls: EnrolledClass) {
+function openLeaveModal(cls) {
   leaveClass.value = cls;
   leaveStatus.value = cls.leave_status || 'Absent - Sick';
   leaveNotes.value = cls.leave_notes || '';
   leaveAttachment.value = null;
 }
 
-function onLeaveAttachmentChange(e: Event) {
-  const input = e.target as HTMLInputElement;
+function onLeaveAttachmentChange(e) {
+  const input = e.target;
   leaveAttachment.value = input.files?.[0] || null;
 }
 
@@ -480,7 +461,7 @@ async function handleSubmitLeaveForm() {
   }
 }
 
-function openEvalModal(cls: EnrolledClass) {
+function openEvalModal(cls) {
   evalClass.value = cls;
   const existing = cls.evaluation;
   materialScores.value =
@@ -528,7 +509,7 @@ async function handleSubmitEvaluationForm() {
   }
 }
 
-function openCommitmentModal(cls: EnrolledClass) {
+function openCommitmentModal(cls) {
   commitmentClass.value = cls;
   commitmentAgreed.value = Boolean(cls.commitment_signed_at);
 }
@@ -548,7 +529,7 @@ async function handleSignCommitmentSubmit() {
   }
 }
 
-function formatLeaveLabel(status: string) {
+function formatLeaveLabel(status) {
   if (status === 'Absent - Sick') return l('Sick Leave (Medical Note)', 'Izin Sakit (Surat Dokter)');
   if (status === 'Absent - Business') return l('Official Business Duty', 'Tugas Dinas');
   if (status === 'Absent - Maternity') return l('Maternity Leave', 'Cuti Melahirkan');
@@ -556,7 +537,7 @@ function formatLeaveLabel(status: string) {
   return status;
 }
 
-function getDeltaPct(cls: EnrolledClass): number | null {
+function getDeltaPct(cls) {
   if (cls.pre_test_score !== null && cls.post_test_score !== null && cls.pre_test_score > 0) {
     return Math.round(((cls.post_test_score - cls.pre_test_score) / cls.pre_test_score) * 100);
   }
@@ -613,7 +594,8 @@ function printPage() {
           </button>
 
           <a
-            :href="opsPortalUrl"
+            v-if="canOpenAdminPortal"
+            :href="adminPortalUrl"
             class="hidden sm:inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-gray-100 hover:bg-gray-200 text-xs font-semibold text-gray-700 transition"
             :title="l('Open Admin Portal', 'Buka Portal Admin')"
           >
@@ -1543,7 +1525,7 @@ function printPage() {
               <select
                 v-if="enrolledClasses.length > 0"
                 :value="trxFormClassCode"
-                @change="(e) => { trxFormClassCode = (e.target as HTMLSelectElement).value }"
+                @change="(e) => { trxFormClassCode = e.target.value }"
                 class="w-full rounded-xl border border-gray-200 px-3 py-2 text-xs bg-[#f8fafc] focus:border-[#0067AC] focus:outline-none"
               >
                 <option value="">{{ l('-- Pick Enrolled Class --', '-- Pilih Kelas Terdaftar --') }}</option>

@@ -20,6 +20,11 @@ export const useAuthStore = defineStore('auth', () => {
 
   const isAuthenticated = computed(() => Boolean(token.value && user.value));
 
+  // Single sign-in for both portals. The backend (AuthApiController::login)
+  // is the source of truth for who may enter which app via target_app.
+  const canAccessSuperapp = computed(() => Boolean(user.value?.can_access_superapp));
+  const canAccessEmployee = computed(() => Boolean(user.value?.can_access_employee_portal));
+
   function hasPermission(controllerKey) {
     if (!user.value) return false;
     if (user.value.is_admin || user.value.role_name === 'Super Admin') return true;
@@ -104,6 +109,8 @@ export const useAuthStore = defineStore('auth', () => {
     user,
     token,
     isAuthenticated,
+    canAccessSuperapp,
+    canAccessEmployee,
     hasPermission,
     setSession,
     clearSession,

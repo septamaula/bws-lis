@@ -51,45 +51,7 @@ const noAccessModal = ref({
   canSwitchSuperapp: false
 })
 
-function resolveEmployeePortalUrl(token) {
-  const configured = import.meta.env.VITE_EMPLOYEE_PORTAL_URL
-  if (configured) {
-    return `${configured.replace(/\/+$/, '')}/#sso_token=${encodeURIComponent(token)}`
-  }
-  const { protocol, hostname, port, pathname, origin } = window.location
-  if (port === '5173') {
-    return `${protocol}//${hostname}:5174/#sso_token=${encodeURIComponent(token)}`
-  }
-  if (port === '5174') {
-    return `${protocol}//${hostname}:5175/#sso_token=${encodeURIComponent(token)}`
-  }
-  if (pathname.includes('/admin')) {
-    return `${origin}${pathname.replace(/\/admin.*$/, '/mobile/')}` + `#sso_token=${encodeURIComponent(token)}`
-  }
-  return `${origin}/mobile/#sso_token=${encodeURIComponent(token)}`
-}
-
 onMounted(async () => {
-  // Handle SSO handoff if redirected from Employee Portal
-  const hashParams = new URLSearchParams((window.location.hash || '').replace(/^#/, ''))
-  const ssoToken = hashParams.get('sso_token')
-  if (ssoToken) {
-    try {
-      const { data } = await apiClient.get('/auth/me', {
-        headers: { Authorization: `Bearer ${ssoToken}` }
-      })
-      if (data?.user && data.user.can_access_superapp) {
-        auth.setSession(data.user, ssoToken, true)
-        window.history.replaceState(null, '', window.location.pathname)
-        router.replace({ name: 'dashboard' })
-        return
-      }
-    } catch {
-      // Ignore invalid sso token
-    }
-    window.history.replaceState(null, '', window.location.pathname)
-  }
-
   try {
     const { data } = await apiClient.get('/demo-users')
     demoUsers.value = data.demoUsers || []
@@ -119,12 +81,9 @@ async function submit() {
   errorMessage.value = ''
   noAccessModal.value.open = false
   try {
-    const data = await auth.login(email.value, password.value, remember.value, targetApp.value)
-    if (targetApp.value === 'employee') {
-      window.location.href = resolveEmployeePortalUrl(data.token)
-      return
-    }
-    router.push({ name: 'dashboard' })
+    await auth.login(email.value, password.value, remember.value, targetApp.value)
+    // Backend (AuthApiController::login) already validated target_app access.
+    router.push({ name: targetApp.value === 'employee' ? 'employee' : 'dashboard' })
   } catch (err) {
     const status = err.response?.status
     const resp = err.response?.data || {}

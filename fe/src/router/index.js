@@ -3,6 +3,7 @@ import { useAuthStore } from '@/stores/auth';
 
 const LoginView = () => import('@/views/LoginView.vue');
 const DashboardView = () => import('@/views/DashboardView.vue');
+const EmployeePortalView = () => import('@/views/employee/EmployeePortalView.vue');
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -12,6 +13,12 @@ const router = createRouter({
       name: 'login',
       component: LoginView,
       meta: { guest: true },
+    },
+    {
+      path: '/employee',
+      name: 'employee',
+      component: EmployeePortalView,
+      meta: { requiresEmployee: true },
     },
     {
       path: '/',
@@ -281,15 +288,22 @@ router.beforeEach(async (to) => {
   if (auth.token && !auth.user) {
     await auth.checkSession();
   }
-  if (to.meta.requiresAuth && !auth.isAuthenticated) {
-    return { name: 'login' };
+  const canAdmin = auth.isAuthenticated && auth.canAccessSuperapp;
+  const canEmployee = auth.isAuthenticated && auth.canAccessEmployee;
+
+  // Admin area: employee-only accounts are bounced to the employee portal.
+  if (to.meta.requiresAuth) {
+    if (!auth.isAuthenticated) return { name: 'login' };
+    if (!canAdmin) return canEmployee ? { name: 'employee' } : { name: 'login' };
   }
-  if (to.meta.requiresAuth && auth.isAuthenticated && auth.user?.can_access_superapp === false) {
-    auth.clearSession();
-    return { name: 'login' };
+  // Employee area: admin-only accounts are bounced back to the admin panel.
+  if (to.meta.requiresEmployee) {
+    if (!auth.isAuthenticated) return { name: 'login' };
+    if (!canEmployee) return canAdmin ? { name: 'dashboard' } : { name: 'login' };
   }
-  if (to.meta.guest && auth.isAuthenticated && auth.user?.can_access_superapp !== false) {
-    return { name: 'dashboard' };
+  if (to.meta.guest && auth.isAuthenticated) {
+    if (canAdmin) return { name: 'dashboard' };
+    if (canEmployee) return { name: 'employee' };
   }
   return true;
 });

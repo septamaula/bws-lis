@@ -1,22 +1,21 @@
 import { onMounted, onUnmounted, ref } from 'vue';
 import apiClient from '@/api/client';
-import type { LearnerPortalResponse } from '@/types/learner';
 
-const portalData = ref<LearnerPortalResponse | null>(null);
-const isLoading = ref<boolean>(false);
-const isFetching = ref<boolean>(false);
+const portalData = ref(null);
+const isLoading = ref(false);
+const isFetching = ref(false);
 
 export function resetLearnerPortalCache() {
   portalData.value = null;
 }
 
-export async function fetchLearnerPortal(showInitialLoader = false): Promise<LearnerPortalResponse | null> {
+export async function fetchLearnerPortal(showInitialLoader = false) {
   if (showInitialLoader && !portalData.value) {
     isLoading.value = true;
   }
   isFetching.value = true;
   try {
-    const { data } = await apiClient.get<LearnerPortalResponse>('/portal/learner');
+    const { data } = await apiClient.get('/portal/learner');
     portalData.value = data;
     return data;
   } finally {
@@ -28,13 +27,13 @@ export async function fetchLearnerPortal(showInitialLoader = false): Promise<Lea
 export function useLearnerPortal(enabled = true) {
   const handleFocus = () => {
     if (enabled) {
-      fetchLearnerPortal(false).catch(() => {});
+      fetchLearnerPortal(false).catch(() => { });
     }
   };
 
   onMounted(() => {
     if (enabled) {
-      fetchLearnerPortal(true).catch(() => {});
+      fetchLearnerPortal(true).catch(() => { });
     }
     window.addEventListener('focus', handleFocus);
   });
@@ -54,7 +53,7 @@ export function useLearnerPortal(enabled = true) {
 export function useJoinClass() {
   const isPending = ref(false);
 
-  const mutateAsync = async ({ class_code }: { class_code: string }) => {
+  const mutateAsync = async ({ class_code }) => {
     isPending.value = true;
     try {
       const { data } = await apiClient.post('/portal/classes/join', { class_code });
@@ -68,15 +67,7 @@ export function useJoinClass() {
   return { isPending, mutateAsync };
 }
 
-export interface TransactionItemPayload {
-  remarks: string;
-  amount: number;
-  file?: File | null;
-  existing_file_url?: string | null;
-  existing_file_name?: string | null;
-}
-
-function buildTransactionFormData(classCode: string, items: TransactionItemPayload[]): FormData {
+function buildTransactionFormData(classCode, items) {
   const formData = new FormData();
   formData.append('class_code', classCode);
   items.forEach((item, idx) => {
@@ -98,13 +89,7 @@ function buildTransactionFormData(classCode: string, items: TransactionItemPaylo
 export function useCreateTransaction() {
   const isPending = ref(false);
 
-  const mutateAsync = async ({
-    class_code,
-    items,
-  }: {
-    class_code: string;
-    items: TransactionItemPayload[];
-  }) => {
+  const mutateAsync = async ({ class_code, items }) => {
     isPending.value = true;
     try {
       const formData = buildTransactionFormData(class_code, items);
@@ -122,15 +107,7 @@ export function useCreateTransaction() {
 export function useUpdateTransaction() {
   const isPending = ref(false);
 
-  const mutateAsync = async ({
-    id,
-    class_code,
-    items,
-  }: {
-    id: number;
-    class_code: string;
-    items: TransactionItemPayload[];
-  }) => {
+  const mutateAsync = async ({ id, class_code, items }) => {
     isPending.value = true;
     try {
       const formData = buildTransactionFormData(class_code, items);
@@ -148,7 +125,7 @@ export function useUpdateTransaction() {
 export function useDeleteTransaction() {
   const isPending = ref(false);
 
-  const mutateAsync = async ({ id }: { id: number }) => {
+  const mutateAsync = async ({ id }) => {
     isPending.value = true;
     try {
       const { data } = await apiClient.delete(`/portal/transactions/${id}`);
@@ -165,15 +142,7 @@ export function useDeleteTransaction() {
 export function useSubmitTask() {
   const isPending = ref(false);
 
-  const mutateAsync = async ({
-    enrollmentId,
-    notes,
-    file,
-  }: {
-    enrollmentId: number;
-    notes?: string;
-    file?: File | null;
-  }) => {
+  const mutateAsync = async ({ enrollmentId, notes, file }) => {
     isPending.value = true;
     try {
       const formData = new FormData();
@@ -197,17 +166,7 @@ export function useSubmitTask() {
 export function useSubmitLeaveConfirmation() {
   const isPending = ref(false);
 
-  const mutateAsync = async ({
-    enrollmentId,
-    leave_status,
-    leave_notes,
-    attachment,
-  }: {
-    enrollmentId: number;
-    leave_status: string;
-    leave_notes?: string;
-    attachment?: File | null;
-  }) => {
+  const mutateAsync = async ({ enrollmentId, leave_status, leave_notes, attachment }) => {
     isPending.value = true;
     try {
       const formData = new FormData();
@@ -238,12 +197,6 @@ export function useSubmitCourseEvaluation() {
     instructor_scores,
     committee_scores,
     feedback_notes,
-  }: {
-    enrollmentId: number;
-    material_scores: number[];
-    instructor_scores: Array<{ slot: string; name: string; scores: number[] }>;
-    committee_scores: number[];
-    feedback_notes?: string;
   }) => {
     isPending.value = true;
     try {
@@ -266,7 +219,7 @@ export function useSubmitCourseEvaluation() {
 export function useSignCommitment() {
   const isPending = ref(false);
 
-  const mutateAsync = async ({ enrollmentId }: { enrollmentId: number }) => {
+  const mutateAsync = async ({ enrollmentId }) => {
     isPending.value = true;
     try {
       const { data } = await apiClient.post(`/portal/enrollments/${enrollmentId}/commitment`, {

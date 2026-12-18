@@ -88,8 +88,7 @@ Write-Host "  BWS LIS - Deteksi Port Otomatis & Docker Launcher" -ForegroundColo
 Write-Host "============================================================" -ForegroundColor Cyan
 
 $bePort    = Get-AvailablePort -StartPort 8000 -ServiceName "Backend (Laravel REST API)"
-$fePort    = Get-AvailablePort -StartPort 5173 -ServiceName "Frontend (Vue 3 Admin)"
-$pwaPort   = Get-AvailablePort -StartPort 5174 -ServiceName "PWA Portal (Vue 3 Mobile)"
+$fePort    = Get-AvailablePort -StartPort 5173 -ServiceName "Frontend (Vue 3 Unified Portal)"
 $mysqlPort = Get-AvailablePort -StartPort 3307 -ServiceName "MySQL 8.4 Database"
 
 # 4. Update file .env
@@ -106,7 +105,6 @@ function Set-EnvVar {
 
 Set-EnvVar "DOCKER_BE_PORT" $bePort
 Set-EnvVar "DOCKER_FE_PORT" $fePort
-Set-EnvVar "DOCKER_PWA_PORT" $pwaPort
 Set-EnvVar "DOCKER_MYSQL_PORT" $mysqlPort
 
 Set-Content -Path .env -Value $envContent -NoNewline
