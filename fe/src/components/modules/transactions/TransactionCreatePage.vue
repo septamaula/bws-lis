@@ -318,6 +318,38 @@ function syncAmountFromSplitRows(line) {
   recalcLineTax(line)
 }
 
+function getSplitParticipantBudgetInfo(line, sp) {
+  if (!line?.budget_key) {
+    return { hasComponent: false, budget: 0, claimed: 0, remaining: 0, over: false }
+  }
+  const enr = classScopedEnrollments.value.find(
+    e => Number(e.class_enrollment_id || 0) === Number(sp.class_enrollment_id || 0) || e.nik === sp.nik
+  )
+  const item = (enr?.items || []).find(it => it.key === line.budget_key)
+  const budget = Number(item?.base_budget || 0)
+  const claimed = Number(item?.total_claimed || 0)
+  const remaining = budget - claimed
+  const currentAmt = Number(sp.amount || 0)
+  return {
+    hasComponent: true,
+    budget,
+    claimed,
+    remaining,
+    over: currentAmt > remaining
+  }
+}
+
+function fillSplitByRemainingBudget(line) {
+  if (!line?.budget_key || !line.selected_participants?.length) return
+  line.split_equal = false
+  line.selected_participants.forEach((sp) => {
+    const info = getSplitParticipantBudgetInfo(line, sp)
+    sp.amount = Math.max(0, info.remaining)
+  })
+  line.amount_manual_touched = true
+  syncAmountFromSplitRows(line)
+}
+
 function onFormLineFileSelected(e, line) {
   const f = e.target?.files?.[0]
   if (f) {
@@ -957,19 +989,10 @@ const participantSelectOptions = computed(() => {
         : 'bg-rose-100 text-rose-700 border border-rose-300'
     })
   })
-  karyawansBank.value.forEach((k) => {
-    if (!k.nik || mapSeen.has(k.nik)) return
-    mapSeen.add(k.nik)
-    opts.push({
-      value: k.nik,
-      label: `${k.nama} (${k.nik})`,
-      subLabel: k.account_number ? `${k.bank_name || ''} ${k.account_number}` : (k.jabatan || '-')
-    })
-  })
   return opts
 })
 
-function buildBudgetComparisonRowsForLine(line) {
+function buildBudgetComparisonRowsForLine(line, scopeBySelection = true) {
   if (!claimable.value) {
     return {
       rows: [],
@@ -982,8 +1005,8 @@ function buildBudgetComparisonRowsForLine(line) {
   const schemaRows = claimable.value.bulky_claims || []
 
   if (line?.payee_type === 'VENDOR') {
-    const pickedVendor = findVendorByKey(line.vendor_id)
-    const hasVendorSpecific = pickedVendor && !pickedVendor.is_tbd && pickedVendor.budgets && Object.values(pickedVendor.budgets).some(v => Number(v || 0) > 0)
+    const pickedVendor = scopeBySelection ? findVendorByKey(line.vendor_id) : null
+    const hasVendorSpecific = scopeBySelection && pickedVendor && !pickedVendor.is_tbd && pickedVendor.budgets && Object.values(pickedVendor.budgets).some(v => Number(v || 0) > 0)
     const allByKey = {}
     const rows = []
     let tBud = 0
@@ -1015,7 +1038,7 @@ function buildBudgetComparisonRowsForLine(line) {
       rows,
       allByKey,
       totals: { budget: tBud, realization: tReal, sisa_budget: tSisa, status: tSisa < 0 ? 'Over Budget' : 'On Budget' },
-      badge: pickedVendor && !pickedVendor.is_tbd
+      badge: scopeBySelection && pickedVendor && !pickedVendor.is_tbd
         ? `${l('Vendor:', 'Vendor:')} ${pickedVendor.name}`
         : l('Vendor / Company Budget (BULKY)', 'Budget Vendor / Perusahaan (BULKY)')
     }
@@ -1030,11 +1053,11 @@ function buildBudgetComparisonRowsForLine(line) {
 
     let matchingEnrolls = allEnrolls
     let badge = l('All Participants Budget (EMPLOYEE)', 'Budget Semua Peserta (EMPLOYEE)')
-    if (!line.split_mode && line.participant_nik) {
+    if (scopeBySelection && !line.split_mode && line.participant_nik) {
       matchingEnrolls = allEnrolls.filter(e => e.nik === line.participant_nik)
       const pickedName = matchingEnrolls[0]?.participant_name || line.participant_nik
       badge = `${l('Participant:', 'Peserta:')} ${pickedName}`
-    } else if (line.split_mode && line.selected_participants?.length > 0) {
+    } else if (scopeBySelection && line.split_mode && line.selected_participants?.length > 0) {
       const nikSet = new Set(line.selected_participants.map(p => p.nik).filter(Boolean))
       const idSet = new Set(line.selected_participants.map(p => Number(p.class_enrollment_id || 0)).filter(Boolean))
       matchingEnrolls = allEnrolls.filter(e => idSet.has(Number(e.class_enrollment_id)) || nikSet.has(e.nik))
@@ -1107,11 +1130,83 @@ function computeLineBudgetRow(line) {
 }
 
 const displayedOverallData = computed(() =>
-  buildBudgetComparisonRowsForLine(paymentFormLines.value[0] || null)
+  buildBudgetComparisonRowsForLine(paymentFormLines.value[0] || null, false)
+)
+
+function applyDraftToBudgetData(base) {
+  const draftByKey = {}
+  paymentFormLines.value.forEach((l) => {
+    if (!l?.budget_key) return
+    const amt = Number(l.amount || 0)
+    if (amt > 0) {
+      draftByKey[l.budget_key] = (draftByKey[l.budget_key] || 0) + amt
+    }
+  })
+
+  if (Object.keys(draftByKey).length === 0) return base
+
+  const allByKey = {}
+  let tBud = 0
+  let tReal = 0
+  const rows = (base.rows || []).map((r) => {
+    const draftAmt = Number(draftByKey[r.key] || 0)
+    const budget = Number(r.budget || 0)
+    const realization = Number(r.realization || 0) + draftAmt
+    const sisa_budget = budget - realization
+    const updated = {
+      ...r,
+      draft_amount: draftAmt,
+      realization,
+      sisa_budget,
+      status: sisa_budget < 0 ? 'Over Budget' : 'On Budget'
+    }
+    allByKey[r.key] = updated
+    tBud += budget
+    tReal += realization
+    return updated
+  })
+
+  Object.keys(base.allByKey || {}).forEach((k) => {
+    if (!allByKey[k]) {
+      const r = base.allByKey[k]
+      const draftAmt = Number(draftByKey[k] || 0)
+      const budget = Number(r.budget || 0)
+      const realization = Number(r.realization || 0) + draftAmt
+      const sisa_budget = budget - realization
+      allByKey[k] = {
+        ...r,
+        draft_amount: draftAmt,
+        realization,
+        sisa_budget,
+        status: sisa_budget < 0 ? 'Over Budget' : 'On Budget'
+      }
+    }
+  })
+
+  const tSisa = tBud - tReal
+  return {
+    ...base,
+    rows,
+    allByKey,
+    totals: {
+      budget: tBud,
+      realization: tReal,
+      sisa_budget: tSisa,
+      status: tSisa < 0 ? 'Over Budget' : 'On Budget'
+    }
+  }
+}
+
+const liveOverallData = computed(() =>
+  applyDraftToBudgetData(displayedOverallData.value)
+)
+
+const livePicViewData = computed(() =>
+  applyDraftToBudgetData(buildBudgetComparisonRowsForLine(paymentFormLines.value[0] || null, true))
 )
 
 const componentSelectOptions = computed(() => {
-  const data = displayedOverallData.value
+  const data = buildBudgetComparisonRowsForLine(paymentFormLines.value[0] || null, true)
   return (claimable.value?.bulky_claims || []).map((row) => {
     const comp = data.allByKey[row.key]
     const b = comp ? comp.budget : Number(row.base_budget || 0)
@@ -1135,7 +1230,7 @@ const effectiveTotalAmount = computed(() =>
 const activeSummaryRow = computed(() => {
   const primary = paymentFormLines.value[0]
   if (!primary?.budget_key) return null
-  return displayedOverallData.value.allByKey[primary.budget_key] || null
+  return livePicViewData.value.allByKey[primary.budget_key] || null
 })
 
 function isLineDuplicate(line) {
@@ -1145,16 +1240,24 @@ function isLineDuplicate(line) {
   const compRow = (claimable.value?.bulky_claims || []).find(c => c.key === line.budget_key)
   const compLabel = (compRow?.label_en || compRow?.label_id || line.budget_key || '').toLowerCase()
 
+  const matchesCheckKey = (accVal) => {
+    const suffix = `${compLabel}${accVal}`.toLowerCase()
+    if (!clsCode) {
+      return keys.some(ex => String(ex).toLowerCase().endsWith(suffix))
+    }
+    const full = `${clsCode}${suffix}`.toLowerCase()
+    return keys.some(ex => String(ex).toLowerCase() === full)
+  }
+
   if (line.payee_type === 'PARTICIPANT' && line.split_mode && line.selected_participants.length > 0) {
     return line.selected_participants.some((sp) => {
-      const k = `${clsCode}${compLabel}${sp.nik_or_acc_no || sp.nik || ''}`.toLowerCase()
-      return keys.some(ex => String(ex).toLowerCase() === k)
+      const acc = sp.nik_or_acc_no || sp.nik || ''
+      return acc ? matchesCheckKey(acc) : false
     })
   }
-  const acc = (line.account_number || line.participant_nik || '').toLowerCase()
+  const acc = line.account_number || line.participant_nik || ''
   if (!acc) return false
-  const checkKey = `${clsCode}${compLabel}${acc}`
-  return keys.some(ex => String(ex).toLowerCase() === checkKey)
+  return matchesCheckKey(acc)
 }
 
 function validatePaymentFormBeforeSave() {
@@ -1684,21 +1787,29 @@ async function submitForm(isSubmit = false) {
               <!-- Payee Type Toggle: Vendor vs Participants -->
               <div>
                 <label class="block font-bold text-gray-700 mb-1.5">{{ $l('Payee Type (Who receives payment?)', 'Tujuan Pembayaran (Vendor / Peserta)') }}</label>
-                <div class="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-xl">
+                <div class="grid grid-cols-2 gap-2 p-1 bg-gray-100 rounded-xl" :class="{ 'opacity-60': !selectedProgramId }">
                   <button
                     type="button"
+                    :disabled="!selectedProgramId"
                     @click="onPayeeTypePicked(line, 'VENDOR')"
-                    class="py-2 px-3 rounded-lg font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
-                    :class="line.payee_type === 'VENDOR' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:text-gray-900'"
+                    class="py-2 px-3 rounded-lg font-bold transition flex items-center justify-center gap-1.5"
+                    :class="[
+                      !selectedProgramId ? 'cursor-not-allowed' : 'cursor-pointer',
+                      line.payee_type === 'VENDOR' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:text-gray-900'
+                    ]"
                   >
                     <Building2 class="w-3.5 h-3.5" />
                     <span>{{ $l('Vendor / External', 'Vendor / Eksternal') }}</span>
                   </button>
                   <button
                     type="button"
+                    :disabled="!selectedProgramId"
                     @click="onPayeeTypePicked(line, 'PARTICIPANT')"
-                    class="py-2 px-3 rounded-lg font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
-                    :class="line.payee_type === 'PARTICIPANT' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:text-gray-900'"
+                    class="py-2 px-3 rounded-lg font-bold transition flex items-center justify-center gap-1.5"
+                    :class="[
+                      !selectedProgramId ? 'cursor-not-allowed' : 'cursor-pointer',
+                      line.payee_type === 'PARTICIPANT' ? 'bg-[#0067AC] text-white shadow-2xs' : 'text-gray-600 hover:text-gray-900'
+                    ]"
                   >
                     <Users class="w-3.5 h-3.5" />
                     <span>{{ $l('Participants / Employees', 'Peserta / Karyawan') }}</span>
@@ -1787,7 +1898,11 @@ async function submitForm(isSubmit = false) {
 
               <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3 items-center">
                 <div class="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-amber-900 text-[11px] font-semibold">
-                  {{ $l('Choose Payee Type above (Vendor / External or Participants / Employees) to pick recipient.', 'Pilih Tujuan Pembayaran di atas (Vendor / Eksternal atau Peserta / Karyawan).') }}
+                  {{
+                    !selectedProgramId
+                      ? $l('Select a Training Program above first, then choose Payee Type.', 'Pilih Program Pelatihan di atas terlebih dahulu, lalu pilih Tujuan Pembayaran.')
+                      : $l('Choose Payee Type above (Vendor / External or Participants / Employees) to pick recipient.', 'Pilih Tujuan Pembayaran di atas (Vendor / Eksternal atau Peserta / Karyawan).')
+                  }}
                 </div>
                 <div>
                   <label class="block font-bold text-gray-700 mb-1">{{ $l('Payment Component (Auto-fill Amount)', 'Komponen Pembayaran (Auto-fill Nominal)') }} *</label>
@@ -1795,6 +1910,7 @@ async function submitForm(isSubmit = false) {
                     :model-value="line.budget_key"
                     @update:model-value="onComponentPicked(line, $event)"
                     :options="componentSelectOptions"
+                    :disabled="!selectedProgramId || !line.payee_type"
                     :placeholder="$l('-- Select Component --', '-- Pilih Komponen --')"
                     input-class="bg-[#f4f6f5] rounded-xl px-3 py-2 border-transparent font-semibold"
                   />
@@ -1802,14 +1918,15 @@ async function submitForm(isSubmit = false) {
               </div>
 
               <!-- Amount + Optional Tax Checklist (DPP, PPN, PPh, Transfer Amount) -->
-              <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-200 space-y-3">
+              <div class="p-3.5 rounded-2xl bg-[#F8FAFC] border border-gray-200 space-y-3" :class="{ 'opacity-60': !selectedProgramId || !line.payee_type }">
                 <div class="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-gray-200/70">
-                  <label class="inline-flex items-center gap-2 font-bold text-gray-800 cursor-pointer select-none">
+                  <label class="inline-flex items-center gap-2 font-bold text-gray-800 select-none" :class="(!selectedProgramId || !line.payee_type) ? 'cursor-not-allowed' : 'cursor-pointer'">
                     <input
                       type="checkbox"
+                      :disabled="!selectedProgramId || !line.payee_type"
                       :checked="line.include_tax"
                       @change="onToggleIncludeTax(line, $event.target.checked)"
-                      class="w-4 h-4 rounded text-[#0067AC] border-gray-300"
+                      class="w-4 h-4 rounded text-[#0067AC] border-gray-300 disabled:cursor-not-allowed"
                     />
                     <span>{{ $l('Include Tax Calculation? (DPP, PPN, PPh)', 'Include Pajak? (DPP, PPN, PPh)') }}</span>
                   </label>
@@ -1823,8 +1940,9 @@ async function submitForm(isSubmit = false) {
                     <label class="block text-[10px] font-bold uppercase text-gray-600 mb-1">{{ $l('Amount (Rp)', 'Nominal Amount') }} *</label>
                     <AppNumberInput
                       :model-value="line.amount"
+                      :disabled="!selectedProgramId || !line.payee_type"
                       @update:model-value="onFormAmountInput(line, $event)"
-                      class="w-full bg-white rounded-xl px-3 py-2 border border-gray-300 font-mono font-extrabold text-gray-900"
+                      input-class="font-extrabold text-gray-900"
                       placeholder="0"
                     />
                   </div>
@@ -1833,32 +1951,32 @@ async function submitForm(isSubmit = false) {
                       <label class="block text-[10px] font-bold uppercase text-gray-600 mb-1">{{ $l('DPP (Base)', 'DPP (Harga Dasar)') }}</label>
                       <AppNumberInput
                         :model-value="line.dpp_amount"
+                        :disabled="!selectedProgramId || !line.payee_type"
                         @update:model-value="onFormDppInput(line, $event)"
-                        class="w-full bg-white rounded-xl px-3 py-2 border border-gray-300 font-mono font-bold"
                         placeholder="0"
                       />
                     </div>
                     <div>
                       <div class="flex items-center justify-between mb-1">
                         <label class="text-[10px] font-bold uppercase text-gray-600">PPN (+)</label>
-                        <button type="button" @click="line.ppn_amount = Math.round(Number(line.dpp_amount || 0) * 0.11); recalcLineTax(line)" class="text-[9px] font-bold text-[#0067AC] hover:underline cursor-pointer">11%</button>
+                        <button type="button" :disabled="!selectedProgramId || !line.payee_type" @click="line.ppn_amount = Math.round(Number(line.dpp_amount || 0) * 0.11); recalcLineTax(line)" class="text-[9px] font-bold text-[#0067AC] hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">11%</button>
                       </div>
                       <AppNumberInput
                         :model-value="line.ppn_amount"
+                        :disabled="!selectedProgramId || !line.payee_type"
                         @update:model-value="line.ppn_amount = Number($event || 0); recalcLineTax(line)"
-                        class="w-full bg-white rounded-xl px-3 py-2 border border-gray-300 font-mono font-bold"
                         placeholder="0"
                       />
                     </div>
                     <div>
                       <div class="flex items-center justify-between mb-1">
                         <label class="text-[10px] font-bold uppercase text-gray-600">PPh (-)</label>
-                        <button type="button" @click="line.pph_amount = Math.round(Number(line.dpp_amount || 0) * 0.02); recalcLineTax(line)" class="text-[9px] font-bold text-[#0067AC] hover:underline cursor-pointer">2%</button>
+                        <button type="button" :disabled="!selectedProgramId || !line.payee_type" @click="line.pph_amount = Math.round(Number(line.dpp_amount || 0) * 0.02); recalcLineTax(line)" class="text-[9px] font-bold text-[#0067AC] hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed">2%</button>
                       </div>
                       <AppNumberInput
                         :model-value="line.pph_amount"
+                        :disabled="!selectedProgramId || !line.payee_type"
                         @update:model-value="line.pph_amount = Number($event || 0); recalcLineTax(line)"
-                        class="w-full bg-white rounded-xl px-3 py-2 border border-gray-300 font-mono font-bold"
                         placeholder="0"
                       />
                     </div>
@@ -1873,22 +1991,22 @@ async function submitForm(isSubmit = false) {
               </div>
 
               <!-- Account Number, Account Name, Bank Name, Invoice Number (Single / Vendor) -->
-              <div v-if="!(line.payee_type === 'PARTICIPANT' && line.split_mode)" class="grid grid-cols-1 md:grid-cols-4 gap-2.5">
+              <div v-if="!(line.payee_type === 'PARTICIPANT' && line.split_mode)" class="grid grid-cols-1 md:grid-cols-4 gap-2.5" :class="{ 'opacity-60': !selectedProgramId || !line.payee_type }">
                 <div>
                   <label class="block font-bold text-gray-700 mb-1">{{ $l('Bank Name', 'Nama Bank') }}</label>
-                  <input v-model="line.bank_name" type="text" placeholder="Bank Mandiri / BWS" class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:bg-white focus:border-[#0067AC] focus:outline-none" />
+                  <input v-model="line.bank_name" :disabled="!selectedProgramId || !line.payee_type" type="text" placeholder="Bank Mandiri / BWS" class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:bg-white focus:border-[#0067AC] focus:outline-none disabled:bg-gray-100 disabled:cursor-not-allowed" />
                 </div>
                 <div>
                   <label class="block font-bold text-gray-700 mb-1">{{ $l('Account Number / NIK', 'No. Rekening / NIK') }}</label>
-                  <input v-model="line.account_number" type="text" placeholder="465435434" class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 font-mono focus:bg-white focus:border-[#0067AC] focus:outline-none" />
+                  <input v-model="line.account_number" :disabled="!selectedProgramId || !line.payee_type" type="text" placeholder="465435434" class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 font-mono focus:bg-white focus:border-[#0067AC] focus:outline-none disabled:bg-gray-100 disabled:cursor-not-allowed" />
                 </div>
                 <div>
                   <label class="block font-bold text-gray-700 mb-1">{{ $l('Account Name', 'Nama Rekening') }}</label>
-                  <input v-model="line.account_name" type="text" placeholder="Nama Rekening" class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:bg-white focus:border-[#0067AC] focus:outline-none" />
+                  <input v-model="line.account_name" :disabled="!selectedProgramId || !line.payee_type" type="text" placeholder="Nama Rekening" class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:bg-white focus:border-[#0067AC] focus:outline-none disabled:bg-gray-100 disabled:cursor-not-allowed" />
                 </div>
                 <div>
                   <label class="block font-bold text-gray-700 mb-1">{{ $l('Invoice Number', 'Nomor Invoice') }}</label>
-                  <input v-model="line.invoice_number" type="text" placeholder="INV/2026/001" class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 font-mono focus:bg-white focus:border-[#0067AC] focus:outline-none" />
+                  <input v-model="line.invoice_number" :disabled="!selectedProgramId || !line.payee_type" type="text" placeholder="INV/2026/001" class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 font-mono focus:bg-white focus:border-[#0067AC] focus:outline-none disabled:bg-gray-100 disabled:cursor-not-allowed" />
                 </div>
               </div>
 
@@ -1904,11 +2022,20 @@ async function submitForm(isSubmit = false) {
                       {{ line.selected_participants.length }} {{ $l('checked', 'dipilih') }}
                     </span>
                   </div>
-                  <div class="flex items-center gap-2">
+                  <div class="flex items-center gap-2 flex-wrap">
                     <label class="inline-flex items-center gap-1 text-[11px] font-bold text-gray-700 cursor-pointer">
                       <input type="checkbox" v-model="line.split_equal" @change="line.split_equal && distributeEqually(line)" class="rounded text-[#0067AC]" />
                       <span>{{ $l('Split Equally', 'Bagi Rata') }}</span>
                     </label>
+                    <button
+                      type="button"
+                      :disabled="!line.budget_key || line.selected_participants.length === 0"
+                      @click="fillSplitByRemainingBudget(line)"
+                      class="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 font-bold text-[10px] transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                      :title="$l('Auto-fill each participant with their remaining budget for this component', 'Isi otomatis nominal tiap peserta sesuai sisa pagu masing-masing')"
+                    >
+                      {{ $l('Fill by Quota', 'Isi Sesuai Pagu') }}
+                    </button>
                     <button
                       type="button"
                       @click="selectAllClassParticipantsForSplit(line)"
@@ -1954,6 +2081,7 @@ async function submitForm(isSubmit = false) {
                       <th class="px-3 py-2 text-left">{{ $l('Name', 'Nama Peserta') }}</th>
                       <th class="px-3 py-2 text-left">NIK / No. Rekening</th>
                       <th class="px-3 py-2 text-left">{{ $l('Acc Name', 'Nama Rekening') }}</th>
+                      <th class="px-3 py-2 text-right whitespace-nowrap">{{ $l('Remaining Quota', 'Sisa Pagu') }}</th>
                       <th class="px-3 py-2 text-right w-40">{{ $l('Amount (Rp)', 'Nominal (Rp)') }}</th>
                     </tr>
                   </thead>
@@ -1966,21 +2094,29 @@ async function submitForm(isSubmit = false) {
                       <td class="px-3 py-2">
                         <input v-model="sp.acc_name" type="text" class="w-full bg-gray-50 rounded px-2 py-1 border border-gray-200 text-[11px]" />
                       </td>
+                      <td class="px-3 py-2 text-right font-mono font-bold whitespace-nowrap" :class="!line.budget_key ? 'text-gray-400' : getSplitParticipantBudgetInfo(line, sp).remaining < 0 ? 'text-rose-600' : 'text-emerald-700'">
+                        {{ line.budget_key ? formatVarianceRupiah(getSplitParticipantBudgetInfo(line, sp).remaining) : '-' }}
+                      </td>
                       <td class="px-3 py-2">
                         <AppNumberInput
                           :model-value="sp.amount"
+                          size="sm"
+                          align="right"
                           @update:model-value="sp.amount = Number($event || 0); line.split_equal = false; syncAmountFromSplitRows(line)"
-                          class="w-full bg-white rounded px-2 py-1 border border-gray-300 font-mono font-bold text-right"
+                          :input-class="getSplitParticipantBudgetInfo(line, sp).over ? '!bg-rose-50/50 !border-rose-400 !text-rose-700' : ''"
                         />
+                        <span v-if="getSplitParticipantBudgetInfo(line, sp).over" class="block text-[9px] font-bold text-rose-600 text-right mt-0.5">
+                          {{ $l('Exceeds quota', 'Melebihi pagu') }}
+                        </span>
                       </td>
                     </tr>
                     <tr v-if="line.selected_participants.length === 0">
-                      <td colspan="4" class="px-3 py-4 text-center text-gray-400">{{ $l('Click participant badges above to include in split table.', 'Klik badge peserta di atas untuk memasukkan ke tabel split.') }}</td>
+                      <td colspan="5" class="px-3 py-4 text-center text-gray-400">{{ $l('Click participant badges above to include in split table.', 'Klik badge peserta di atas untuk memasukkan ke tabel split.') }}</td>
                     </tr>
                   </tbody>
                   <tfoot v-if="line.selected_participants.length > 0" class="bg-gray-100 font-extrabold text-gray-900">
                     <tr>
-                      <td colspan="3" class="px-3 py-2 text-right">Total Split</td>
+                      <td colspan="4" class="px-3 py-2 text-right">Total Split</td>
                       <td class="px-3 py-2 text-right font-mono text-[#0067AC]">{{ formatRupiah(line.amount) }}</td>
                     </tr>
                   </tfoot>
@@ -1988,17 +2124,17 @@ async function submitForm(isSubmit = false) {
               </div>
 
               <!-- Remarks & Proof Document Upload -->
-              <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+              <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end" :class="{ 'opacity-60': !selectedProgramId || !line.payee_type }">
                 <div class="md:col-span-3">
                   <label class="block font-bold text-gray-700 mb-1">{{ $l('Term Label', 'Termin / Tahap') }}</label>
-                  <input v-model="line.term_label" type="text" list="payment-term-presets" class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:bg-white focus:border-[#0067AC] focus:outline-none" />
+                  <input v-model="line.term_label" :disabled="!selectedProgramId || !line.payee_type" type="text" list="payment-term-presets" class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:bg-white focus:border-[#0067AC] focus:outline-none disabled:bg-gray-100 disabled:cursor-not-allowed" />
                   <datalist id="payment-term-presets">
                     <option v-for="tp in termLabelPresets" :key="tp" :value="tp" />
                   </datalist>
                 </div>
                 <div class="md:col-span-5">
                   <label class="block font-bold text-gray-700 mb-1">{{ $l('Remarks / Notes *', 'Keterangan / Remarks *') }}</label>
-                  <input v-model="line.notes" type="text" :placeholder="$l('e.g. DP 50% hotel / Uang saku batch 1...', 'Contoh: DP hotel / Reimburse uang saku...')" class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:bg-white focus:border-[#0067AC] focus:outline-none" />
+                  <input v-model="line.notes" :disabled="!selectedProgramId || !line.payee_type" type="text" :placeholder="$l('e.g. DP 50% hotel / Uang saku batch 1...', 'Contoh: DP hotel / Reimburse uang saku...')" class="w-full bg-[#f4f6f5] rounded-xl px-3 py-2 border border-gray-200 focus:bg-white focus:border-[#0067AC] focus:outline-none disabled:bg-gray-100 disabled:cursor-not-allowed" />
                 </div>
                 <div class="md:col-span-4">
                   <label class="block font-bold text-gray-700 mb-1">{{ $l('Proof Document (Browse) *', 'Dokumen Bukti (Browse) *') }}</label>
@@ -2007,9 +2143,12 @@ async function submitForm(isSubmit = false) {
                     <span class="truncate text-[11px] font-semibold flex-1" :class="line.file_name || line.existing_file_name ? 'text-gray-900' : 'text-gray-400'">
                       {{ line.file_name || line.existing_file_name || $l('Browse file...', 'Pilih bukti...') }}
                     </span>
-                    <label class="px-2 py-1 rounded-lg bg-blue-100 hover:bg-blue-200 text-[#0067AC] font-bold text-[10px] cursor-pointer shrink-0">
+                    <label
+                      class="px-2 py-1 rounded-lg bg-blue-100 text-[#0067AC] font-bold text-[10px] shrink-0"
+                      :class="(!selectedProgramId || !line.payee_type) ? 'opacity-60 cursor-not-allowed pointer-events-none' : 'hover:bg-blue-200 cursor-pointer'"
+                    >
                       <span>Browse</span>
-                      <input type="file" accept=".pdf,.jpg,.jpeg,.png" class="hidden" @change="onFormLineFileSelected($event, line)" />
+                      <input type="file" :disabled="!selectedProgramId || !line.payee_type" accept=".pdf,.jpg,.jpeg,.png" class="hidden" @change="onFormLineFileSelected($event, line)" />
                     </label>
                   </div>
                 </div>
@@ -2019,8 +2158,10 @@ async function submitForm(isSubmit = false) {
 
           <button
             type="button"
+            :disabled="!selectedProgramId"
             @click="addPaymentFormLine"
-            class="w-full py-3 rounded-2xl border-2 border-dashed border-gray-300 hover:border-[#0067AC] text-xs font-extrabold text-[#0067AC] hover:bg-blue-50/40 transition flex items-center justify-center gap-1.5 cursor-pointer"
+            class="w-full py-3 rounded-2xl border-2 border-dashed border-gray-300 text-xs font-extrabold text-[#0067AC] transition flex items-center justify-center gap-1.5"
+            :class="!selectedProgramId ? 'opacity-50 cursor-not-allowed' : 'hover:border-[#0067AC] hover:bg-blue-50/40 cursor-pointer'"
           >
             <Plus class="w-4 h-4" />
             <span>{{ $l('[+] Add Another Payment Component Row', '[+] Tambah Baris Komponen Pembayaran Lainnya') }}</span>
@@ -2031,9 +2172,14 @@ async function submitForm(isSubmit = false) {
         <div class="xl:col-span-5 space-y-5">
           <!-- PIC View Box -->
           <div class="bg-white rounded-3xl p-5 border border-gray-200 shadow-2xs space-y-3">
-            <div class="flex items-center justify-between border-b border-gray-100 pb-2.5">
-              <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855]">{{ $l('PIC View & Budget Control', 'PIC View & Kontrol Budget') }}</h4>
-              <span v-if="selectedFormClassObj" class="font-mono text-[11px] font-bold text-[#0067AC]">{{ selectedFormClassObj.class_code }}</span>
+            <div class="flex items-center justify-between gap-2 border-b border-gray-100 pb-2.5">
+              <div class="flex items-center gap-2 min-w-0">
+                <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] shrink-0">{{ $l('PIC View & Budget Control', 'PIC View & Kontrol Budget') }}</h4>
+                <span v-if="activeSummaryRow" class="px-2 py-0.5 rounded-full bg-blue-50 text-[#0067AC] text-[10px] font-bold border border-blue-200 truncate">
+                  {{ livePicViewData.badge }}
+                </span>
+              </div>
+              <span v-if="selectedFormClassObj" class="font-mono text-[11px] font-bold text-[#0067AC] shrink-0">{{ selectedFormClassObj.class_code }}</span>
             </div>
             <div v-if="activeSummaryRow" class="grid grid-cols-3 gap-2 text-xs">
               <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-200">
@@ -2060,53 +2206,58 @@ async function submitForm(isSubmit = false) {
               <div>
                 <h4 class="text-xs font-extrabold text-[#002855]">{{ $l('Overall Program Budget vs Realization', 'Overall Budget vs Realisasi Program') }}</h4>
                 <span class="inline-block mt-0.5 px-2 py-0.5 rounded-full bg-blue-50 text-[#0067AC] text-[10px] font-bold border border-blue-200">
-                  {{ displayedOverallData.badge }}
+                  {{ liveOverallData.badge }}
                 </span>
               </div>
-              <span class="text-[10px] font-bold text-gray-500">{{ displayedOverallData.rows.length }} {{ $l('Items', 'Item') }}</span>
+              <span class="text-[10px] font-bold text-gray-500">{{ liveOverallData.rows.length }} {{ $l('Items', 'Item') }}</span>
             </div>
             <div class="overflow-x-auto">
               <table class="w-full text-[11px]">
                 <thead class="bg-[#002855] text-white">
                   <tr>
-                    <th class="px-3 py-2 text-left">Item</th>
-                    <th class="px-3 py-2 text-right">Budget</th>
-                    <th class="px-3 py-2 text-right">Realization</th>
-                    <th class="px-3 py-2 text-right">Sisa Budget</th>
-                    <th class="px-3 py-2 text-center">Status</th>
+                    <th class="px-3 py-2 text-left whitespace-nowrap">Item</th>
+                    <th class="px-3 py-2 text-right whitespace-nowrap">Budget</th>
+                    <th class="px-3 py-2 text-right whitespace-nowrap">Realization</th>
+                    <th class="px-3 py-2 text-right whitespace-nowrap">Sisa Budget</th>
+                    <th class="px-3 py-2 text-center whitespace-nowrap">Status</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100">
-                  <tr v-for="ov in displayedOverallData.rows" :key="ov.key" class="hover:bg-blue-50/30">
+                  <tr v-for="ov in liveOverallData.rows" :key="ov.key" class="hover:bg-blue-50/30">
                     <td class="px-3 py-2 font-bold text-gray-800">{{ locale === 'en' ? ov.label_en : ov.label_id }}</td>
-                    <td class="px-3 py-2 text-right font-mono">{{ formatRupiah(ov.budget) }}</td>
-                    <td class="px-3 py-2 text-right font-mono text-[#0067AC]">{{ formatRupiah(ov.realization) }}</td>
-                    <td class="px-3 py-2 text-right font-mono font-bold" :class="Number(ov.sisa_budget) < 0 ? 'text-rose-600' : 'text-emerald-700'">
+                    <td class="px-3 py-2 text-right font-mono whitespace-nowrap">{{ formatRupiah(ov.budget) }}</td>
+                    <td class="px-3 py-2 text-right font-mono text-[#0067AC] whitespace-nowrap">{{ formatRupiah(ov.realization) }}</td>
+                    <td class="px-3 py-2 text-right font-mono font-bold whitespace-nowrap" :class="Number(ov.sisa_budget) < 0 ? 'text-rose-600' : 'text-emerald-700'">
                       {{ formatVarianceRupiah(ov.sisa_budget) }}
                     </td>
-                    <td class="px-3 py-2 text-center">
+                    <td class="px-3 py-2 text-center whitespace-nowrap">
                       <span
-                        class="px-2 py-0.5 rounded-full text-[10px] font-extrabold"
+                        class="inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold whitespace-nowrap"
                         :class="ov.status === 'Over Budget' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'"
                       >
                         {{ ov.status }}
                       </span>
                     </td>
                   </tr>
-                  <tr v-if="!displayedOverallData.rows.length">
+                  <tr v-if="!liveOverallData.rows.length">
                     <td colspan="5" class="px-3 py-4 text-center text-gray-400">{{ $l('No budget items configured yet.', 'Belum ada item budget.') }}</td>
                   </tr>
                 </tbody>
                 <tfoot v-if="claimable" class="bg-gray-100 font-extrabold text-gray-900 border-t border-gray-300">
                   <tr>
-                    <td class="px-3 py-2">Total</td>
-                    <td class="px-3 py-2 text-right font-mono">{{ formatRupiah(displayedOverallData.totals.budget) }}</td>
-                    <td class="px-3 py-2 text-right font-mono text-[#0067AC]">{{ formatRupiah(displayedOverallData.totals.realization) }}</td>
-                    <td class="px-3 py-2 text-right font-mono" :class="Number(displayedOverallData.totals.sisa_budget) < 0 ? 'text-rose-600' : 'text-emerald-700'">
-                      {{ formatVarianceRupiah(displayedOverallData.totals.sisa_budget) }}
+                    <td class="px-3 py-2 whitespace-nowrap">Total</td>
+                    <td class="px-3 py-2 text-right font-mono whitespace-nowrap">{{ formatRupiah(liveOverallData.totals.budget) }}</td>
+                    <td class="px-3 py-2 text-right font-mono text-[#0067AC] whitespace-nowrap">{{ formatRupiah(liveOverallData.totals.realization) }}</td>
+                    <td class="px-3 py-2 text-right font-mono whitespace-nowrap" :class="Number(liveOverallData.totals.sisa_budget) < 0 ? 'text-rose-600' : 'text-emerald-700'">
+                      {{ formatVarianceRupiah(liveOverallData.totals.sisa_budget) }}
                     </td>
-                    <td class="px-3 py-2 text-center">
-                      <span class="text-[10px]">{{ displayedOverallData.totals.status }}</span>
+                    <td class="px-3 py-2 text-center whitespace-nowrap">
+                      <span
+                        class="inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold whitespace-nowrap"
+                        :class="liveOverallData.totals.status === 'Over Budget' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'"
+                      >
+                        {{ liveOverallData.totals.status }}
+                      </span>
                     </td>
                   </tr>
                 </tfoot>
