@@ -76,6 +76,7 @@ const isAdminAll = ref(true)
 const picScoped = ref(false)
 const showAllMasterVendors = ref(false)
 const paymentFormLines = ref([])
+const activeFormLineIndex = ref(0)
 
 function createEmptyPaymentFormLine(defaultBudgetKey = null) {
   return {
@@ -110,14 +111,19 @@ function createEmptyPaymentFormLine(defaultBudgetKey = null) {
 
 function addPaymentFormLine() {
   paymentFormLines.value.push(createEmptyPaymentFormLine(null))
+  activeFormLineIndex.value = paymentFormLines.value.length - 1
 }
 
 function removePaymentFormLine(idx) {
   if (paymentFormLines.value.length <= 1) {
     paymentFormLines.value = [createEmptyPaymentFormLine(null)]
+    activeFormLineIndex.value = 0
     return
   }
   paymentFormLines.value.splice(idx, 1)
+  if (activeFormLineIndex.value >= paymentFormLines.value.length) {
+    activeFormLineIndex.value = paymentFormLines.value.length - 1
+  }
 }
 
 function applyAutoAmount(line, suggestedAmount) {
@@ -1129,8 +1135,12 @@ function computeLineBudgetRow(line) {
   return data.allByKey[line.budget_key] || null
 }
 
+const activeFormLine = computed(() =>
+  paymentFormLines.value[activeFormLineIndex.value] || paymentFormLines.value[0] || null
+)
+
 const displayedOverallData = computed(() =>
-  buildBudgetComparisonRowsForLine(paymentFormLines.value[0] || null, false)
+  buildBudgetComparisonRowsForLine(activeFormLine.value, false)
 )
 
 function applyDraftToBudgetData(base) {
@@ -1202,11 +1212,17 @@ const liveOverallData = computed(() =>
 )
 
 const livePicViewData = computed(() =>
-  applyDraftToBudgetData(buildBudgetComparisonRowsForLine(paymentFormLines.value[0] || null, true))
+  applyDraftToBudgetData(buildBudgetComparisonRowsForLine(activeFormLine.value, true))
 )
 
+function getLineInlineBudgetSummary(line) {
+  if (!line?.budget_key) return null
+  const scoped = applyDraftToBudgetData(buildBudgetComparisonRowsForLine(line, true))
+  return scoped.allByKey[line.budget_key] || null
+}
+
 const componentSelectOptions = computed(() => {
-  const data = buildBudgetComparisonRowsForLine(paymentFormLines.value[0] || null, true)
+  const data = buildBudgetComparisonRowsForLine(activeFormLine.value, true)
   return (claimable.value?.bulky_claims || []).map((row) => {
     const comp = data.allByKey[row.key]
     const b = comp ? comp.budget : Number(row.base_budget || 0)
@@ -1228,7 +1244,7 @@ const effectiveTotalAmount = computed(() =>
 )
 
 const activeSummaryRow = computed(() => {
-  const primary = paymentFormLines.value[0]
+  const primary = activeFormLine.value
   if (!primary?.budget_key) return null
   return livePicViewData.value.allByKey[primary.budget_key] || null
 })
@@ -1752,21 +1768,33 @@ async function submitForm(isSubmit = false) {
           <div
             v-for="(line, lIdx) in paymentFormLines"
             :key="line.id"
-            class="bg-white rounded-3xl border border-gray-200 shadow-2xs overflow-hidden"
+            @focusin="activeFormLineIndex = lIdx"
+            @click="activeFormLineIndex = lIdx"
+            class="bg-white rounded-3xl border shadow-2xs overflow-hidden transition"
+            :class="paymentFormLines.length > 1 && activeFormLineIndex === lIdx ? 'border-[#0067AC]/60 ring-2 ring-[#0067AC]/15' : 'border-gray-200'"
           >
-            <div class="px-5 py-3.5 bg-[#002855] text-white flex items-center justify-between gap-2">
+            <div class="px-5 py-3.5 bg-[#002855] text-white flex flex-wrap items-center justify-between gap-2">
               <div class="flex items-center gap-2 text-xs font-extrabold">
                 <Receipt class="w-4 h-4 text-sky-300" />
                 <span>{{ $l(`Payment Entry #${lIdx + 1}`, `Form Pembayaran #${lIdx + 1}`) }}</span>
               </div>
-              <button
-                v-if="paymentFormLines.length > 1"
-                type="button"
-                @click="removePaymentFormLine(lIdx)"
-                class="p-1 rounded-lg hover:bg-white/15 text-white/80 hover:text-white cursor-pointer"
-              >
-                <Trash2 class="w-4 h-4" />
-              </button>
+              <div class="flex items-center gap-2">
+                <span
+                  v-if="getLineInlineBudgetSummary(line)"
+                  class="px-2.5 py-0.5 rounded-full text-[10px] font-bold whitespace-nowrap"
+                  :class="Number(getLineInlineBudgetSummary(line).sisa_budget) < 0 ? 'bg-rose-500/20 text-rose-100 border border-rose-300/40' : 'bg-white/15 text-sky-100 border border-white/20'"
+                >
+                  {{ $l('Quota:', 'Pagu:') }} {{ formatRupiah(getLineInlineBudgetSummary(line).budget) }} • {{ $l('Bal:', 'Sisa:') }} {{ formatVarianceRupiah(getLineInlineBudgetSummary(line).sisa_budget) }}
+                </span>
+                <button
+                  v-if="paymentFormLines.length > 1"
+                  type="button"
+                  @click.stop="removePaymentFormLine(lIdx)"
+                  class="p-1 rounded-lg hover:bg-white/15 text-white/80 hover:text-white cursor-pointer"
+                >
+                  <Trash2 class="w-4 h-4" />
+                </button>
+              </div>
             </div>
 
             <div class="p-5 space-y-4 text-xs">
@@ -2169,39 +2197,43 @@ async function submitForm(isSubmit = false) {
         </div>
 
         <!-- RIGHT COLUMN (5 cols): PIC VIEW + OVERALL BUDGET TABLE + PAYMENT HISTORY (Lampiran 7 & 9) -->
-        <div class="xl:col-span-5 space-y-5">
-          <!-- PIC View Box -->
-          <div class="bg-white rounded-3xl p-5 border border-gray-200 shadow-2xs space-y-3">
-            <div class="flex items-center justify-between gap-2 border-b border-gray-100 pb-2.5">
-              <div class="flex items-center gap-2 min-w-0">
-                <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] shrink-0">{{ $l('PIC View & Budget Control', 'PIC View & Kontrol Budget') }}</h4>
-                <span v-if="activeSummaryRow" class="px-2 py-0.5 rounded-full bg-blue-50 text-[#0067AC] text-[10px] font-bold border border-blue-200 truncate">
-                  {{ livePicViewData.badge }}
-                </span>
-              </div>
-              <span v-if="selectedFormClassObj" class="font-mono text-[11px] font-bold text-[#0067AC] shrink-0">{{ selectedFormClassObj.class_code }}</span>
-            </div>
-            <div v-if="activeSummaryRow" class="grid grid-cols-3 gap-2 text-xs">
-              <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-200">
-                <span class="text-[10px] font-bold text-gray-500 block">Max Budget</span>
-                <span class="font-mono font-extrabold text-gray-900">{{ formatRupiah(activeSummaryRow.budget ?? activeSummaryRow.base_budget) }}</span>
-              </div>
-              <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-200">
-                <span class="text-[10px] font-bold text-gray-500 block">Realisasi</span>
-                <span class="font-mono font-extrabold text-[#0067AC]">{{ formatRupiah(activeSummaryRow.realization ?? activeSummaryRow.total_claimed) }}</span>
-              </div>
-              <div class="p-2.5 rounded-xl border" :class="Number(activeSummaryRow.sisa_budget ?? activeSummaryRow.remaining ?? 0) < 0 ? 'bg-rose-50 border-rose-200' : 'bg-emerald-50 border-emerald-200'">
-                <span class="text-[10px] font-bold block" :class="Number(activeSummaryRow.sisa_budget ?? activeSummaryRow.remaining ?? 0) < 0 ? 'text-rose-700' : 'text-emerald-700'">Sisa Budget</span>
-                <span class="font-mono font-extrabold" :class="Number(activeSummaryRow.sisa_budget ?? activeSummaryRow.remaining ?? 0) < 0 ? 'text-rose-600' : 'text-emerald-700'">
-                  {{ formatVarianceRupiah(activeSummaryRow.sisa_budget ?? activeSummaryRow.remaining) }}
-                </span>
-              </div>
-            </div>
-            <p v-else class="text-xs text-gray-400">{{ $l('Select a program to view budget summary.', 'Pilih program untuk melihat pagu anggaran.') }}</p>
-          </div>
-
-          <!-- Overall Program/Class Budget vs Realization Table (Dynamic by Vendor vs Participant) -->
+        <div class="xl:col-span-5 space-y-5 xl:sticky xl:top-4 self-start">
+          <!-- Unified PIC View & Overall Program Budget Card -->
           <div class="bg-white rounded-3xl border border-gray-200 shadow-2xs overflow-hidden">
+            <!-- PIC View Section -->
+            <div class="p-5 space-y-3 border-b border-gray-200">
+              <div class="flex items-center justify-between gap-2 border-b border-gray-100 pb-2.5">
+                <div class="flex items-center gap-2 min-w-0">
+                  <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#002855] shrink-0">{{ $l('PIC View & Budget Control', 'PIC View & Kontrol Budget') }}</h4>
+                  <span v-if="paymentFormLines.length > 1" class="px-1.5 py-0.5 rounded bg-[#002855] text-white text-[10px] font-bold shrink-0">
+                    #{{ activeFormLineIndex + 1 }}
+                  </span>
+                  <span v-if="activeSummaryRow" class="px-2 py-0.5 rounded-full bg-blue-50 text-[#0067AC] text-[10px] font-bold border border-blue-200 truncate">
+                    {{ livePicViewData.badge }}
+                  </span>
+                </div>
+                <span v-if="selectedFormClassObj" class="font-mono text-[11px] font-bold text-[#0067AC] shrink-0">{{ selectedFormClassObj.class_code }}</span>
+              </div>
+              <div v-if="activeSummaryRow" class="grid grid-cols-3 gap-2 text-xs">
+                <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-200">
+                  <span class="text-[10px] font-bold text-gray-500 block">Max Budget</span>
+                  <span class="font-mono font-extrabold text-gray-900">{{ formatRupiah(activeSummaryRow.budget ?? activeSummaryRow.base_budget) }}</span>
+                </div>
+                <div class="p-2.5 rounded-xl bg-gray-50 border border-gray-200">
+                  <span class="text-[10px] font-bold text-gray-500 block">Realisasi</span>
+                  <span class="font-mono font-extrabold text-[#0067AC]">{{ formatRupiah(activeSummaryRow.realization ?? activeSummaryRow.total_claimed) }}</span>
+                </div>
+                <div class="p-2.5 rounded-xl border" :class="Number(activeSummaryRow.sisa_budget ?? activeSummaryRow.remaining ?? 0) < 0 ? 'bg-rose-50 border-rose-200' : 'bg-emerald-50 border-emerald-200'">
+                  <span class="text-[10px] font-bold block" :class="Number(activeSummaryRow.sisa_budget ?? activeSummaryRow.remaining ?? 0) < 0 ? 'text-rose-700' : 'text-emerald-700'">Sisa Budget</span>
+                  <span class="font-mono font-extrabold" :class="Number(activeSummaryRow.sisa_budget ?? activeSummaryRow.remaining ?? 0) < 0 ? 'text-rose-600' : 'text-emerald-700'">
+                    {{ formatVarianceRupiah(activeSummaryRow.sisa_budget ?? activeSummaryRow.remaining) }}
+                  </span>
+                </div>
+              </div>
+              <p v-else class="text-xs text-gray-400">{{ $l('Select a program to view budget summary.', 'Pilih program untuk melihat pagu anggaran.') }}</p>
+            </div>
+
+            <!-- Overall Program/Class Budget vs Realization Table (Dynamic by Vendor vs Participant) -->
             <div class="px-5 py-3 bg-[#F8FAFC] border-b border-gray-200 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h4 class="text-xs font-extrabold text-[#002855]">{{ $l('Overall Program Budget vs Realization', 'Overall Budget vs Realisasi Program') }}</h4>
@@ -2212,25 +2244,25 @@ async function submitForm(isSubmit = false) {
               <span class="text-[10px] font-bold text-gray-500">{{ liveOverallData.rows.length }} {{ $l('Items', 'Item') }}</span>
             </div>
             <div class="overflow-x-auto">
-              <table class="w-full text-[11px]">
+              <table class="w-full text-[10.5px]">
                 <thead class="bg-[#002855] text-white">
                   <tr>
-                    <th class="px-3 py-2 text-left whitespace-nowrap">Item</th>
-                    <th class="px-3 py-2 text-right whitespace-nowrap">Budget</th>
-                    <th class="px-3 py-2 text-right whitespace-nowrap">Realization</th>
-                    <th class="px-3 py-2 text-right whitespace-nowrap">Sisa Budget</th>
-                    <th class="px-3 py-2 text-center whitespace-nowrap">Status</th>
+                    <th class="px-2.5 py-2 text-left whitespace-nowrap">Item</th>
+                    <th class="px-2.5 py-2 text-right whitespace-nowrap">Budget</th>
+                    <th class="px-2.5 py-2 text-right whitespace-nowrap">Realization</th>
+                    <th class="px-2.5 py-2 text-right whitespace-nowrap">Sisa Budget</th>
+                    <th class="px-2.5 py-2 text-center whitespace-nowrap">Status</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100">
                   <tr v-for="ov in liveOverallData.rows" :key="ov.key" class="hover:bg-blue-50/30">
-                    <td class="px-3 py-2 font-bold text-gray-800">{{ locale === 'en' ? ov.label_en : ov.label_id }}</td>
-                    <td class="px-3 py-2 text-right font-mono whitespace-nowrap">{{ formatRupiah(ov.budget) }}</td>
-                    <td class="px-3 py-2 text-right font-mono text-[#0067AC] whitespace-nowrap">{{ formatRupiah(ov.realization) }}</td>
-                    <td class="px-3 py-2 text-right font-mono font-bold whitespace-nowrap" :class="Number(ov.sisa_budget) < 0 ? 'text-rose-600' : 'text-emerald-700'">
+                    <td class="px-2.5 py-2 font-bold text-gray-800">{{ locale === 'en' ? ov.label_en : ov.label_id }}</td>
+                    <td class="px-2.5 py-2 text-right font-mono whitespace-nowrap">{{ formatRupiah(ov.budget) }}</td>
+                    <td class="px-2.5 py-2 text-right font-mono text-[#0067AC] whitespace-nowrap">{{ formatRupiah(ov.realization) }}</td>
+                    <td class="px-2.5 py-2 text-right font-mono font-bold whitespace-nowrap" :class="Number(ov.sisa_budget) < 0 ? 'text-rose-600' : 'text-emerald-700'">
                       {{ formatVarianceRupiah(ov.sisa_budget) }}
                     </td>
-                    <td class="px-3 py-2 text-center whitespace-nowrap">
+                    <td class="px-2.5 py-2 text-center whitespace-nowrap">
                       <span
                         class="inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold whitespace-nowrap"
                         :class="ov.status === 'Over Budget' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'"
@@ -2240,18 +2272,18 @@ async function submitForm(isSubmit = false) {
                     </td>
                   </tr>
                   <tr v-if="!liveOverallData.rows.length">
-                    <td colspan="5" class="px-3 py-4 text-center text-gray-400">{{ $l('No budget items configured yet.', 'Belum ada item budget.') }}</td>
+                    <td colspan="5" class="px-2.5 py-4 text-center text-gray-400">{{ $l('No budget items configured yet.', 'Belum ada item budget.') }}</td>
                   </tr>
                 </tbody>
                 <tfoot v-if="claimable" class="bg-gray-100 font-extrabold text-gray-900 border-t border-gray-300">
                   <tr>
-                    <td class="px-3 py-2 whitespace-nowrap">Total</td>
-                    <td class="px-3 py-2 text-right font-mono whitespace-nowrap">{{ formatRupiah(liveOverallData.totals.budget) }}</td>
-                    <td class="px-3 py-2 text-right font-mono text-[#0067AC] whitespace-nowrap">{{ formatRupiah(liveOverallData.totals.realization) }}</td>
-                    <td class="px-3 py-2 text-right font-mono whitespace-nowrap" :class="Number(liveOverallData.totals.sisa_budget) < 0 ? 'text-rose-600' : 'text-emerald-700'">
+                    <td class="px-2.5 py-2 whitespace-nowrap">Total</td>
+                    <td class="px-2.5 py-2 text-right font-mono whitespace-nowrap">{{ formatRupiah(liveOverallData.totals.budget) }}</td>
+                    <td class="px-2.5 py-2 text-right font-mono text-[#0067AC] whitespace-nowrap">{{ formatRupiah(liveOverallData.totals.realization) }}</td>
+                    <td class="px-2.5 py-2 text-right font-mono whitespace-nowrap" :class="Number(liveOverallData.totals.sisa_budget) < 0 ? 'text-rose-600' : 'text-emerald-700'">
                       {{ formatVarianceRupiah(liveOverallData.totals.sisa_budget) }}
                     </td>
-                    <td class="px-3 py-2 text-center whitespace-nowrap">
+                    <td class="px-2.5 py-2 text-center whitespace-nowrap">
                       <span
                         class="inline-block px-2 py-0.5 rounded-full text-[10px] font-extrabold whitespace-nowrap"
                         :class="liveOverallData.totals.status === 'Over Budget' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'"
