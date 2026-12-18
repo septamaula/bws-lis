@@ -68,6 +68,15 @@ function quickSelectUser(user) {
   email.value = user.email
   password.value = 'password123'
   errorMessage.value = ''
+  // Align the destination picker with the selected account's actual access
+  // so demo/quick-select never defaults to a portal the user cannot enter.
+  const canSuperapp = user.can_access_superapp !== false
+  const canEmployee = user.can_access_employee_portal !== false
+  if (!canSuperapp && canEmployee) {
+    targetApp.value = 'employee'
+  } else if (canSuperapp) {
+    targetApp.value = 'superapp'
+  }
 }
 
 function getInitials(name) {
@@ -352,7 +361,6 @@ async function switchDestinationAndRetry(nextApp) {
             </div>
             <div>
               <h3 class="text-base font-extrabold text-gray-900">{{ noAccessModal.title }}</h3>
-              <p class="text-[11px] font-mono text-rose-600 font-bold mt-0.5">{{ noAccessModal.code }}</p>
             </div>
           </div>
           <button type="button" @click="noAccessModal.open = false" class="p-1.5 rounded-full hover:bg-gray-100 text-gray-400 cursor-pointer">
