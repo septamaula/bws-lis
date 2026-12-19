@@ -150,7 +150,7 @@ async function switchDestinationAndRetry(nextApp) {
 const loginTheme = computed(() => {
   if (targetApp.value === 'employee') {
     return {
-      page: 'bg-[#F1FAF6]',
+      page: 'bg-[#DDF3E6]',
       panel: 'bg-[#064E3B]',
       accentText: 'text-emerald-300',
       accentBadge: 'bg-emerald-400/25 border-emerald-300/40 text-emerald-200',
@@ -159,7 +159,7 @@ const loginTheme = computed(() => {
     }
   }
   return {
-    page: 'bg-[#F5F9FD]',
+    page: 'bg-[#E4EFFA]',
     panel: 'bg-[#002855]',
     accentText: 'text-[#00A0E9]',
     accentBadge: 'bg-[#00A0E9]/25 border-[#00A0E9]/40 text-[#00A0E9]',
