@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia';
 import { ref, computed } from 'vue';
 import apiClient from '@/api/client';
+import { resetLearnerPortalCache } from '@/composables/useLearnerData';
 
 export const useAuthStore = defineStore('auth', () => {
   const getStoredToken = () =>
@@ -58,6 +59,7 @@ export const useAuthStore = defineStore('auth', () => {
     localStorage.removeItem('bws_fe_token');
     sessionStorage.removeItem('bws_fe_user');
     sessionStorage.removeItem('bws_fe_token');
+    resetLearnerPortalCache();
   }
 
   async function login(email, password, rememberMe = true, targetApp = null) {

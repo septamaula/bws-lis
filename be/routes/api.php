@@ -53,6 +53,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Mobile PWA Learner Portal Endpoints
     Route::get('/portal/learner', [DashboardApiController::class, 'learnerPortal']);
+    Route::get('/portal/classes/{classId}/photos/{photoIndex}', [DashboardApiController::class, 'learnerClassPhoto'])
+        ->whereNumber(['classId', 'photoIndex']);
     Route::post('/portal/classes/join', [DashboardApiController::class, 'learnerJoinClass']);
     Route::post('/portal/transactions', [DashboardApiController::class, 'learnerStoreTransaction']);
     Route::post('/portal/transactions/{id}/update', [DashboardApiController::class, 'learnerUpdateTransaction']);

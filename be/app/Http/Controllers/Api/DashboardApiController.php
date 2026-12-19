@@ -19,6 +19,8 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class DashboardApiController extends Controller
@@ -220,8 +222,17 @@ class DashboardApiController extends Controller
     public function learnerPortal(Request $request): JsonResponse
     {
         $user = $request->user();
+        $activeYear = (int) (FiscalYear::where('is_active', true)->value('year') ?? (int) date('Y'));
+        $rawYear = $request->query('year');
+        if (is_string($rawYear) && strtolower(trim($rawYear)) === 'all') {
+            $selectedYear = null;
+        } elseif ($rawYear !== null && is_numeric($rawYear)) {
+            $selectedYear = (int) $rawYear;
+        } else {
+            $selectedYear = $activeYear;
+        }
 
-        $enrollments = ClassEnrollment::with([
+        $allUserEnrollments = ClassEnrollment::with([
             'trainingClass.program',
             'trainingClass.facilitator',
             'trainingClass.sessions',
@@ -236,9 +247,62 @@ class DashboardApiController extends Controller
             ->orderByDesc('id')
             ->get();
 
-        $isPreviewMode = false;
+        $allEnrollmentIds = $allUserEnrollments->pluck('id')->all();
 
-        $enrolledClasses = $enrollments->map(function (ClassEnrollment $e) {
+        $allUserTransactions = FinancialTransaction::with(['trainingClass.program', 'trainingProgram'])
+            ->where(function ($q) use ($user, $allEnrollmentIds) {
+                $q->where('maker_id', $user->id);
+                if ($allEnrollmentIds !== []) {
+                    $q->orWhereIn('class_enrollment_id', $allEnrollmentIds);
+                }
+            })
+            ->orderByDesc('id')
+            ->get();
+
+        $availableYears = collect([$activeYear])
+            ->merge(FiscalYear::orderByDesc('year')->pluck('year'))
+            ->merge($allUserEnrollments->map(function (ClassEnrollment $e): ?int {
+                $dateStr = $e->trainingClass?->start_date
+                    ? substr((string) $e->trainingClass->start_date, 0, 4)
+                    : ($e->trainingClass?->end_date ? substr((string) $e->trainingClass->end_date, 0, 4) : null);
+
+                return ($dateStr !== null && ctype_digit($dateStr)) ? (int) $dateStr : null;
+            }))
+            ->merge($allUserTransactions->map(function (FinancialTransaction $trx): ?int {
+                $year = $trx->trainingProgram?->year
+                    ?? ($trx->trainingClass?->start_date ? (int) substr((string) $trx->trainingClass->start_date, 0, 4) : null)
+                    ?? ($trx->submitted_at ? (int) $trx->submitted_at->format('Y') : null)
+                    ?? ($trx->created_at ? (int) $trx->created_at->format('Y') : null);
+
+                return $year !== null ? (int) $year : null;
+            }))
+            ->filter()
+            ->unique()
+            ->sortDesc()
+            ->values()
+            ->all();
+
+        $enrollments = $selectedYear === null
+            ? $allUserEnrollments
+            : $allUserEnrollments->filter(function (ClassEnrollment $e) use ($selectedYear): bool {
+                $startYear = $e->trainingClass?->start_date
+                    ? (int) substr((string) $e->trainingClass->start_date, 0, 4)
+                    : null;
+                $endYear = $e->trainingClass?->end_date
+                    ? (int) substr((string) $e->trainingClass->end_date, 0, 4)
+                    : null;
+
+                if ($startYear !== null || $endYear !== null) {
+                    return $startYear === $selectedYear || $endYear === $selectedYear;
+                }
+
+                return (int) ($e->created_at?->format('Y') ?? $selectedYear) === $selectedYear;
+            })->values();
+
+        $isPreviewMode = false;
+        $today = date('Y-m-d');
+
+        $enrolledClasses = $enrollments->map(function (ClassEnrollment $e) use ($today): array {
             $class = $e->trainingClass;
             $rawInstructors = is_array($class?->instructors) && $class->instructors !== []
                 ? $class->instructors
@@ -259,10 +323,18 @@ class DashboardApiController extends Controller
             $materials = [];
             if (is_array($class?->documents)) {
                 foreach ($class->documents as $doc) {
-                    if (! empty($doc['file_path']) || ! empty($doc['url'])) {
+                    $rawDocPath = (string) ($doc['file_path'] ?? '');
+                    $rawDocUrl = (string) ($doc['url'] ?? '');
+                    if ($rawDocPath !== '' || $rawDocUrl !== '') {
+                        $normalizedUrl = $rawDocUrl !== ''
+                            ? $rawDocUrl
+                            : (str_starts_with($rawDocPath, 'http') || str_starts_with($rawDocPath, '/storage/')
+                                ? $rawDocPath
+                                : '/storage/'.ltrim($rawDocPath, '/'));
                         $materials[] = [
                             'title' => (string) ($doc['name'] ?? $doc['title'] ?? 'Module Document'),
-                            'url' => (string) ($doc['url'] ?? $doc['file_path']),
+                            'url' => $normalizedUrl,
+                            'file_path' => $rawDocPath !== '' ? $rawDocPath : null,
                             'type' => (string) ($doc['type'] ?? 'Module'),
                         ];
                     }
@@ -273,6 +345,7 @@ class DashboardApiController extends Controller
                     $materials[] = [
                         'title' => (string) ($sess->session_name ?? 'Session Resource'),
                         'url' => (string) $sess->location_or_url,
+                        'file_path' => null,
                         'type' => 'Session Link',
                     ];
                 }
@@ -281,23 +354,42 @@ class DashboardApiController extends Controller
             $documentationPhotos = [];
             if (is_array($class?->documentation_photos)) {
                 foreach ($class->documentation_photos as $pIdx => $photo) {
-                    $filePath = is_array($photo) ? ($photo['url'] ?? $photo['file_path'] ?? '') : (string) $photo;
+                    $filePath = is_array($photo) ? (string) ($photo['url'] ?? $photo['file_path'] ?? '') : (string) $photo;
                     if ($filePath !== '') {
                         $normalizedUrl = str_starts_with($filePath, 'http') || str_starts_with($filePath, '/storage/')
                             ? $filePath
                             : '/storage/'.ltrim($filePath, '/');
+                        $rawRelativePath = ltrim(str_replace('\\', '/', $filePath), '/');
+                        if (str_starts_with($rawRelativePath, 'storage/')) {
+                            $rawRelativePath = substr($rawRelativePath, strlen('storage/'));
+                        }
                         $documentationPhotos[] = [
+                            'photo_index' => (int) $pIdx,
                             'title' => (is_array($photo) ? ($photo['file_name'] ?? $photo['caption'] ?? null) : null)
                                 ?? ('Photo '.($pIdx + 1)),
+                            'file_path' => $rawRelativePath,
                             'url' => $normalizedUrl,
+                            'stream_url' => $class ? "/portal/classes/{$class->id}/photos/{$pIdx}" : $normalizedUrl,
                         ];
                     }
                 }
             }
 
-            $endDateStr = $class?->end_date ? substr((string) $class->end_date, 0, 10) : '2026-06-03';
-            $isUpcoming = $endDateStr >= date('Y-m-d')
-                && ! in_array($e->completion_status ?? 'ONGOING', ['PASSED', 'FAILED', 'CANCELLED'], true);
+            $startDateStr = $class?->start_date ? substr((string) $class->start_date, 0, 10) : null;
+            $endDateStr = $class?->end_date ? substr((string) $class->end_date, 0, 10) : null;
+            $referenceDate = $endDateStr ?? $startDateStr;
+            $completionStatus = $e->completion_status ?? 'ONGOING';
+            $isUpcoming = $referenceDate !== null
+                && $referenceDate >= $today
+                && ! in_array($completionStatus, ['PASSED', 'FAILED', 'CANCELLED'], true);
+
+            $attendancePct = $e->attendance_percentage !== null ? (float) $e->attendance_percentage : 0.0;
+            $isExcusedAbsence = in_array($e->leave_status, ['Absent - Sick', 'Absent - Maternity', 'Absent - Business'], true)
+                || ((int) ($e->invitation_point ?? 1) === 0 && ($e->attendance_status ?? '') !== 'PRESENT');
+            $isAttended = ($attendancePct >= 80.0)
+                || ((int) ($e->point_add ?? 0) > 0)
+                || (($e->attendance_status ?? '') === 'PRESENT')
+                || ($completionStatus === 'PASSED' && ! $isExcusedAbsence);
 
             return [
                 'id' => $e->id,
@@ -307,8 +399,8 @@ class DashboardApiController extends Controller
                 'program_code' => $class?->program?->program_code ?? 'TRN-BWS',
                 'category' => $class?->program?->category ?? 'General Banking',
                 'batch_name' => $class?->batch_name ?? 'Batch I',
-                'class_code' => $class?->class_code ?? 'CLS-2026-001',
-                'start_date' => $class?->start_date ? substr((string) $class->start_date, 0, 10) : '2026-06-01',
+                'class_code' => $class?->class_code ?? 'CLS-BWS',
+                'start_date' => $startDateStr,
                 'end_date' => $endDateStr,
                 'location' => $class?->location_or_url ?? 'BWS Learning Center',
                 'pic_name' => $class?->pic_name ?? 'HC Training PIC',
@@ -319,14 +411,16 @@ class DashboardApiController extends Controller
                 'materials' => $materials,
                 'documentation_photos' => $documentationPhotos,
                 'is_upcoming' => $isUpcoming,
+                'is_excused_absence' => $isExcusedAbsence,
+                'is_attended' => $isAttended,
                 'passing_grade' => $class ? $this->scoring->resolvePassingGrade($class) : ParticipantScoringService::DEFAULT_PASSING_GRADE,
                 'elapse_progress_pct' => (int) ($e->elapse_progress_pct ?? 0),
-                'completion_status' => $e->completion_status ?? 'ONGOING',
+                'completion_status' => $completionStatus,
                 'grade' => $e->grade,
                 'pre_test_score' => $e->pre_test_score !== null ? (float) $e->pre_test_score : null,
                 'post_test_score' => $e->post_test_score !== null ? (float) $e->post_test_score : null,
                 'final_score' => $e->final_score !== null ? (float) $e->final_score : null,
-                'attendance_percentage' => $e->attendance_percentage !== null ? (float) $e->attendance_percentage : 0.0,
+                'attendance_percentage' => $attendancePct,
                 'attendance_status' => $e->attendance_status,
                 'attendance_remark' => $e->attendance_remark,
                 'invitation_point' => (int) ($e->invitation_point ?? 1),
@@ -351,12 +445,12 @@ class DashboardApiController extends Controller
             ];
         })->values()->all();
 
-        $tasks = $enrollments->map(function (ClassEnrollment $e) {
+        $tasks = $enrollments->map(function (ClassEnrollment $e): array {
             return [
                 'id' => $e->id,
                 'title' => 'Action Learning Plan: '.($e->trainingClass?->program?->title ?? 'Kompetensi Perbankan'),
                 'class_title' => $e->trainingClass?->batch_name ?? 'Batch Pelatihan',
-                'deadline' => $e->trainingClass?->end_date ? substr((string) $e->trainingClass->end_date, 0, 10) : '2026-06-15',
+                'deadline' => $e->trainingClass?->end_date ? substr((string) $e->trainingClass->end_date, 0, 10) : null,
                 'submitted_file' => $e->task_submission_url,
                 'status' => $e->task_score !== null ? 'GRADED' : ($e->task_submission_url ? 'SUBMITTED' : 'PENDING'),
                 'grade' => $e->task_score !== null ? (float) $e->task_score : null,
@@ -365,38 +459,56 @@ class DashboardApiController extends Controller
         })->values()->all();
 
         $completedHours = (int) $enrollments->where('completion_status', 'PASSED')
-            ->sum(fn ($e) => $e->trainingClass?->program?->duration_hours ?? 0);
+            ->sum(fn (ClassEnrollment $e) => $e->trainingClass?->program?->duration_hours ?? 0);
 
-        $totalClassesCount = count($enrolledClasses);
-        $attendedClassesCount = collect($enrolledClasses)
-            ->filter(fn (array $c) => ($c['attendance_percentage'] ?? 0) >= 80 || ($c['point_add'] ?? 0) > 0 || ($c['attendance_status'] ?? '') === 'PRESENT')
-            ->count();
-        $overallAttendancePct = $totalClassesCount > 0
-            ? (int) round(collect($enrolledClasses)->avg('attendance_percentage') ?? 0)
+        $enrolledCol = collect($enrolledClasses);
+        $excusedClassesCount = $enrolledCol->where('is_excused_absence', true)->count();
+        $eligibleClasses = $enrolledCol->where('is_excused_absence', false);
+        $eligibleCount = $eligibleClasses->count();
+        $attendedClassesCount = $eligibleClasses->where('is_attended', true)->count();
+        $overallAttendancePct = $eligibleCount > 0
+            ? (int) round(($attendedClassesCount / $eligibleCount) * 100)
             : 0;
 
-        $allDocumentationPhotos = collect($enrolledClasses)
+        $upcomingClasses = $enrolledCol
+            ->where('is_upcoming', true)
+            ->sortBy(fn (array $c): string => ($c['start_date'] ?? '9999-12-31').'-'.str_pad((string) $c['id'], 10, '0', STR_PAD_LEFT))
+            ->values()
+            ->all();
+
+        $allDocumentationPhotos = $enrolledCol
             ->flatMap(function (array $c) {
                 return collect($c['documentation_photos'] ?? [])->map(fn (array $photo) => [
                     'class_id' => $c['training_class_id'],
+                    'photo_index' => $photo['photo_index'],
                     'class_code' => $c['class_code'],
                     'class_name' => $c['program_title'],
                     'title' => $photo['title'],
+                    'file_path' => $photo['file_path'],
                     'url' => $photo['url'],
+                    'stream_url' => $photo['stream_url'],
                 ]);
             })
             ->values()
             ->all();
 
-        $trxQuery = FinancialTransaction::with(['trainingClass.program'])
-            ->orderByDesc('id');
-        if (! $isPreviewMode) {
-            $trxQuery->where('maker_id', $user->id);
-        }
-        $transactions = $trxQuery->get()
-            ->map(fn (FinancialTransaction $trx) => $this->formatPortalTransaction($trx))
+        $filteredTransactions = $selectedYear === null
+            ? $allUserTransactions
+            : $allUserTransactions->filter(function (FinancialTransaction $trx) use ($selectedYear): bool {
+                $trxYear = $trx->trainingProgram?->year
+                    ?? ($trx->trainingClass?->start_date ? (int) substr((string) $trx->trainingClass->start_date, 0, 4) : null)
+                    ?? ($trx->submitted_at ? (int) $trx->submitted_at->format('Y') : null)
+                    ?? ($trx->created_at ? (int) $trx->created_at->format('Y') : null);
+
+                return $trxYear === null || (int) $trxYear === $selectedYear;
+            })->values();
+
+        $transactions = $filteredTransactions
+            ->map(fn (FinancialTransaction $trx) => $this->formatPortalTransaction($trx, (int) $user->id))
             ->values()
             ->all();
+
+        $ongoingTransactionsCount = collect($transactions)->where('is_ongoing', true)->count();
 
         $availableClasses = TrainingClass::with('program')
             ->orderByDesc('id')
@@ -418,21 +530,83 @@ class DashboardApiController extends Controller
         return response()->json([
             'user' => $user->only(['id', 'nik', 'name', 'email', 'role_name', 'department', 'branch']),
             'is_preview_mode' => $isPreviewMode,
+            'active_year' => $activeYear,
+            'selected_year' => $selectedYear ?? 'all',
+            'available_years' => $availableYears,
             'kpis' => [
                 'completed_hours' => $completedHours,
                 'target_hours' => 20,
-                'enrolled_classes_count' => $totalClassesCount,
+                'enrolled_classes_count' => count($enrolledClasses),
                 'attendance_classes_present' => $attendedClassesCount,
+                'attendance_classes_eligible' => $eligibleCount,
+                'attendance_classes_excused' => $excusedClassesCount,
                 'attendance_overall_pct' => $overallAttendancePct,
-                'active_certificates_count' => collect($enrolledClasses)->where('completion_status', 'PASSED')->whereNotNull('certificate_number')->count(),
+                'ongoing_transactions_count' => $ongoingTransactionsCount,
+                'active_certificates_count' => $enrolledCol->where('completion_status', 'PASSED')->whereNotNull('certificate_number')->count(),
                 'pending_tasks_count' => collect($tasks)->where('status', 'PENDING')->count(),
             ],
             'enrolledClasses' => $enrolledClasses,
+            'upcomingClasses' => $upcomingClasses,
             'tasks' => $tasks,
             'documentationPhotos' => $allDocumentationPhotos,
             'transactions' => $transactions,
             'availableClasses' => $availableClasses,
             'evaluation_catalog' => $this->scoring->evaluationQuestionCatalog(),
+        ]);
+    }
+
+    /**
+     * Stream a class documentation photo to an enrolled participant (or authorized admin).
+     */
+    public function learnerClassPhoto(Request $request, int $classId, int $photoIndex): BinaryFileResponse|JsonResponse
+    {
+        $user = $request->user();
+        $class = TrainingClass::findOrFail($classId);
+
+        $isAdminRole = in_array(
+            $user->role_name ?? '',
+            ['Super Admin', 'HC Learning Head (Checker)', 'HC Training (Maker)', 'Staff HC Training (Maker)'],
+            true
+        );
+
+        $isEnrolled = ClassEnrollment::where('training_class_id', $class->id)
+            ->where(function ($q) use ($user) {
+                $q->where('user_id', $user->id);
+                if (! empty($user->nik)) {
+                    $q->orWhere('nik', $user->nik);
+                }
+            })
+            ->exists();
+
+        if (! $isEnrolled && ! $isAdminRole) {
+            return response()->json(['message' => 'Anda tidak memiliki akses ke dokumentasi kelas ini.'], 403);
+        }
+
+        $photos = is_array($class->documentation_photos) ? $class->documentation_photos : [];
+        if (! array_key_exists($photoIndex, $photos)) {
+            return response()->json(['message' => 'Foto dokumentasi tidak ditemukan.'], 404);
+        }
+
+        $entry = $photos[$photoIndex];
+        $filePath = is_array($entry) ? (string) ($entry['file_path'] ?? $entry['url'] ?? '') : (string) $entry;
+        $rawPath = ltrim(str_replace('\\', '/', $filePath), '/');
+        if (str_starts_with($rawPath, 'storage/')) {
+            $rawPath = substr($rawPath, strlen('storage/'));
+        }
+
+        $hasAllowedPrefix = str_starts_with($rawPath, 'attachments/classes/')
+            || str_starts_with($rawPath, 'documentation/');
+
+        if ($rawPath === '' || str_contains($rawPath, '..') || str_contains($rawPath, "\0") || ! $hasAllowedPrefix) {
+            return response()->json(['message' => 'Path dokumentasi tidak valid.'], 422);
+        }
+
+        if (! Storage::disk('public')->exists($rawPath)) {
+            return response()->json(['message' => 'File foto dokumentasi tidak ditemukan di server.'], 404);
+        }
+
+        return response()->file(Storage::disk('public')->path($rawPath), [
+            'Cache-Control' => 'private, max-age=300',
         ]);
     }
 
@@ -562,7 +736,7 @@ class DashboardApiController extends Controller
 
         return response()->json([
             'message' => "Pengajuan transaksi {$trxNumber} berhasil dikirim untuk verifikasi.",
-            'transaction' => $this->formatPortalTransaction($trx->load('trainingClass.program')),
+            'transaction' => $this->formatPortalTransaction($trx->load(['trainingClass.program', 'trainingProgram']), (int) $request->user()->id),
         ], 201);
     }
 
@@ -628,7 +802,7 @@ class DashboardApiController extends Controller
 
         return response()->json([
             'message' => "Transaksi {$trx->trx_number} berhasil diperbarui.",
-            'transaction' => $this->formatPortalTransaction($trx->fresh(['trainingClass.program'])),
+            'transaction' => $this->formatPortalTransaction($trx->fresh(['trainingClass.program', 'trainingProgram']), (int) $request->user()->id),
         ]);
     }
 
@@ -902,7 +1076,7 @@ class DashboardApiController extends Controller
     /**
      * @return array<string, mixed>
      */
-    private function formatPortalTransaction(FinancialTransaction $trx): array
+    private function formatPortalTransaction(FinancialTransaction $trx, ?int $currentUserId = null): array
     {
         $items = is_array($trx->items) && $trx->items !== []
             ? $trx->items
@@ -914,24 +1088,46 @@ class DashboardApiController extends Controller
             ]];
 
         $statusLabel = match ($trx->status) {
-            'APPROVED' => 'Approved',
+            'APPROVED' => 'Approved (Payment Processing)',
             'DISBURSED' => 'Disbursed',
             'REJECTED' => 'Rejected',
+            'REVISED' => 'Needs Revision',
+            'DRAFT' => 'Draft',
             default => 'Processed',
         };
+
+        $programTitle = $trx->trainingClass?->program?->title
+            ?? $trx->trainingProgram?->title
+            ?? $trx->trainingClass?->batch_name
+            ?? 'Training Program';
+
+        $classCode = $trx->trainingClass?->class_code
+            ?? $trx->trainingProgram?->program_code
+            ?? '-';
+
+        $isOngoing = ! in_array($trx->status, ['DISBURSED', 'REJECTED', 'DRAFT'], true);
+        $canModify = $currentUserId !== null
+            && (int) $trx->maker_id === $currentUserId
+            && in_array($trx->status, ['PENDING_APPROVAL', 'REVISED', 'REJECTED', 'DRAFT'], true);
 
         return [
             'id' => $trx->id,
             'trx_number' => $trx->trx_number,
             'training_class_id' => $trx->training_class_id,
-            'class_code' => $trx->trainingClass?->class_code ?? '-',
-            'class_name' => $trx->trainingClass?->program?->title ?? $trx->trainingClass?->batch_name ?? 'Training Class',
+            'training_program_id' => $trx->training_program_id,
+            'class_code' => $classCode,
+            'program_code' => $trx->trainingClass?->program?->program_code ?? $trx->trainingProgram?->program_code,
+            'program_title' => $trx->trainingClass?->program?->title ?? $trx->trainingProgram?->title,
+            'class_name' => $programTitle,
             'batch_name' => $trx->trainingClass?->batch_name ?? '-',
             'remarks' => $trx->category,
             'description' => $trx->description,
             'amount' => (float) $trx->amount,
             'status' => $trx->status,
             'status_label' => $statusLabel,
+            'approval_status_badge' => $trx->approval_status_badge,
+            'is_ongoing' => $isOngoing,
+            'can_modify' => $canModify,
             'checker_notes' => $trx->checker_notes,
             'receipt_attachment_url' => $trx->receipt_attachment_url,
             'items' => $items,

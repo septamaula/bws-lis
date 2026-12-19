@@ -1,6 +1,6 @@
 <script setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import {
   LayoutDashboard,
   Calendar,
@@ -12,9 +12,7 @@ import {
   MapPin,
   QrCode,
   Printer,
-  LogOut,
   WifiOff,
-  User,
   BookOpen,
   UploadCloud,
   RefreshCw,
@@ -29,10 +27,14 @@ import {
   Edit2,
   Trash2,
   Image as ImageIcon,
+  Menu,
+  ChevronLeft,
+  ChevronRight,
   X,
 } from 'lucide-vue-next';
 import {
   useLearnerPortal,
+  fetchPortalPhotoBlobUrl,
   useJoinClass,
   useCreateTransaction,
   useUpdateTransaction,
@@ -44,13 +46,21 @@ import {
 } from '@/composables/useLearnerData';
 import { useAuthStore } from '@/stores/auth';
 import { useI18n } from '@/i18n';
+import { downloadClassAttachment } from '@/utils/classAttachment';
 import LanguageSwitcher from '@/components/LanguageSwitcher.vue';
+import ParticipantSidebar from '@/components/employee/ParticipantSidebar.vue';
+import ParticipantDashboardTab from '@/components/employee/ParticipantDashboardTab.vue';
 
+const route = useRoute();
 const router = useRouter();
 const auth = useAuthStore();
 
+const VALID_TABS = ['dashboard', 'classes', 'transactions', 'tasks', 'certificates'];
+const initialTab = VALID_TABS.includes(String(route.query.tab || '')) ? String(route.query.tab) : 'dashboard';
+
 const { l, locale } = useI18n();
-const activeTab = ref('dashboard');
+const activeTab = ref(initialTab);
+const mobileSidebarOpen = ref(false);
 const isOnline = ref(navigator.onLine);
 const selectedCert = ref(null);
 const toastMsg = ref('');
@@ -61,7 +71,10 @@ const classHistorySearch = ref('');
 const showAllClassHistory = ref(false);
 const trxHistorySearch = ref('');
 const showAllTrxHistory = ref(false);
-const previewPhoto = ref(null);
+const previewPhotoIndex = ref(null);
+const previewPhotoBlobUrl = ref('');
+const previewPhotoLoading = ref(false);
+const previewPhotoError = ref(false);
 
 // Class Info Modal & Join Class Modal
 const classInfoModal = ref(null);
@@ -151,16 +164,123 @@ const progressPercentage = computed(() =>
 );
 
 const attendedClassesCount = computed(() => kpis.value?.attendance_classes_present ?? 0);
-const totalEnrolledCount = computed(() => enrolledClasses.value.length);
+const eligibleClassesCount = computed(
+  () => kpis.value?.attendance_classes_eligible ?? enrolledClasses.value.length
+);
+const excusedClassesCount = computed(() => kpis.value?.attendance_classes_excused ?? 0);
 const overallAttendancePct = computed(() => kpis.value?.attendance_overall_pct ?? 0);
 
+const availableYears = computed(() => {
+  const years = data.value?.available_years;
+  return Array.isArray(years) && years.length > 0 ? years : [new Date().getFullYear()];
+});
+
+const selectedYearValue = computed(() => {
+  const val = data.value?.selected_year ?? data.value?.active_year;
+  return val !== undefined && val !== null ? String(val) : String(availableYears.value[0]);
+});
+
+const activeHeaderTitle = computed(() => {
+  switch (activeTab.value) {
+    case 'classes':
+      return l('My Classes', 'Kelas Saya');
+    case 'transactions':
+      return l('Transaction', 'Transaksi');
+    case 'tasks':
+      return l('Assignments', 'Penugasan');
+    case 'certificates':
+      return l('Certificates', 'Sertifikat');
+    default:
+      return l('Dashboard', 'Dasbor');
+  }
+});
+
+const previewPhoto = computed(() => {
+  if (previewPhotoIndex.value === null) return null;
+  return documentationPhotos.value[previewPhotoIndex.value] || null;
+});
+
+watch(
+  () => route.query.tab,
+  (tab) => {
+    const normalized = String(tab || 'dashboard');
+    if (VALID_TABS.includes(normalized) && normalized !== activeTab.value) {
+      activeTab.value = normalized;
+    }
+  }
+);
+
+watch(
+  previewPhoto,
+  async (photo) => {
+    previewPhotoBlobUrl.value = '';
+    previewPhotoError.value = false;
+    if (!photo) return;
+    if (!photo.stream_url) {
+      previewPhotoBlobUrl.value = photo.url || '';
+      return;
+    }
+    previewPhotoLoading.value = true;
+    try {
+      previewPhotoBlobUrl.value = await fetchPortalPhotoBlobUrl(photo.stream_url);
+    } catch {
+      previewPhotoError.value = true;
+    } finally {
+      previewPhotoLoading.value = false;
+    }
+  }
+);
+
+function navigateToTab(tabId) {
+  if (!VALID_TABS.includes(tabId)) return;
+  activeTab.value = tabId;
+  const nextQuery = tabId === 'dashboard' ? { ...route.query } : { ...route.query, tab: tabId };
+  if (tabId === 'dashboard') {
+    delete nextQuery.tab;
+  }
+  router.replace({ name: 'employee', query: nextQuery }).catch(() => {});
+}
+
+function handleYearChange(event) {
+  const nextYear = event.target.value;
+  previewPhotoIndex.value = null;
+  refetch(nextYear).catch(() => {});
+}
+
+function openPhotoPreview(index) {
+  if (index >= 0 && index < documentationPhotos.value.length) {
+    previewPhotoIndex.value = index;
+  }
+}
+
+function prevPreviewPhoto() {
+  if (previewPhotoIndex.value !== null && previewPhotoIndex.value > 0) {
+    previewPhotoIndex.value -= 1;
+  }
+}
+
+function nextPreviewPhoto() {
+  if (
+    previewPhotoIndex.value !== null &&
+    previewPhotoIndex.value < documentationPhotos.value.length - 1
+  ) {
+    previewPhotoIndex.value += 1;
+  }
+}
+
 const upcomingClasses = computed(() => {
-  const list = enrolledClasses.value.filter((c) => c.is_upcoming);
-  return list.length > 0 ? list : enrolledClasses.value;
+  if (Array.isArray(data.value?.upcomingClasses)) {
+    return data.value.upcomingClasses;
+  }
+  return enrolledClasses.value.filter((c) => c.is_upcoming);
 });
 
 const ongoingTransactions = computed(() =>
-  transactions.value.filter((t) => t.status === 'PENDING_APPROVAL')
+  transactions.value.filter((t) =>
+    typeof t.is_ongoing === 'boolean'
+      ? t.is_ongoing
+      : !['DISBURSED', 'REJECTED', 'DRAFT'].includes(t.status)
+  )
 );
 
 const filteredClassHistory = computed(() => {
@@ -169,10 +289,10 @@ const filteredClassHistory = computed(() => {
     ? enrolledClasses.value
     : enrolledClasses.value.filter(
         (c) =>
-          c.program_title.toLowerCase().includes(q) ||
-          c.class_code.toLowerCase().includes(q) ||
-          c.location.toLowerCase().includes(q) ||
-          c.batch_name.toLowerCase().includes(q)
+          (c.program_title || '').toLowerCase().includes(q) ||
+          (c.class_code || '').toLowerCase().includes(q) ||
+          (c.location || '').toLowerCase().includes(q) ||
+          (c.batch_name || '').toLowerCase().includes(q)
       );
   return showAllClassHistory.value ? base : base.slice(0, 4);
 });
@@ -183,10 +303,10 @@ const filteredTrxHistory = computed(() => {
     ? transactions.value
     : transactions.value.filter(
         (t) =>
-          t.class_name.toLowerCase().includes(q) ||
-          t.class_code.toLowerCase().includes(q) ||
-          t.remarks.toLowerCase().includes(q) ||
-          t.trx_number.toLowerCase().includes(q)
+          (t.class_name || '').toLowerCase().includes(q) ||
+          (t.class_code || '').toLowerCase().includes(q) ||
+          (t.remarks || '').toLowerCase().includes(q) ||
+          (t.trx_number || '').toLowerCase().includes(q)
       );
   return showAllTrxHistory.value ? base : base.slice(0, 4);
 });
@@ -198,10 +318,6 @@ const trxDraftTotal = computed(() =>
 const certifiedClasses = computed(() =>
   enrolledClasses.value.filter((c) => c.completion_status === 'PASSED' && c.certificate_number)
 );
-
-const baseUrl = import.meta.env.BASE_URL || '/';
-const adminPortalUrl = '/';
-const canOpenAdminPortal = computed(() => Boolean(auth.user?.can_access_superapp));
 
 function notifySuccess(msg) {
   toastError.value = '';
@@ -241,16 +357,49 @@ function getClassHistoryStatusLabel(cls) {
 }
 
 function getTrxStatusDisplay(trx) {
-  if (trx.status === 'APPROVED' || trx.status === 'DISBURSED') {
+  if (trx.status === 'DISBURSED') {
     return {
-      text: trx.status === 'DISBURSED' ? l('Disbursed', 'Dicairkan') : l('Approved', 'Disetujui'),
+      text: l('Disbursed', 'Dicairkan'),
+      tone: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
+    };
+  }
+  if (trx.status === 'APPROVED') {
+    return {
+      text: l('Approved (Payment Processing)', 'Disetujui (Proses Pembayaran)'),
       tone: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
     };
   }
   if (trx.status === 'REJECTED') {
     return { text: l('Rejected', 'Ditolak'), tone: 'bg-rose-50 text-rose-700 border border-rose-200' };
   }
+  if (trx.status === 'REVISED') {
+    return { text: l('Needs Revision', 'Perlu Revisi'), tone: 'bg-amber-50 text-amber-800 border border-amber-200' };
+  }
+  if (trx.status === 'DRAFT') {
+    return { text: l('Draft', 'Draf'), tone: 'bg-slate-100 text-slate-600 border border-slate-200' };
+  }
   return { text: l('Processed', 'Diproses'), tone: 'bg-amber-50 text-amber-800 border border-amber-200' };
+}
+
+function canModifyTransaction(trx) {
+  if (typeof trx?.can_modify === 'boolean') {
+    return trx.can_modify;
+  }
+  return ['PENDING_APPROVAL', 'REVISED', 'REJECTED', 'DRAFT'].includes(trx?.status);
+}
+
+async function handleDownloadMaterial(mat) {
+  if (mat.file_path && String(mat.file_path).startsWith('attachments/classes/')) {
+    try {
+      await downloadClassAttachment(mat.file_path, mat.title);
+    } catch {
+      notifyError(l('Failed to download training material.', 'Gagal mengunduh materi pelatihan.'));
+    }
+    return;
+  }
+  if (mat.url) {
+    window.open(mat.url, '_blank', 'noopener,noreferrer');
+  }
 }
 
 async function handleLogoutClick() {
@@ -550,326 +699,184 @@ function printPage() {
 </script>
 
 <template>
-  <div class="min-h-screen bg-[#f4f6f5] text-gray-900 flex flex-col font-sans selection:bg-[#0067AC] selection:text-white pb-20 md:pb-6">
-    <!-- Top Offline PWA Alert -->
-    <div v-if="!isOnline" class="bg-amber-600 text-white text-xs px-4 py-2 flex items-center justify-center gap-2 sticky top-0 z-50 shadow-sm animate-pulse">
-      <WifiOff class="w-4 h-4" />
-      <span>{{ l('Offline Mode Active — You can still view saved materials & schedules.', 'Mode Luring Aktif — Anda tetap dapat melihat materi & jadwal yang tersimpan.') }}</span>
-    </div>
+  <div class="min-h-screen bg-[#F1F5FA] text-gray-900 flex font-sans selection:bg-[#0067AC] selection:text-white">
+    <!-- Left Blue Sidebar (Desktop persistent + Mobile slide-over) -->
+    <ParticipantSidebar
+      :active-tab="activeTab"
+      :mobile-open="mobileSidebarOpen"
+      @navigate="navigateToTab"
+      @logout="handleLogoutClick"
+      @close-mobile="mobileSidebarOpen = false"
+    />
 
-    <!-- Mobile Top Navbar -->
-    <header class="bg-white px-4 py-3 border-b border-gray-100 sticky top-0 z-40 shadow-2xs relative overflow-hidden">
-      <div class="absolute right-0 top-0 bottom-0 w-48 pointer-events-none overflow-hidden opacity-20">
-        <svg class="w-full h-full object-cover" viewBox="0 0 200 50" fill="none" preserveAspectRatio="none">
-          <path d="M 30 50 C 80 50 110 5 200 0 L 200 50 Z" fill="#00A0E9" />
-          <path d="M 80 50 C 120 50 150 12 200 4 L 200 50 Z" fill="#0067AC" />
-        </svg>
+    <!-- Right Content Shell -->
+    <div class="flex-1 min-w-0 flex flex-col min-h-screen pb-20 md:pb-8">
+      <!-- Top Offline PWA Alert -->
+      <div v-if="!isOnline" class="bg-amber-600 text-white text-xs px-4 py-2 flex items-center justify-center gap-2 sticky top-0 z-40 shadow-sm">
+        <WifiOff class="w-4 h-4 shrink-0" />
+        <span>{{ l('Offline Mode Active — You can still view saved materials & schedules.', 'Mode Luring Aktif — Anda tetap dapat melihat materi & jadwal yang tersimpan.') }}</span>
       </div>
 
-      <div class="max-w-5xl mx-auto flex items-center justify-between relative z-10">
-        <div class="flex items-center gap-3">
-          <img :src="`${baseUrl}images/bws-logo-primary.png`" alt="Bank Woori Saudara" class="h-8 w-auto object-contain" />
-          <div class="h-6 w-px bg-slate-200 hidden sm:block"></div>
-          <div>
-            <div class="flex items-center gap-1.5">
-              <span class="font-extrabold text-sm tracking-tight text-[#002855]">LIS</span>
-              <span class="bg-[#EBF4FC] text-[#0067AC] text-[9px] font-bold px-1.5 py-0.2 rounded-full border border-blue-200">
-                {{ l('Participant Portal', 'Portal Peserta') }}
+      <!-- Compact Top Utility Header -->
+      <header class="bg-white/90 backdrop-blur-md border-b border-slate-200/80 px-4 sm:px-6 py-3 sticky top-0 z-30 shadow-[0_1px_12px_-6px_rgba(0,40,85,0.08)]">
+        <div class="max-w-6xl mx-auto flex items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <button
+              type="button"
+              @click="mobileSidebarOpen = true"
+              class="md:hidden w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-[#002855] flex items-center justify-center transition cursor-pointer shrink-0"
+              :aria-label="l('Open menu', 'Buka menu')"
+            >
+              <Menu class="w-4 h-4" />
+            </button>
+
+            <h2 class="text-base sm:text-lg font-extrabold text-[#002855] truncate">
+              {{ activeHeaderTitle }}
+            </h2>
+
+            <span
+              v-if="isPreviewMode"
+              class="hidden sm:inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200 shrink-0"
+            >
+              {{ l('Preview Mode', 'Mode Pratinjau') }}
+            </span>
+          </div>
+
+          <div class="flex items-center gap-2 shrink-0">
+            <!-- Fiscal Year Filter -->
+            <label class="sr-only" for="participant-year-filter">
+              {{ l('Fiscal Year', 'Tahun Fiskal') }}
+            </label>
+            <select
+              id="participant-year-filter"
+              :value="selectedYearValue"
+              @change="handleYearChange"
+              class="h-8 rounded-full border border-slate-200 bg-[#f4f6f9] hover:bg-slate-100 px-3 text-xs font-bold text-[#002855] focus:outline-none focus:border-[#0067AC] transition cursor-pointer"
+              :title="l('Filter by fiscal year', 'Filter berdasarkan tahun fiskal')"
+            >
+              <option v-for="yr in availableYears" :key="yr" :value="String(yr)">
+                {{ yr }}
+              </option>
+              <option value="all">{{ l('All Years', 'Semua Tahun') }}</option>
+            </select>
+
+            <LanguageSwitcher compact />
+
+            <button
+              type="button"
+              @click="refetch()"
+              class="w-8 h-8 rounded-full bg-[#f4f6f9] hover:bg-bws-50 hover:text-[#0067AC] text-slate-500 flex items-center justify-center transition cursor-pointer"
+              :title="l('Sync Data', 'Sinkronkan Data')"
+              :aria-label="l('Sync Data', 'Sinkronkan Data')"
+            >
+              <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin text-[#0067AC]': isFetching }" />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Main Content -->
+      <main class="max-w-6xl mx-auto px-4 sm:px-6 py-5 w-full flex-1 flex flex-col gap-5">
+        <div v-if="toastMsg" class="bg-bws-50 border border-bws-200 text-[#0067AC] px-4 py-2.5 rounded-2xl text-xs flex items-center justify-between shadow-2xs">
+          <span class="flex items-center gap-2">
+            <CheckCircle class="w-4 h-4 shrink-0" />
+            <span>{{ toastMsg }}</span>
+          </span>
+          <button type="button" @click="toastMsg = ''" class="font-bold cursor-pointer" :aria-label="l('Dismiss', 'Tutup')">&times;</button>
+        </div>
+
+        <div v-if="toastError" class="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-2.5 rounded-2xl text-xs flex items-center justify-between shadow-2xs">
+          <span>{{ toastError }}</span>
+          <button type="button" @click="toastError = ''" class="font-bold cursor-pointer" :aria-label="l('Dismiss', 'Tutup')">&times;</button>
+        </div>
+
+        <!-- Secondary Sub-Tabs & Training Hours Progress (inside My Classes section only) -->
+        <div
+          v-if="['classes', 'tasks', 'certificates'].includes(activeTab)"
+          class="bg-white rounded-2xl p-4 shadow-xs border border-slate-200/80 flex flex-col gap-3"
+        >
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="flex items-center gap-2 overflow-x-auto">
+              <button
+                type="button"
+                @click="navigateToTab('classes')"
+                class="px-3.5 py-1.5 rounded-full text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer"
+                :class="activeTab === 'classes' ? 'bg-[#0067AC] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
+              >
+                <Calendar class="w-3.5 h-3.5" />
+                <span>{{ l('My Classes', 'Kelas Saya') }} ({{ enrolledClasses.length }})</span>
+              </button>
+
+              <button
+                type="button"
+                @click="navigateToTab('tasks')"
+                class="px-3.5 py-1.5 rounded-full text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer"
+                :class="activeTab === 'tasks' ? 'bg-[#0067AC] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
+              >
+                <FileText class="w-3.5 h-3.5" />
+                <span>{{ l('Assignments', 'Penugasan') }} ({{ tasks.length }})</span>
+              </button>
+
+              <button
+                type="button"
+                @click="navigateToTab('certificates')"
+                class="px-3.5 py-1.5 rounded-full text-xs font-bold transition flex items-center gap-1.5 shrink-0 cursor-pointer"
+                :class="activeTab === 'certificates' ? 'bg-[#0067AC] text-white shadow-xs' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'"
+              >
+                <Award class="w-3.5 h-3.5" />
+                <span>{{ l('Certificates', 'Sertifikat') }} ({{ certifiedClasses.length }})</span>
+              </button>
+            </div>
+
+            <div class="flex items-center gap-3 text-xs sm:min-w-64">
+              <span class="font-semibold text-slate-600 flex items-center gap-1.5 whitespace-nowrap">
+                <Clock class="w-3.5 h-3.5 text-[#0067AC]" />
+                {{ l('Training Hours:', 'Jam Pelatihan:') }}
               </span>
-            </div>
-            <p class="text-[10px] text-gray-400">Learning Integrated System</p>
-          </div>
-        </div>
-
-        <div class="flex items-center gap-2">
-          <LanguageSwitcher compact />
-
-          <button
-            type="button"
-            @click="refetch()"
-            class="w-8 h-8 rounded-full bg-[#f4f6f5] hover:bg-blue-50 hover:text-[#0067AC] text-gray-500 flex items-center justify-center transition cursor-pointer"
-            :title="l('Sync Data', 'Sinkronkan Data')"
-          >
-            <RefreshCw class="w-3.5 h-3.5" :class="{ 'animate-spin text-[#0067AC]': isFetching }" />
-          </button>
-
-          <a
-            v-if="canOpenAdminPortal"
-            :href="adminPortalUrl"
-            class="hidden sm:inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-gray-100 hover:bg-gray-200 text-xs font-semibold text-gray-700 transition"
-            :title="l('Open Admin Portal', 'Buka Portal Admin')"
-          >
-            <span>{{ l('Admin Portal', 'Portal Admin') }} &rarr;</span>
-          </a>
-
-          <button
-            type="button"
-            @click="handleLogoutClick"
-            class="w-8 h-8 rounded-full bg-[#f4f6f5] hover:bg-rose-50 hover:text-rose-600 text-gray-500 flex items-center justify-center transition cursor-pointer"
-            :title="l('Sign Out', 'Keluar')"
-          >
-            <LogOut class="w-4 h-4" />
-          </button>
-        </div>
-      </div>
-    </header>
-
-    <!-- Main Content -->
-    <main class="max-w-5xl mx-auto px-4 py-4 w-full flex-1 flex flex-col gap-4">
-      <div v-if="toastMsg" class="bg-[#EBF4FC] border border-blue-200 text-[#0067AC] px-4 py-2.5 rounded-2xl text-xs flex items-center justify-between shadow-2xs">
-        <span class="flex items-center gap-2">
-          <CheckCircle class="w-4 h-4 shrink-0" />
-          <span>{{ toastMsg }}</span>
-        </span>
-        <button type="button" @click="toastMsg = ''" class="font-bold cursor-pointer">&times;</button>
-      </div>
-
-      <div v-if="toastError" class="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-2.5 rounded-2xl text-xs flex items-center justify-between shadow-2xs">
-        <span>{{ toastError }}</span>
-        <button type="button" @click="toastError = ''" class="font-bold cursor-pointer">&times;</button>
-      </div>
-
-      <!-- Employee Profile & Learning Hours Strip -->
-      <div class="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 flex flex-col gap-4">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div class="flex items-center gap-3">
-            <div class="w-12 h-12 rounded-2xl bg-[#EBF4FC] text-[#0067AC] flex items-center justify-center font-black text-lg border border-blue-200 shrink-0">
-              {{ currentUser?.name ? currentUser.name[0] : 'U' }}
-            </div>
-            <div>
-              <p class="text-[11px] font-bold uppercase tracking-wider text-[#0067AC]">
-                {{ l('Hi,', 'Halo,') }}
-              </p>
-              <h2 class="font-extrabold text-base text-[#002855] leading-tight">
-                {{ currentUser?.name || l('Bank Woori Saudara Employee', 'Pegawai Bank Woori Saudara') }}
-              </h2>
-              <p class="text-xs text-gray-400 mt-0.5">
-                <span class="font-mono text-[#0067AC] font-semibold">{{ currentUser?.nik || 'NIK-BWS' }}</span> • {{ currentUser?.department || l('Branch Office', 'Kantor Cabang') }}
-              </p>
-            </div>
-          </div>
-
-          <div v-if="isPreviewMode" class="flex items-center gap-2 flex-wrap self-start sm:self-auto">
-            <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-              {{ l('Admin Preview Mode', 'Mode Pratinjau Admin') }}
-            </span>
-          </div>
-        </div>
-
-        <div class="p-3.5 rounded-2xl bg-[#f8faf9] border border-gray-100 space-y-2">
-          <div class="flex items-center justify-between text-xs">
-            <span class="font-semibold text-gray-700 flex items-center gap-1.5">
-              <Clock class="w-3.5 h-3.5 text-[#0067AC]" />
-              {{ l('2026 Accumulated Training Hours:', 'Akumulasi Jam Pelatihan 2026:') }}
-            </span>
-            <span class="font-mono font-bold text-gray-900">
-              {{ completedHours }} / {{ targetHours }} {{ l('Hrs', 'Jam') }}
-            </span>
-          </div>
-
-          <div class="w-full bg-gray-200 rounded-full h-2 overflow-hidden">
-            <div
-              class="bg-[#0067AC] h-2 rounded-full transition-all duration-500"
-              :style="{ width: `${progressPercentage}%` }"
-            ></div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Navigation Tabs (Aligned to Participants Pages + Learner PWA Extras) -->
-      <div class="flex items-center gap-2 border-b border-gray-200 pb-1.5 overflow-x-auto">
-        <button
-          type="button"
-          @click="activeTab = 'dashboard'"
-          class="px-4 py-2 rounded-full text-xs font-semibold transition flex items-center gap-1.5 shrink-0 cursor-pointer"
-          :class="activeTab === 'dashboard' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-white'"
-        >
-          <LayoutDashboard class="w-3.5 h-3.5" />
-          <span>{{ l('Dashboard', 'Beranda') }}</span>
-        </button>
-
-        <button
-          type="button"
-          @click="activeTab = 'classes'"
-          class="px-4 py-2 rounded-full text-xs font-semibold transition flex items-center gap-1.5 shrink-0 cursor-pointer"
-          :class="activeTab === 'classes' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-white'"
-        >
-          <Calendar class="w-3.5 h-3.5" />
-          <span>{{ l('My Classes', 'Kelas Saya') }} ({{ enrolledClasses.length }})</span>
-        </button>
-
-        <button
-          type="button"
-          @click="activeTab = 'transactions'"
-          class="px-4 py-2 rounded-full text-xs font-semibold transition flex items-center gap-1.5 shrink-0 cursor-pointer"
-          :class="activeTab === 'transactions' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-white'"
-        >
-          <Receipt class="w-3.5 h-3.5" />
-          <span>{{ l('Transactions', 'Transaksi') }} ({{ transactions.length }})</span>
-        </button>
-
-        <button
-          type="button"
-          @click="activeTab = 'tasks'"
-          class="px-4 py-2 rounded-full text-xs font-semibold transition flex items-center gap-1.5 shrink-0 cursor-pointer"
-          :class="activeTab === 'tasks' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-white'"
-        >
-          <FileText class="w-3.5 h-3.5" />
-          <span>{{ l('Assignments', 'Penugasan') }} ({{ tasks.length }})</span>
-        </button>
-
-        <button
-          type="button"
-          @click="activeTab = 'certificates'"
-          class="px-4 py-2 rounded-full text-xs font-semibold transition flex items-center gap-1.5 shrink-0 cursor-pointer"
-          :class="activeTab === 'certificates' ? 'bg-[#0067AC] text-white shadow-xs' : 'text-gray-600 hover:bg-white'"
-        >
-          <Award class="w-3.5 h-3.5" />
-          <span>{{ l('Certificates', 'Sertifikat') }}</span>
-        </button>
-      </div>
-
-      <!-- Loading Skeleton -->
-      <div v-if="isLoading" class="space-y-3">
-        <div class="h-28 bg-white rounded-3xl animate-pulse border border-gray-100"></div>
-        <div class="h-28 bg-white rounded-3xl animate-pulse border border-gray-100"></div>
-      </div>
-
-      <!-- ================================================================ -->
-      <!-- TAB 0: DASHBOARD (Participants Pages Sheet Row 2-13)             -->
-      <!-- ================================================================ -->
-      <div v-else-if="activeTab === 'dashboard'" class="space-y-4">
-        <!-- Top Split: Your Attendance Status & Documentation -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <!-- Your Attendance Status -->
-          <div class="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 flex flex-col justify-between gap-4">
-            <div class="flex items-center justify-between">
-              <h3 class="text-xs font-extrabold uppercase tracking-wider text-[#002855]">
-                {{ l('Your Attendance Status', 'Status Kehadiran Anda') }}
-              </h3>
-              <span class="text-[10px] font-bold px-2.5 py-0.5 rounded-full bg-[#EBF4FC] text-[#0067AC]">
-                {{ l('Attendance Summary', 'Ringkasan Kehadiran') }}
-              </span>
-            </div>
-
-            <div class="grid grid-cols-2 gap-3">
-              <div class="p-4 rounded-2xl bg-[#f8fafc] border border-gray-100 text-center">
-                <p class="text-2xl font-black text-[#002855]">
-                  {{ attendedClassesCount }} <span class="text-sm font-bold text-gray-400">{{ l('of', 'dari') }} {{ totalEnrolledCount }}</span>
-                </p>
-                <p class="text-[11px] font-semibold text-gray-500 mt-0.5">{{ l('Classes', 'Kelas') }}</p>
+              <div class="flex-1 bg-slate-200 rounded-full h-2 overflow-hidden min-w-20">
+                <div
+                  class="bg-[#0067AC] h-2 rounded-full transition-all duration-500"
+                  :style="{ width: `${progressPercentage}%` }"
+                ></div>
               </div>
-              <div class="p-4 rounded-2xl bg-[#EBF4FC]/60 border border-blue-100 text-center">
-                <p class="text-2xl font-black font-mono text-[#0067AC]">{{ overallAttendancePct }}%</p>
-                <p class="text-[11px] font-semibold text-[#0067AC] mt-0.5">{{ l('Attendance Rate', 'Tingkat Kehadiran') }}</p>
-              </div>
-            </div>
-          </div>
-
-          <!-- Documentation Photos (DB Doc) -->
-          <div class="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 flex flex-col justify-between gap-3">
-            <div class="flex items-center justify-between">
-              <h3 class="text-xs font-extrabold uppercase tracking-wider text-[#002855]">
-                {{ l('Documentation', 'Dokumentasi Kegiatan') }}
-              </h3>
-              <span class="text-[11px] text-gray-400 font-medium">
-                {{ documentationPhotos.length }} {{ l('Photos', 'Foto') }}
+              <span class="font-mono font-bold text-[#002855] whitespace-nowrap">
+                {{ completedHours }}/{{ targetHours }} {{ l('Hrs', 'Jam') }}
               </span>
             </div>
-
-            <div v-if="documentationPhotos.length === 0" class="flex-1 flex flex-col items-center justify-center py-5 rounded-2xl bg-[#f8fafc] border border-dashed border-gray-200 text-gray-400 text-xs">
-              <ImageIcon class="w-6 h-6 text-gray-300 mb-1" />
-              <span>{{ l('No class documentation photos uploaded yet.', 'Belum ada foto dokumentasi kelas.') }}</span>
-            </div>
-
-            <div v-else class="grid grid-cols-2 gap-2.5">
-              <button
-                v-for="(photo, pIdx) in documentationPhotos.slice(0, 2)"
-                :key="pIdx"
-                type="button"
-                @click="previewPhoto = photo"
-                class="group relative h-24 rounded-2xl overflow-hidden border border-gray-200 bg-gray-100 cursor-pointer text-left"
-              >
-                <img :src="photo.url" :alt="photo.title" class="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
-                <div class="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/70 to-transparent p-2">
-                  <p class="text-[10px] font-bold text-white truncate">{{ photo.class_name || photo.title }}</p>
-                </div>
-              </button>
-            </div>
           </div>
         </div>
 
-        <!-- Bottom Split: Upcoming Classes & On Going Transaction -->
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <!-- Upcoming Classes -->
-          <div class="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 flex flex-col justify-between gap-3">
-            <div class="flex items-center justify-between">
-              <h3 class="text-xs font-extrabold uppercase tracking-wider text-[#002855]">
-                {{ l('Upcoming Classes', 'Kelas Mendatang') }}
-              </h3>
-              <button
-                type="button"
-                @click="activeTab = 'classes'"
-                class="text-[11px] font-bold text-[#0067AC] hover:underline cursor-pointer"
-              >
-                {{ l('View More >>', 'Selengkapnya >>') }}
-              </button>
-            </div>
-
-            <div v-if="upcomingClasses.length === 0" class="py-6 text-center text-xs text-gray-400 bg-[#f8fafc] rounded-2xl">
-              {{ l('No upcoming classes yet.', 'Belum ada kelas mendatang.') }}
-            </div>
-
-            <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                v-for="cls in upcomingClasses.slice(0, 4)"
-                :key="cls.id"
-                type="button"
-                @click="classInfoModal = cls"
-                class="p-3 rounded-2xl bg-[#EBF4FC]/50 hover:bg-[#EBF4FC] border border-blue-100 text-left transition cursor-pointer space-y-1"
-              >
-                <p class="font-bold text-xs text-[#002855] line-clamp-1">{{ cls.program_title }}</p>
-                <p class="text-[10px] font-mono text-[#0067AC]">{{ cls.start_date }} • {{ cls.class_code }}</p>
-                <p class="text-[10px] text-gray-500 truncate">{{ cls.location }}</p>
-              </button>
-            </div>
+        <!-- Loading Skeleton -->
+        <div v-if="isLoading" class="space-y-4">
+          <div class="h-16 w-72 bg-white rounded-2xl animate-pulse border border-slate-100"></div>
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div class="h-40 bg-white rounded-2xl animate-pulse border border-slate-100"></div>
+            <div class="h-40 bg-white rounded-2xl animate-pulse border border-slate-100"></div>
           </div>
-
-          <!-- On Going Transaction -->
-          <div class="bg-white rounded-3xl p-5 shadow-sm border border-gray-100 flex flex-col justify-between gap-3">
-            <div class="flex items-center justify-between">
-              <h3 class="text-xs font-extrabold uppercase tracking-wider text-[#002855]">
-                {{ l('Ongoing Transactions', 'Transaksi Berjalan') }}
-              </h3>
-              <button
-                type="button"
-                @click="activeTab = 'transactions'"
-                class="text-[11px] font-bold text-[#0067AC] hover:underline cursor-pointer"
-              >
-                {{ l('View More >>', 'Selengkapnya >>') }}
-              </button>
-            </div>
-
-            <div v-if="ongoingTransactions.length === 0" class="py-6 text-center text-xs text-gray-400 bg-[#f8fafc] rounded-2xl">
-              {{ l('No ongoing expense claims.', 'Belum ada pengajuan klaim yang berjalan.') }}
-            </div>
-
-            <div v-else class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <button
-                v-for="trx in ongoingTransactions.slice(0, 4)"
-                :key="trx.id"
-                type="button"
-                @click="viewTrxModal = trx"
-                class="p-3 rounded-2xl bg-[#f8fafc] hover:bg-blue-50/50 border border-gray-200 text-left transition cursor-pointer space-y-1"
-              >
-                <p class="font-bold text-xs text-gray-900 line-clamp-1">{{ trx.class_name }}</p>
-                <p class="font-mono text-xs font-extrabold text-[#0067AC]">{{ formatRupiah(trx.amount) }}</p>
-                <p class="text-[10px] text-gray-500 truncate">{{ trx.remarks }}</p>
-              </button>
-            </div>
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div class="h-60 bg-white rounded-2xl animate-pulse border border-slate-100"></div>
+            <div class="h-60 bg-white rounded-2xl animate-pulse border border-slate-100"></div>
           </div>
         </div>
-      </div>
+
+        <!-- ================================================================ -->
+        <!-- TAB 0: DASHBOARD (Wireframe-Aligned Participant Overview)        -->
+        <!-- ================================================================ -->
+        <ParticipantDashboardTab
+          v-else-if="activeTab === 'dashboard'"
+          :user-name="currentUser?.name || ''"
+          :attended-count="attendedClassesCount"
+          :eligible-count="eligibleClassesCount"
+          :excused-count="excusedClassesCount"
+          :attendance-pct="overallAttendancePct"
+          :documentation-photos="documentationPhotos"
+          :upcoming-classes="upcomingClasses"
+          :ongoing-transactions="ongoingTransactions"
+          @navigate="navigateToTab"
+          @select-class="classInfoModal = $event"
+          @select-transaction="viewTrxModal = $event"
+          @preview-photo="openPhotoPreview"
+        />
 
       <!-- ================================================================ -->
       <!-- TAB 1: MY CLASSES (Participants Pages Sheet Row 15-30 + Cards)   -->
@@ -923,7 +930,7 @@ function printPage() {
                 <div class="flex flex-wrap items-center gap-3 text-xs text-gray-500 pt-1">
                   <span class="flex items-center gap-1">
                     <Calendar class="w-3.5 h-3.5 text-[#0067AC]" />
-                    {{ cls.start_date }} {{ l('to', 's/d') }} {{ cls.end_date }}
+                    {{ cls.start_date || '-' }} {{ l('to', 's/d') }} {{ cls.end_date || '-' }}
                   </span>
                   <span class="flex items-center gap-1">
                     <MapPin class="w-3.5 h-3.5 text-rose-500" />
@@ -1111,7 +1118,7 @@ function printPage() {
                       <p class="font-bold text-gray-900">{{ cls.program_title }}</p>
                       <p class="font-mono text-[10px] text-[#0067AC]">{{ cls.class_code }} • {{ cls.batch_name }}</p>
                     </td>
-                    <td class="py-2.5 px-3 whitespace-nowrap text-gray-600">{{ cls.start_date }} - {{ cls.end_date }}</td>
+                    <td class="py-2.5 px-3 whitespace-nowrap text-gray-600">{{ cls.start_date || '-' }} - {{ cls.end_date || '-' }}</td>
                     <td class="py-2.5 px-3 text-gray-600">{{ cls.location }}</td>
                     <td class="py-2.5 px-3 text-center whitespace-nowrap">
                       <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold" :class="getClassHistoryStatusLabel(cls).tone">
@@ -1236,7 +1243,7 @@ function printPage() {
                       <button type="button" @click="viewTrxModal = trx" class="text-[#0067AC] hover:underline cursor-pointer">
                         {{ l('View', 'Lihat') }}
                       </button>
-                      <template v-if="trx.status === 'PENDING_APPROVAL' || trx.status === 'REJECTED'">
+                      <template v-if="canModifyTransaction(trx)">
                         <span class="text-gray-300">/</span>
                         <button type="button" @click="openEditTransactionModal(trx)" class="text-amber-600 hover:underline cursor-pointer">
                           {{ l('Edit', 'Ubah') }}
@@ -1454,7 +1461,7 @@ function printPage() {
           </div>
           <div class="grid grid-cols-3 gap-2">
             <span class="font-semibold text-gray-500">{{ l('Date', 'Tanggal') }}</span>
-            <span class="col-span-2 text-gray-800">{{ classInfoModal.start_date }} - {{ classInfoModal.end_date }}</span>
+            <span class="col-span-2 text-gray-800">{{ classInfoModal.start_date || '-' }} - {{ classInfoModal.end_date || '-' }}</span>
           </div>
           <div class="grid grid-cols-3 gap-2">
             <span class="font-semibold text-gray-500">{{ l('Location', 'Lokasi') }}</span>
@@ -1688,7 +1695,7 @@ function printPage() {
         <div class="flex items-center justify-between pt-2 border-t border-gray-100">
           <div class="flex items-center gap-2">
             <button
-              v-if="viewTrxModal.status === 'PENDING_APPROVAL' || viewTrxModal.status === 'REJECTED'"
+              v-if="canModifyTransaction(viewTrxModal)"
               type="button"
               @click="handleDeleteTransaction(viewTrxModal)"
               class="px-3.5 py-2 rounded-full bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -1697,7 +1704,7 @@ function printPage() {
               <span>{{ l('Delete', 'Hapus') }}</span>
             </button>
             <button
-              v-if="viewTrxModal.status === 'PENDING_APPROVAL' || viewTrxModal.status === 'REJECTED'"
+              v-if="canModifyTransaction(viewTrxModal)"
               type="button"
               @click="openEditTransactionModal(viewTrxModal)"
               class="px-3.5 py-2 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
@@ -1713,20 +1720,62 @@ function printPage() {
       </div>
     </div>
 
-    <!-- Modal: Documentation Photo Preview -->
+    <!-- Modal: Documentation Photo Preview (Authenticated Gallery Lightbox) -->
     <div v-if="previewPhoto" class="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div class="fixed inset-0 bg-slate-950/80 backdrop-blur-xs" @click="previewPhoto = null"></div>
+      <div class="fixed inset-0 bg-slate-950/80 backdrop-blur-xs" @click="previewPhotoIndex = null"></div>
       <div class="relative bg-white rounded-3xl max-w-2xl w-full p-4 shadow-2xl z-10 space-y-3">
-        <div class="flex items-center justify-between">
-          <div>
-            <p class="font-bold text-sm text-[#002855]">{{ previewPhoto.class_name || l('Class Documentation', 'Dokumentasi Kelas') }}</p>
-            <p class="text-[11px] text-gray-400 font-mono">{{ previewPhoto.class_code }}</p>
+        <div class="flex items-center justify-between gap-3">
+          <div class="min-w-0">
+            <p class="font-bold text-sm text-[#002855] truncate">{{ previewPhoto.class_name || l('Class Documentation', 'Dokumentasi Kelas') }}</p>
+            <p class="text-[11px] text-slate-400 font-mono">
+              {{ previewPhoto.class_code }} • {{ previewPhotoIndex + 1 }} / {{ documentationPhotos.length }}
+            </p>
           </div>
-          <button type="button" @click="previewPhoto = null" class="w-8 h-8 rounded-full bg-gray-100 flex items-center justify-center text-gray-500 cursor-pointer">
-            <X class="w-4 h-4" />
-          </button>
+          <div class="flex items-center gap-1.5 shrink-0">
+            <button
+              v-if="documentationPhotos.length > 1"
+              type="button"
+              @click="prevPreviewPhoto"
+              :disabled="previewPhotoIndex === 0"
+              class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 disabled:opacity-40 flex items-center justify-center text-[#002855] cursor-pointer disabled:cursor-not-allowed"
+              :aria-label="l('Previous photo', 'Foto sebelumnya')"
+            >
+              <ChevronLeft class="w-4 h-4" />
+            </button>
+            <button
+              v-if="documentationPhotos.length > 1"
+              type="button"
+              @click="nextPreviewPhoto"
+              :disabled="previewPhotoIndex >= documentationPhotos.length - 1"
+              class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 disabled:opacity-40 flex items-center justify-center text-[#002855] cursor-pointer disabled:cursor-not-allowed"
+              :aria-label="l('Next photo', 'Foto berikutnya')"
+            >
+              <ChevronRight class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              @click="previewPhotoIndex = null"
+              class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 flex items-center justify-center text-slate-500 cursor-pointer"
+              :aria-label="l('Close', 'Tutup')"
+            >
+              <X class="w-4 h-4" />
+            </button>
+          </div>
         </div>
-        <img :src="previewPhoto.url" :alt="previewPhoto.title" class="w-full max-h-[70vh] object-contain rounded-2xl bg-gray-100" />
+
+        <div class="w-full min-h-64 max-h-[70vh] rounded-2xl bg-slate-100 flex items-center justify-center overflow-hidden">
+          <div v-if="previewPhotoLoading" class="w-full h-64 animate-pulse bg-slate-200"></div>
+          <div v-else-if="previewPhotoError || !previewPhotoBlobUrl" class="py-12 px-4 text-center text-slate-500 text-xs flex flex-col items-center gap-2">
+            <ImageIcon class="w-8 h-8 text-slate-300" />
+            <span>{{ l('Unable to load image', 'Gambar tidak dapat dimuat') }}</span>
+          </div>
+          <img
+            v-else
+            :src="previewPhotoBlobUrl"
+            :alt="previewPhoto.title"
+            class="w-full max-h-[70vh] object-contain"
+          />
+        </div>
       </div>
     </div>
 
@@ -2037,20 +2086,19 @@ function printPage() {
           </button>
         </div>
         <div class="space-y-2 text-xs">
-          <a
+          <button
             v-for="(mat, idx) in materialsClass.materials"
             :key="idx"
-            :href="mat.url"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="p-3 rounded-2xl border border-gray-200 hover:border-[#0067AC] flex items-center justify-between gap-2 transition"
+            type="button"
+            @click="handleDownloadMaterial(mat)"
+            class="w-full text-left p-3 rounded-2xl border border-gray-200 hover:border-[#0067AC] flex items-center justify-between gap-2 transition cursor-pointer"
           >
             <div>
               <p class="font-bold text-gray-900">{{ mat.title }}</p>
               <p class="text-[10px] text-gray-400 uppercase">{{ mat.type }}</p>
             </div>
             <Download class="w-4 h-4 text-[#0067AC] shrink-0" />
-          </a>
+          </button>
         </div>
       </div>
     </div>
@@ -2105,57 +2153,38 @@ function printPage() {
       </div>
     </div>
 
-    <!-- Mobile Bottom Nav -->
-    <nav class="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-gray-200 px-3 py-2 flex items-center justify-around z-40 shadow-lg">
+    <!-- Mobile Bottom Nav (3 Core Wireframe Items) -->
+    <nav class="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 px-3 py-2 flex items-center justify-around z-30 shadow-lg">
       <button
         type="button"
-        @click="activeTab = 'dashboard'"
-        class="flex flex-col items-center text-[10px] font-semibold gap-1 cursor-pointer"
-        :class="activeTab === 'dashboard' ? 'text-[#0067AC]' : 'text-gray-400'"
+        @click="navigateToTab('dashboard')"
+        class="flex flex-col items-center text-[10px] font-bold gap-1 cursor-pointer"
+        :class="activeTab === 'dashboard' ? 'text-[#0067AC]' : 'text-slate-400'"
       >
         <LayoutDashboard class="w-4 h-4" />
-        <span>{{ l('Home', 'Beranda') }}</span>
+        <span>{{ l('Dashboard', 'Dasbor') }}</span>
       </button>
 
       <button
         type="button"
-        @click="activeTab = 'classes'"
-        class="flex flex-col items-center text-[10px] font-semibold gap-1 cursor-pointer"
-        :class="activeTab === 'classes' ? 'text-[#0067AC]' : 'text-gray-400'"
+        @click="navigateToTab('classes')"
+        class="flex flex-col items-center text-[10px] font-bold gap-1 cursor-pointer"
+        :class="['classes', 'tasks', 'certificates'].includes(activeTab) ? 'text-[#0067AC]' : 'text-slate-400'"
       >
         <Calendar class="w-4 h-4" />
-        <span>{{ l('Classes', 'Kelas') }}</span>
+        <span>{{ l('My Classes', 'Kelas Saya') }}</span>
       </button>
 
       <button
         type="button"
-        @click="activeTab = 'transactions'"
-        class="flex flex-col items-center text-[10px] font-semibold gap-1 cursor-pointer"
-        :class="activeTab === 'transactions' ? 'text-[#0067AC]' : 'text-gray-400'"
+        @click="navigateToTab('transactions')"
+        class="flex flex-col items-center text-[10px] font-bold gap-1 cursor-pointer"
+        :class="activeTab === 'transactions' ? 'text-[#0067AC]' : 'text-slate-400'"
       >
         <Receipt class="w-4 h-4" />
-        <span>{{ l('Claims', 'Klaim') }}</span>
-      </button>
-
-      <button
-        type="button"
-        @click="activeTab = 'tasks'"
-        class="flex flex-col items-center text-[10px] font-semibold gap-1 cursor-pointer"
-        :class="activeTab === 'tasks' ? 'text-[#0067AC]' : 'text-gray-400'"
-      >
-        <FileText class="w-4 h-4" />
-        <span>{{ l('Tasks', 'Tugas') }}</span>
-      </button>
-
-      <button
-        type="button"
-        @click="activeTab = 'certificates'"
-        class="flex flex-col items-center text-[10px] font-semibold gap-1 cursor-pointer"
-        :class="activeTab === 'certificates' ? 'text-[#0067AC]' : 'text-gray-400'"
-      >
-        <Award class="w-4 h-4" />
-        <span>{{ l('Certs', 'Sertifikat') }}</span>
+        <span>{{ l('Transaction', 'Transaksi') }}</span>
       </button>
     </nav>
+    </div>
   </div>
 </template>

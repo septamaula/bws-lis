@@ -2,20 +2,50 @@ import { onMounted, onUnmounted, ref } from 'vue';
 import apiClient from '@/api/client';
 
 const portalData = ref(null);
+const activeYearFilter = ref(null);
 const isLoading = ref(false);
 const isFetching = ref(false);
+const photoBlobCache = new Map();
 
 export function resetLearnerPortalCache() {
   portalData.value = null;
+  activeYearFilter.value = null;
+  photoBlobCache.forEach((blobUrl) => {
+    try {
+      window.URL.revokeObjectURL(blobUrl);
+    } catch {
+      // Ignore revoke errors during teardown.
+    }
+  });
+  photoBlobCache.clear();
 }
 
-export async function fetchLearnerPortal(showInitialLoader = false) {
+export async function fetchPortalPhotoBlobUrl(streamUrl) {
+  if (!streamUrl) return '';
+  if (photoBlobCache.has(streamUrl)) {
+    return photoBlobCache.get(streamUrl);
+  }
+  const response = await apiClient.get(streamUrl, {
+    responseType: 'blob',
+  });
+  const blobUrl = window.URL.createObjectURL(response.data);
+  photoBlobCache.set(streamUrl, blobUrl);
+  return blobUrl;
+}
+
+export async function fetchLearnerPortal(showInitialLoader = false, year = undefined) {
+  if (year !== undefined) {
+    activeYearFilter.value = year;
+  }
   if (showInitialLoader && !portalData.value) {
     isLoading.value = true;
   }
   isFetching.value = true;
   try {
-    const { data } = await apiClient.get('/portal/learner');
+    const params = activeYearFilter.value !== null && activeYearFilter.value !== undefined
+      ? { year: activeYearFilter.value }
+      : undefined;
+    const { data } = await apiClient.get('/portal/learner', { params });
     portalData.value = data;
     return data;
   } finally {
@@ -46,7 +76,8 @@ export function useLearnerPortal(enabled = true) {
     data: portalData,
     isLoading,
     isFetching,
-    refetch: () => fetchLearnerPortal(false),
+    selectedYear: activeYearFilter,
+    refetch: (year = undefined) => fetchLearnerPortal(false, year),
   };
 }
 
