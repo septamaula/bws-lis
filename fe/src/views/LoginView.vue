@@ -150,6 +150,7 @@ async function switchDestinationAndRetry(nextApp) {
 const loginTheme = computed(() => {
   if (targetApp.value === 'employee') {
     return {
+      page: 'bg-[#F1FAF6]',
       panel: 'bg-[#064E3B]',
       accentText: 'text-emerald-300',
       accentBadge: 'bg-emerald-400/25 border-emerald-300/40 text-emerald-200',
@@ -158,6 +159,7 @@ const loginTheme = computed(() => {
     }
   }
   return {
+    page: 'bg-[#F5F9FD]',
     panel: 'bg-[#002855]',
     accentText: 'text-[#00A0E9]',
     accentBadge: 'bg-[#00A0E9]/25 border-[#00A0E9]/40 text-[#00A0E9]',
@@ -168,7 +170,10 @@ const loginTheme = computed(() => {
 </script>
 
 <template>
-  <div class="min-h-screen bg-white text-slate-800 flex items-center justify-center p-6 sm:p-10 lg:p-12 font-sans selection:bg-[#00A0E9] selection:text-white relative">
+  <div
+    class="min-h-screen text-slate-800 flex items-center justify-center p-6 sm:p-10 lg:p-12 font-sans selection:bg-[#00A0E9] selection:text-white relative transition-colors duration-700 ease-in-out"
+    :class="loginTheme.page"
+  >
     
     <!-- Top-Right Language Switcher -->
     <div class="fixed top-4 right-5 z-50">
