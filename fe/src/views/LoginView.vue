@@ -1,11 +1,11 @@
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import apiClient from '@/api/client'
 import { useI18n } from '@/i18n'
 
-const { l } = useI18n()
+const { l, t } = useI18n()
 import {
   Lock,
   Mail,
@@ -21,7 +21,7 @@ import {
   Award,
   Clock,
   Sparkles,
-  Smartphone,
+  UserRound,
   ShieldAlert,
   X
 } from 'lucide-vue-next'
@@ -101,28 +101,28 @@ async function submit() {
       // language switcher; the backend message is Indonesian-only.
       const accessCopy = {
         ACCOUNT_INACTIVE: {
-          title: l('Account Inactive', 'Akun Tidak Aktif'),
-          message: l('Your account is inactive. Please contact the Administrator.', 'Akun Anda tidak aktif. Silakan hubungi Administrator.')
+          title: t('login.access.accountInactiveTitle'),
+          message: t('login.access.accountInactiveMessage')
         },
         NO_SUPERAPP_ACCESS: {
-          title: l('Portal Access Restricted', 'Akses Aplikasi Dibatasi'),
-          message: l('Your account does not have access to the selected application. Please choose another available application or contact the Administrator.', 'Akun Anda tidak memiliki akses ke aplikasi yang dipilih. Silakan pilih aplikasi lain yang tersedia atau hubungi Administrator.')
+          title: t('login.access.restrictedTitle'),
+          message: t('login.access.restrictedMessageSelectedApp')
         },
         NO_EMPLOYEE_PORTAL_ACCESS: {
-          title: l('Portal Access Restricted', 'Akses Aplikasi Dibatasi'),
-          message: l('Your account does not have access to the selected application. Please choose another available application or contact the Administrator.', 'Akun Anda tidak memiliki akses ke aplikasi yang dipilih. Silakan pilih aplikasi lain yang tersedia atau hubungi Administrator.')
+          title: t('login.access.restrictedTitle'),
+          message: t('login.access.restrictedMessageSelectedApp')
         },
         NO_APP_ACCESS: {
-          title: l('Portal Access Restricted', 'Akses Aplikasi Dibatasi'),
-          message: l('Your account has not been granted access to any application. Please contact the Administrator.', 'Akun Anda belum diberikan akses ke aplikasi mana pun. Silakan hubungi Administrator.')
+          title: t('login.access.restrictedTitle'),
+          message: t('login.access.restrictedMessageAnyApp')
         }
       }
       const copy = accessCopy[resp.code]
       noAccessModal.value = {
         open: true,
         code: resp.code,
-        title: copy?.title || l('Portal Access Restricted', 'Akses Aplikasi Dibatasi'),
-        message: copy?.message || l('You do not have permission to enter the selected application.', 'Anda tidak memiliki akses masuk ke aplikasi yang dipilih.'),
+        title: copy?.title || t('login.access.restrictedTitle'),
+        message: copy?.message || t('login.access.defaultMessage'),
         canSwitchEmployee: Boolean(resp.allowed_apps?.employee) && targetApp.value !== 'employee',
         canSwitchSuperapp: Boolean(resp.allowed_apps?.superapp) && targetApp.value !== 'superapp'
       }
@@ -142,6 +142,29 @@ async function switchDestinationAndRetry(nextApp) {
   targetApp.value = nextApp
   await submit()
 }
+
+/**
+ * Theme tokens that crossfade smoothly between the Admin (Superapps) and
+ * Employee portal identities, so switching destinations feels intentional.
+ */
+const loginTheme = computed(() => {
+  if (targetApp.value === 'employee') {
+    return {
+      panel: 'bg-[#064E3B]',
+      accentText: 'text-emerald-300',
+      accentBadge: 'bg-emerald-400/25 border-emerald-300/40 text-emerald-200',
+      submit:
+        'bg-gradient-to-r from-[#064E3B] via-[#047857] to-[#10B981] hover:from-[#022C22] hover:to-[#059669] shadow-emerald-900/25'
+    }
+  }
+  return {
+    panel: 'bg-[#002855]',
+    accentText: 'text-[#00A0E9]',
+    accentBadge: 'bg-[#00A0E9]/25 border-[#00A0E9]/40 text-[#00A0E9]',
+    submit:
+      'bg-gradient-to-r from-[#002855] via-[#003876] to-[#0067AC] hover:from-[#001D40] hover:to-[#0055A5] shadow-[#003876]/25'
+  }
+})
 </script>
 
 <template>
@@ -176,11 +199,11 @@ async function switchDestinationAndRetry(nextApp) {
 
         <!-- Heading & Subtitle (Havenix Style) -->
         <div class="space-y-1 pb-2">
-          <h1 class="text-3xl sm:text-4xl font-extrabold text-[#002855] tracking-tight">
-            {{ $l('Welcome Back', 'Selamat Datang') }}
+          <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight transition-colors duration-500" :class="targetApp === 'employee' ? 'text-emerald-900' : 'text-[#002855]'">
+            {{ $t('login.welcomeBack') }}
           </h1>
           <p class="text-xs sm:text-sm text-slate-500">
-            {{ $l('Sign in to access the integrated corporate training & certification portal.', 'Silakan masuk untuk mengakses portal pelatihan & sertifikasi terpadu.') }}
+            {{ $t('login.subtitle') }}
           </p>
         </div>
 
@@ -234,39 +257,39 @@ async function switchDestinationAndRetry(nextApp) {
 
           <!-- Destination Portal Choice (Superapps vs Portal Employee) -->
           <div class="space-y-1.5">
-            <label class="block text-xs font-bold text-slate-700">{{ $l('Destination Application', 'Pilih Tujuan Aplikasi') }}</label>
+            <label class="block text-xs font-bold text-slate-700">{{ $t('login.destinationApplication') }}</label>
             <div class="grid grid-cols-2 gap-2.5">
               <button
                 type="button"
                 @click="targetApp = 'superapp'"
-                class="p-3 rounded-2xl border text-left transition flex items-start gap-2.5 cursor-pointer"
+                class="p-3 rounded-2xl border text-left transition-all duration-500 ease-out flex items-start gap-2.5 cursor-pointer"
                 :class="targetApp === 'superapp'
-                  ? 'bg-[#EBF4FC] border-[#0067AC] ring-2 ring-[#0067AC]/20 text-[#002855]'
+                  ? 'bg-[#EBF4FC] border-[#0067AC] ring-2 ring-[#0067AC]/20 text-[#002855] shadow-sm'
                   : 'bg-[#F8FAFC] border-slate-200 text-slate-600 hover:border-slate-300'"
               >
-                <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0" :class="targetApp === 'superapp' ? 'bg-[#0067AC] text-white' : 'bg-white text-slate-500 border border-slate-200'">
+                <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors duration-500" :class="targetApp === 'superapp' ? 'bg-[#0067AC] text-white' : 'bg-white text-slate-500 border border-slate-200'">
                   <ShieldCheck class="w-4 h-4" />
                 </div>
                 <div class="min-w-0">
-                  <span class="block text-xs font-extrabold leading-tight">{{ $l('Superapps', 'Superapps') }}</span>
-                  <span class="block text-[10px] text-slate-500 mt-0.5 leading-tight">{{ $l('LIS Admin & L&D Ops', 'Portal Admin & Ops') }}</span>
+                  <span class="block text-xs font-extrabold leading-tight">{{ $t('login.superapps') }}</span>
+                  <span class="block text-[10px] text-slate-500 mt-0.5 leading-tight">{{ $t('login.superappsSubtitle') }}</span>
                 </div>
               </button>
 
               <button
                 type="button"
                 @click="targetApp = 'employee'"
-                class="p-3 rounded-2xl border text-left transition flex items-start gap-2.5 cursor-pointer"
+                class="p-3 rounded-2xl border text-left transition-all duration-500 ease-out flex items-start gap-2.5 cursor-pointer"
                 :class="targetApp === 'employee'
-                  ? 'bg-emerald-50 border-emerald-600 ring-2 ring-emerald-500/20 text-emerald-950'
+                  ? 'bg-emerald-50 border-emerald-600 ring-2 ring-emerald-500/20 text-emerald-950 shadow-sm'
                   : 'bg-[#F8FAFC] border-slate-200 text-slate-600 hover:border-slate-300'"
               >
-                <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0" :class="targetApp === 'employee' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-500 border border-slate-200'">
-                  <Smartphone class="w-4 h-4" />
+                <div class="w-8 h-8 rounded-xl flex items-center justify-center shrink-0 transition-colors duration-500" :class="targetApp === 'employee' ? 'bg-emerald-600 text-white' : 'bg-white text-slate-500 border border-slate-200'">
+                  <UserRound class="w-4 h-4" />
                 </div>
                 <div class="min-w-0">
-                  <span class="block text-xs font-extrabold leading-tight">{{ $l('Portal Employee', 'Portal Employee') }}</span>
-                  <span class="block text-[10px] text-slate-500 mt-0.5 leading-tight">{{ $l('Self-Service Portal', 'Mandiri Karyawan') }}</span>
+                  <span class="block text-xs font-extrabold leading-tight">{{ $t('login.employeePortal') }}</span>
+                  <span class="block text-[10px] text-slate-500 mt-0.5 leading-tight">{{ $t('login.employeePortalSubtitle') }}</span>
                 </div>
               </button>
             </div>
@@ -287,11 +310,12 @@ async function switchDestinationAndRetry(nextApp) {
             </a>
           </div>
 
-          <!-- Primary Submit Button (Havenix Style in BWS Woori Blue) -->
+          <!-- Primary Submit Button (Havenix Style, themed per destination) -->
           <button
             type="submit"
             :disabled="processing"
-            class="w-full py-4 rounded-2xl bg-gradient-to-r from-[#002855] via-[#003876] to-[#0067AC] hover:from-[#001D40] hover:to-[#0055A5] text-white font-bold text-sm shadow-lg shadow-[#003876]/25 transition transform active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            class="w-full py-4 rounded-2xl text-white font-bold text-sm shadow-lg transition-all duration-500 transform active:scale-[0.98] flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            :class="loginTheme.submit"
           >
             <span v-if="!processing">{{ $l('Sign In', 'Masuk') }}</span>
             <span v-else>{{ $l('Authenticating...', 'Memverifikasi Kredensial...') }}</span>
@@ -311,7 +335,10 @@ async function switchDestinationAndRetry(nextApp) {
       <!-- RIGHT COLUMN: HAVENIX ARCHED GRAPHIC & STATEMENT (~50%)  -->
       <!-- ======================================================== -->
       <div class="lg:col-span-6 flex items-center justify-center h-full">
-        <div class="w-full h-full min-h-[500px] lg:min-h-[620px] rounded-tl-[80px] rounded-br-[80px] rounded-tr-[36px] rounded-bl-[36px] overflow-hidden relative shadow-2xl flex flex-col justify-between p-8 sm:p-10 text-white bg-[#002855]">
+        <div
+          class="w-full h-full min-h-[500px] lg:min-h-[620px] rounded-tl-[80px] rounded-br-[80px] rounded-tr-[36px] rounded-bl-[36px] overflow-hidden relative shadow-2xl flex flex-col justify-between p-8 sm:p-10 text-white transition-colors duration-700 ease-in-out"
+          :class="loginTheme.panel"
+        >
           
           <!-- Background Corporate High-Rise Architecture Photo -->
           <img
@@ -320,13 +347,18 @@ async function switchDestinationAndRetry(nextApp) {
             class="absolute inset-0 w-full h-full object-cover mix-blend-overlay opacity-60 scale-105"
           />
 
-          <!-- Gradient Overlay following BWS Woori Brand -->
-          <div class="absolute inset-0 bg-gradient-to-b from-[#002855]/85 via-[#003876]/60 to-[#002855]/95"></div>
+          <!-- Gradient Overlay following the active destination theme -->
+          <div
+            class="absolute inset-0 transition-opacity duration-700 ease-in-out"
+            :class="targetApp === 'employee'
+              ? 'bg-gradient-to-b from-[#064E3B]/90 via-[#047857]/60 to-[#022C22]/95'
+              : 'bg-gradient-to-b from-[#002855]/85 via-[#003876]/60 to-[#002855]/95'"
+          ></div>
 
           <!-- Top Open Door Arch Graphic / Accent -->
           <div class="relative z-10 flex items-center justify-between">
             <div class="flex items-center gap-2 bg-white/15 backdrop-blur-md px-3.5 py-1.5 rounded-full border border-white/20 text-xs font-semibold text-white">
-              <Sparkles class="w-3.5 h-3.5 text-[#00A0E9]" />
+              <Sparkles class="w-3.5 h-3.5 transition-colors duration-500" :class="loginTheme.accentText" />
               <span>LIS Platform v2.0</span>
             </div>
             <div class="w-8 h-8 rounded-full bg-white/10 backdrop-blur flex items-center justify-center border border-white/20">
@@ -336,21 +368,25 @@ async function switchDestinationAndRetry(nextApp) {
 
           <!-- Center Havenix Statement Text -->
           <div class="relative z-10 space-y-4 max-w-md my-auto pt-10">
-            <div class="inline-block px-3 py-1 rounded-xl bg-[#00A0E9]/25 border border-[#00A0E9]/40 text-[#00A0E9] text-[11px] font-extrabold uppercase tracking-widest">
+            <div class="inline-block px-3 py-1 rounded-xl border text-[11px] font-extrabold uppercase tracking-widest transition-colors duration-500" :class="loginTheme.accentBadge">
               {{ $l('Human Capital Excellence', 'Keunggulan Sumber Daya Manusia') }}
             </div>
             <h2 class="text-2xl sm:text-3xl font-extrabold text-white leading-tight">
-              {{ $l('Accelerating Banking Competency & Integrity Across BWS.', 'Akselerasi Kompetensi & Integritas Perbankan Insan BWS.') }}
+              {{ targetApp === 'employee'
+                ? $l('Empowering Every BWS Employee Through Lifelong Learning.', 'Memberdayakan Setiap Karyawan BWS Melalui Pembelajaran Berkelanjutan.')
+                : $l('Accelerating Banking Competency & Integrity Across BWS.', 'Akselerasi Kompetensi & Integritas Perbankan Insan BWS.') }}
             </h2>
             <p class="text-xs sm:text-sm text-slate-200/90 leading-relaxed">
-              {{ $l('An integrated corporate learning platform powered by Dual-Control (Four-Eyes Principle) authorization, end-to-end learning tracking, and Bank Indonesia compliant audit trails.', 'Platform pelatihan terintegrasi dengan validasi kendali ganda (prinsip empat mata), pemantauan progres pembelajaran menyeluruh, serta rekam jejak audit sesuai ketentuan Bank Indonesia.') }}
+              {{ targetApp === 'employee'
+                ? $l('Your personal self-service portal for training schedules, attendance, certificates, and expense claims.', 'Portal mandiri Anda untuk jadwal pelatihan, kehadiran, sertifikat, dan klaim biaya pelatihan.')
+                : $l('An integrated corporate learning platform powered by Dual-Control (Four-Eyes Principle) authorization, end-to-end learning tracking, and Bank Indonesia compliant audit trails.', 'Platform pelatihan terintegrasi dengan validasi kendali ganda (prinsip empat mata), pemantauan progres pembelajaran menyeluruh, serta rekam jejak audit sesuai ketentuan Bank Indonesia.') }}
             </p>
           </div>
 
           <!-- Bottom Floating Glass Badge -->
           <div class="relative z-10 bg-white/10 backdrop-blur-md border border-white/20 rounded-2xl p-4 sm:p-5 flex items-center justify-between gap-4 shadow-xl">
             <div class="flex items-center gap-3">
-              <div class="w-10 h-10 rounded-xl bg-white/15 text-[#00A0E9] flex items-center justify-center shrink-0">
+              <div class="w-10 h-10 rounded-xl bg-white/15 flex items-center justify-center shrink-0">
                 <ShieldCheck class="w-5 h-5 text-white" />
               </div>
               <div>
@@ -359,7 +395,7 @@ async function switchDestinationAndRetry(nextApp) {
               </div>
             </div>
             <div class="border-l border-white/20 pl-4 text-right">
-              <span class="text-xs font-mono font-extrabold text-[#00A0E9] block">100%</span>
+              <span class="text-xs font-mono font-extrabold block transition-colors duration-500" :class="loginTheme.accentText">100%</span>
               <span class="text-[10px] text-slate-300">{{ $l('Audit Ready', 'Siap Audit') }}</span>
             </div>
           </div>
@@ -374,12 +410,12 @@ async function switchDestinationAndRetry(nextApp) {
       <div class="fixed inset-0 bg-slate-950/65 backdrop-blur-xs" @click="noAccessModal.open = false"></div>
       <div class="relative z-10 bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-gray-100 space-y-4">
         <div class="flex items-start justify-between gap-3">
-          <div class="flex items-start gap-3">
+          <div class="flex items-center gap-3 min-w-0">
             <div class="w-11 h-11 rounded-2xl bg-rose-50 border border-rose-200 text-rose-600 flex items-center justify-center shrink-0">
               <ShieldAlert class="w-5 h-5" />
             </div>
-            <div>
-              <h3 class="text-base font-extrabold text-gray-900">{{ noAccessModal.title }}</h3>
+            <div class="min-w-0">
+              <h3 class="text-base font-extrabold text-gray-900 leading-tight">{{ noAccessModal.title }}</h3>
             </div>
           </div>
           <button type="button" @click="noAccessModal.open = false" class="p-1.5 rounded-full hover:bg-gray-100 text-gray-400 cursor-pointer">
@@ -397,7 +433,7 @@ async function switchDestinationAndRetry(nextApp) {
             @click="noAccessModal.open = false"
             class="px-4 py-2 rounded-full bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold cursor-pointer"
           >
-            {{ $l('Close', 'Tutup') }}
+            {{ $t('common.close') }}
           </button>
           <button
             v-if="noAccessModal.canSwitchEmployee"
@@ -406,7 +442,7 @@ async function switchDestinationAndRetry(nextApp) {
             class="px-5 py-2 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
           >
             <ArrowRight class="w-3.5 h-3.5" />
-            <span>{{ $l('Continue', 'Lanjutkan') }}</span>
+            <span>{{ $t('login.access.continueToEmployee') }}</span>
           </button>
           <button
             v-if="noAccessModal.canSwitchSuperapp"
@@ -415,7 +451,7 @@ async function switchDestinationAndRetry(nextApp) {
             class="px-5 py-2 rounded-full bg-[#0067AC] hover:bg-[#00528c] text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer"
           >
             <ShieldCheck class="w-3.5 h-3.5" />
-            <span>{{ $l('Enter Superapps', 'Masuk ke Superapps') }}</span>
+            <span>{{ $t('login.access.continueToSuperapp') }}</span>
           </button>
         </div>
       </div>

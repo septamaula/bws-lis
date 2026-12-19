@@ -8,7 +8,7 @@ function getInitialLocale() {
     if (saved === 'en' || saved === 'id') {
       return saved
     }
-  } catch (_) {}
+  } catch (_) { }
   return 'en'
 }
 
@@ -23,7 +23,7 @@ export function setLocale(lang) {
   locale.value = lang
   try {
     localStorage.setItem(STORAGE_KEY, lang)
-  } catch (_) {}
+  } catch (_) { }
   if (typeof document !== 'undefined') {
     document.documentElement.lang = lang
   }
@@ -92,6 +92,25 @@ export const messages = {
       exportCsv: 'Export CSV',
       exportExcel: 'Export Excel',
       confirmDelete: 'Confirm Deletion'
+    },
+    login: {
+      welcomeBack: 'Welcome Back',
+      subtitle: 'Sign in to access the integrated corporate training & certification portal.',
+      destinationApplication: 'Destination Application',
+      superapps: 'Superapps',
+      superappsSubtitle: 'LIS Admin & L&D Ops',
+      employeePortal: 'Employee Portal',
+      employeePortalSubtitle: 'Self-Service Portal',
+      access: {
+        restrictedTitle: 'Portal Access Restricted',
+        accountInactiveTitle: 'Account Inactive',
+        accountInactiveMessage: 'Your account is inactive. Please contact the Administrator.',
+        restrictedMessageSelectedApp: 'Your account does not have access to the selected application. Please choose another available application or contact the Administrator.',
+        restrictedMessageAnyApp: 'Your account has not been granted access to any application. Please contact the Administrator.',
+        defaultMessage: 'You do not have permission to enter the selected application.',
+        continueToEmployee: 'Continue to Employee Portal',
+        continueToSuperapp: 'Enter Superapps'
+      }
     }
   },
   id: {
@@ -137,6 +156,25 @@ export const messages = {
       exportCsv: 'Ekspor CSV',
       exportExcel: 'Ekspor Excel',
       confirmDelete: 'Konfirmasi Hapus Data'
+    },
+    login: {
+      welcomeBack: 'Selamat Datang',
+      subtitle: 'Silakan masuk untuk mengakses portal pelatihan & sertifikasi terpadu.',
+      destinationApplication: 'Pilih Tujuan Aplikasi',
+      superapps: 'Superapps',
+      superappsSubtitle: 'Portal Admin & Ops',
+      employeePortal: 'Portal Karyawan',
+      employeePortalSubtitle: 'Portal Mandiri Karyawan',
+      access: {
+        restrictedTitle: 'Akses Aplikasi Dibatasi',
+        accountInactiveTitle: 'Akun Tidak Aktif',
+        accountInactiveMessage: 'Akun Anda tidak aktif. Silakan hubungi Administrator.',
+        restrictedMessageSelectedApp: 'Akun Anda tidak memiliki akses ke aplikasi yang dipilih. Silakan pilih aplikasi lain yang tersedia atau hubungi Administrator.',
+        restrictedMessageAnyApp: 'Akun Anda belum diberikan akses ke aplikasi mana pun. Silakan hubungi Administrator.',
+        defaultMessage: 'Anda tidak memiliki akses masuk ke aplikasi yang dipilih.',
+        continueToEmployee: 'Lanjutkan ke Portal Karyawan',
+        continueToSuperapp: 'Masuk ke Superapps'
+      }
     }
   }
 }
