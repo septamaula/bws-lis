@@ -25,6 +25,8 @@ class Karyawan extends Model
         'account_number',
         'account_name',
         'departemen',
+        'direktorat',
+        'unit',
         'jabatan',
         'kantor_cabang',
         'golongan',

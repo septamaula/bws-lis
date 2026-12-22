@@ -655,12 +655,14 @@ class UserRbacApiController extends Controller
         if ($request->filled('search')) {
             $s = trim($request->search);
             $query->where(function ($q) use ($s) {
-                $q->where('nama', 'ilike', "%{$s}%")
-                    ->orWhere('nik', 'ilike', "%{$s}%")
-                    ->orWhere('email', 'ilike', "%{$s}%")
-                    ->orWhere('departemen', 'ilike', "%{$s}%")
-                    ->orWhere('jabatan', 'ilike', "%{$s}%")
-                    ->orWhere('kantor_cabang', 'ilike', "%{$s}%");
+                $q->where('nama', 'like', "%{$s}%")
+                    ->orWhere('nik', 'like', "%{$s}%")
+                    ->orWhere('email', 'like', "%{$s}%")
+                    ->orWhere('departemen', 'like', "%{$s}%")
+                    ->orWhere('direktorat', 'like', "%{$s}%")
+                    ->orWhere('unit', 'like', "%{$s}%")
+                    ->orWhere('jabatan', 'like', "%{$s}%")
+                    ->orWhere('kantor_cabang', 'like', "%{$s}%");
             });
         }
 
@@ -704,8 +706,10 @@ class UserRbacApiController extends Controller
             'account_number' => 'nullable|string|max:60',
             'account_name' => 'nullable|string|max:150',
             'departemen' => 'required|string|max:100',
+            'direktorat' => 'nullable|string|max:120',
+            'unit' => 'nullable|string|max:120',
             'jabatan' => 'required|string|max:100',
-            'kantor_cabang' => 'required|string|max:100',
+            'kantor_cabang' => 'nullable|string|max:100',
             'golongan' => 'nullable|string|max:50',
             'st_kerja' => 'required|string|max:30',
             'tgl_masuk' => 'nullable|date',
@@ -716,8 +720,15 @@ class UserRbacApiController extends Controller
             'password' => 'nullable|string|min:6',
         ]);
 
+        $unitOrBranch = trim((string) ($validated['unit'] ?? $validated['kantor_cabang'] ?? '')) ?: 'Kantor Pusat Sudirman';
+        $branchOrUnit = trim((string) ($validated['kantor_cabang'] ?? '')) ?: $unitOrBranch;
+        $stKerja = strtoupper(trim((string) ($validated['st_kerja'] ?? 'AKTIF')));
+        if (in_array($stKerja, ['TETAP', 'ACTIVE'], true)) {
+            $stKerja = 'AKTIF';
+        }
+
         $karyawan = Karyawan::create([
-            'nik' => $validated['nik'],
+            'nik' => trim($validated['nik']),
             'nama' => $validated['nama'],
             'nama_panggilan' => $validated['nama_panggilan'] ?? explode(' ', $validated['nama'])[0],
             'jk' => $validated['jk'] ?? 'L',
@@ -727,13 +738,15 @@ class UserRbacApiController extends Controller
             'account_number' => $validated['account_number'] ?? null,
             'account_name' => $validated['account_name'] ?? $validated['nama'],
             'departemen' => $validated['departemen'],
+            'direktorat' => $validated['direktorat'] ?? null,
+            'unit' => $unitOrBranch,
             'jabatan' => $validated['jabatan'],
-            'kantor_cabang' => $validated['kantor_cabang'],
+            'kantor_cabang' => $branchOrUnit,
             'golongan' => $validated['golongan'] ?? 'Officer',
-            'st_kerja' => $validated['st_kerja'] ?? 'AKTIF',
+            'st_kerja' => $stKerja,
             'tgl_masuk' => $validated['tgl_masuk'] ?? now()->toDateString(),
             'target_jam_pelatihan' => $validated['target_jam_pelatihan'] ?? 20,
-            'is_active' => ($validated['st_kerja'] === 'AKTIF'),
+            'is_active' => ! in_array($stKerja, ['RESIGN', 'NONAKTIF', 'DISABLED'], true),
         ]);
 
         $this->syncLinkedUserFromKaryawan($karyawan, $validated);
@@ -766,8 +779,10 @@ class UserRbacApiController extends Controller
             'account_number' => 'nullable|string|max:60',
             'account_name' => 'nullable|string|max:150',
             'departemen' => 'required|string|max:100',
+            'direktorat' => 'nullable|string|max:120',
+            'unit' => 'nullable|string|max:120',
             'jabatan' => 'required|string|max:100',
-            'kantor_cabang' => 'required|string|max:100',
+            'kantor_cabang' => 'nullable|string|max:100',
             'golongan' => 'nullable|string|max:50',
             'st_kerja' => 'required|string|max:30',
             'tgl_masuk' => 'nullable|date',
@@ -778,8 +793,15 @@ class UserRbacApiController extends Controller
             'password' => 'nullable|string|min:6',
         ]);
 
+        $unitOrBranch = trim((string) ($validated['unit'] ?? $validated['kantor_cabang'] ?? '')) ?: ($karyawan->unit ?: $karyawan->kantor_cabang ?: 'Kantor Pusat Sudirman');
+        $branchOrUnit = trim((string) ($validated['kantor_cabang'] ?? '')) ?: $unitOrBranch;
+        $stKerja = strtoupper(trim((string) $validated['st_kerja']));
+        if (in_array($stKerja, ['TETAP', 'ACTIVE'], true)) {
+            $stKerja = 'AKTIF';
+        }
+
         $karyawan->update([
-            'nik' => $validated['nik'],
+            'nik' => trim($validated['nik']),
             'nama' => $validated['nama'],
             'nama_panggilan' => $validated['nama_panggilan'] ?? $karyawan->nama_panggilan,
             'jk' => $validated['jk'] ?? $karyawan->jk,
@@ -789,13 +811,15 @@ class UserRbacApiController extends Controller
             'account_number' => array_key_exists('account_number', $validated) ? $validated['account_number'] : $karyawan->account_number,
             'account_name' => array_key_exists('account_name', $validated) ? $validated['account_name'] : $karyawan->account_name,
             'departemen' => $validated['departemen'],
+            'direktorat' => array_key_exists('direktorat', $validated) ? $validated['direktorat'] : $karyawan->direktorat,
+            'unit' => $unitOrBranch,
             'jabatan' => $validated['jabatan'],
-            'kantor_cabang' => $validated['kantor_cabang'],
+            'kantor_cabang' => $branchOrUnit,
             'golongan' => $validated['golongan'] ?? $karyawan->golongan,
-            'st_kerja' => $validated['st_kerja'],
+            'st_kerja' => $stKerja,
             'tgl_masuk' => $validated['tgl_masuk'] ?? $karyawan->tgl_masuk,
             'target_jam_pelatihan' => $validated['target_jam_pelatihan'] ?? $karyawan->target_jam_pelatihan,
-            'is_active' => ($validated['st_kerja'] === 'AKTIF'),
+            'is_active' => ! in_array($stKerja, ['RESIGN', 'NONAKTIF', 'DISABLED'], true),
         ]);
 
         $this->syncLinkedUserFromKaryawan($karyawan, $validated);
@@ -910,6 +934,8 @@ class UserRbacApiController extends Controller
      */
     public function importKaryawan(Request $request): JsonResponse
     {
+        @set_time_limit(180);
+
         $validated = $request->validate([
             'mode' => 'required|in:preview,commit',
             'disable_missing' => 'nullable|boolean',
@@ -941,6 +967,31 @@ class UserRbacApiController extends Controller
             }
 
             return $fallback;
+        };
+
+        $parseDate = static function ($val): ?string {
+            if ($val === null || $val === '') {
+                return null;
+            }
+            if (is_numeric($val)) {
+                $serial = (int) floor((float) $val);
+                if ($serial > 20000 && $serial < 80000) {
+                    return \Carbon\Carbon::create(1899, 12, 30)->addDays($serial)->toDateString();
+                }
+            }
+            $str = trim((string) $val);
+            if ($str === '') {
+                return null;
+            }
+            try {
+                if (preg_match('/^\d{1,2}\/\d{1,2}\/\d{4}$/', $str)) {
+                    return \Carbon\Carbon::createFromFormat('d/m/Y', $str)->toDateString();
+                }
+
+                return \Carbon\Carbon::parse($str)->toDateString();
+            } catch (\Throwable) {
+                return null;
+            }
         };
 
         $seenNiks = [];
@@ -995,7 +1046,15 @@ class UserRbacApiController extends Controller
             }
             $seenNiks[$nikKey] = true;
 
+            // Strict NIK-first matching so existing NIKs always UPDATE and never create duplicates
             $existing = $existingByNik->get($nikKey);
+            $matchedBy = $existing ? 'NIK' : null;
+            if (! $existing && $email !== '') {
+                $existing = $existingAll->first(fn ($k) => strtolower(trim((string) $k->email)) === strtolower($email));
+                if ($existing) {
+                    $matchedBy = 'EMAIL';
+                }
+            }
             $resolvedEmail = $email !== ''
                 ? $email
                 : ($existing?->email ?: strtolower(preg_replace('/[^A-Za-z0-9._-]/', '', $nik)).'@bws.co.id');
@@ -1004,13 +1063,20 @@ class UserRbacApiController extends Controller
             $jk = in_array($jkRaw, ['P', 'F', 'FEMALE', 'PEREMPUAN', 'WANITA'], true) ? 'P' : 'L';
 
             $stRaw = strtoupper(trim((string) ($raw['st_kerja'] ?? ($existing?->st_kerja ?? 'AKTIF'))));
-            if (in_array($stRaw, ['ACTIVE', 'TETAP'], true)) {
+            if (in_array($stRaw, ['ACTIVE', 'TETAP', 'PERMANENT'], true)) {
                 $stRaw = 'AKTIF';
+            } elseif (in_array($stRaw, ['CONTRACT'], true)) {
+                $stRaw = 'KONTRAK';
             } elseif (in_array($stRaw, ['DISABLED', 'INACTIVE', 'TIDAK AKTIF'], true)) {
                 $stRaw = 'NONAKTIF';
             }
             $allowedStatuses = ['AKTIF', 'KONTRAK', 'PROBATION', 'RESIGN', 'NONAKTIF'];
             $stKerja = in_array($stRaw, $allowedStatuses, true) ? $stRaw : 'AKTIF';
+
+            $direktorat = trim((string) ($raw['direktorat'] ?? ($existing?->direktorat ?? '')));
+            $unit = trim((string) ($raw['unit'] ?? ($raw['kantor_cabang'] ?? ($existing?->unit ?: ($existing?->kantor_cabang ?: 'Kantor Pusat Sudirman')))));
+            $branch = trim((string) ($raw['kantor_cabang'] ?? '')) ?: $unit;
+            $joinDate = $parseDate($raw['tgl_masuk'] ?? null) ?? ($existing?->tgl_masuk ? \Carbon\Carbon::parse($existing->tgl_masuk)->toDateString() : now()->toDateString());
 
             $roleInput = strtolower(trim((string) ($raw['role_name'] ?? '')));
             $matchedLevel = $roleInput !== '' ? $levelsByName->get($roleInput) : null;
@@ -1045,10 +1111,13 @@ class UserRbacApiController extends Controller
                 'email' => $resolvedEmail,
                 'hp' => trim((string) ($raw['hp'] ?? ($existing?->hp ?: '+62 811-'))),
                 'departemen' => trim((string) ($raw['departemen'] ?? ($existing?->departemen ?: 'Human Capital'))),
+                'direktorat' => $direktorat,
+                'unit' => $unit,
                 'jabatan' => trim((string) ($raw['jabatan'] ?? ($existing?->jabatan ?: 'Staff'))),
-                'kantor_cabang' => trim((string) ($raw['kantor_cabang'] ?? ($existing?->kantor_cabang ?: 'Kantor Pusat Sudirman'))),
+                'kantor_cabang' => $branch,
                 'golongan' => trim((string) ($raw['golongan'] ?? ($existing?->golongan ?: 'Officer'))),
                 'st_kerja' => $stKerja,
+                'tgl_masuk' => $joinDate,
                 'target_jam_pelatihan' => max(1, (int) ($raw['target_jam_pelatihan'] ?? ($existing?->target_jam_pelatihan ?? 20))),
                 'bank_name' => trim((string) ($raw['bank_name'] ?? ($existing?->bank_name ?? ''))),
                 'account_number' => trim((string) ($raw['account_number'] ?? ($existing?->account_number ?? ''))),
@@ -1060,7 +1129,11 @@ class UserRbacApiController extends Controller
                 'action' => $action,
                 'note' => $action === 'CREATE'
                     ? 'Karyawan & akun user baru akan dibuat otomatis'
-                    : ($action === 'RESTORE' ? 'Data terhapus akan dipulihkan & diaktifkan kembali' : 'Data & akun user terhubung akan diperbarui'),
+                    : ($action === 'RESTORE'
+                        ? 'NIK eksisting terhapus akan dipulihkan & diperbarui (tanpa duplikasi)'
+                        : ($matchedBy === 'EMAIL'
+                            ? 'Email sudah terdaftar -> Data karyawan & NIK akan diperbarui'
+                            : 'NIK sudah terdaftar -> Data karyawan & akun user akan diperbarui (tanpa duplikasi)')),
             ];
         }
 
@@ -1150,7 +1223,31 @@ class UserRbacApiController extends Controller
                 }
 
                 $isActiveEmp = ! in_array($r['st_kerja'], ['NONAKTIF', 'RESIGN'], true);
-                $karyawan = Karyawan::withTrashed()->where('nik', $r['nik'])->first();
+                $nikNormalized = strtolower(trim((string) $r['nik']));
+                $emailNormalized = strtolower(trim((string) $r['email']));
+
+                // Match strictly by normalized NIK first, fallback to email only if NIK is new
+                $karyawan = Karyawan::withTrashed()
+                    ->whereRaw('LOWER(TRIM(nik)) = ?', [$nikNormalized])
+                    ->first();
+
+                if (! $karyawan && $emailNormalized !== '') {
+                    $karyawan = Karyawan::withTrashed()
+                        ->whereRaw('LOWER(TRIM(email)) = ?', [$emailNormalized])
+                        ->first();
+                }
+
+                // Prevent email collision if another NIK record holds the same email
+                if ($karyawan && $emailNormalized !== '') {
+                    $emailOwner = Karyawan::withTrashed()
+                        ->whereRaw('LOWER(TRIM(email)) = ?', [$emailNormalized])
+                        ->where('karyawan_id', '!=', $karyawan->karyawan_id)
+                        ->first();
+                    if ($emailOwner) {
+                        $emailOwner->email = $emailOwner->nik.'+'.time().'@disabled.local';
+                        $emailOwner->save();
+                    }
+                }
 
                 $payload = [
                     'nik' => $r['nik'],
@@ -1160,10 +1257,13 @@ class UserRbacApiController extends Controller
                     'email' => $r['email'],
                     'hp' => $r['hp'],
                     'departemen' => $r['departemen'],
+                    'direktorat' => $r['direktorat'] ?: null,
+                    'unit' => $r['unit'] ?: $r['kantor_cabang'],
                     'jabatan' => $r['jabatan'],
                     'kantor_cabang' => $r['kantor_cabang'],
                     'golongan' => $r['golongan'],
                     'st_kerja' => $r['st_kerja'],
+                    'tgl_masuk' => $r['tgl_masuk'] ?? now()->toDateString(),
                     'target_jam_pelatihan' => $r['target_jam_pelatihan'],
                     'bank_name' => $r['bank_name'] ?: null,
                     'account_number' => $r['account_number'] ?: null,
@@ -1177,7 +1277,6 @@ class UserRbacApiController extends Controller
                     }
                     $karyawan->update($payload);
                 } else {
-                    $payload['tgl_masuk'] = now()->toDateString();
                     $karyawan = Karyawan::create($payload);
                 }
 

@@ -41,10 +41,12 @@ const form = ref({
   jk: 'L',
   email: '',
   hp: '+62 811-',
-  departemen: 'Human Capital',
+  departemen: 'Divisi Learning & Development',
+  direktorat: 'Kepatuhan',
+  unit: 'Learning & Development',
   jabatan: 'Staff Diklat',
   kantor_cabang: 'Kantor Pusat Sudirman',
-  golongan: 'Officer',
+  golongan: 'B',
   st_kerja: 'AKTIF',
   tgl_masuk: new Date().toISOString().split('T')[0],
   target_jam_pelatihan: 20,
@@ -70,8 +72,10 @@ function hydrateForm() {
       email: k.email || '',
       hp: k.hp || '',
       departemen: k.departemen || '',
+      direktorat: k.direktorat || '',
+      unit: k.unit || k.kantor_cabang || '',
       jabatan: k.jabatan || '',
-      kantor_cabang: k.kantor_cabang || 'Kantor Pusat Sudirman',
+      kantor_cabang: k.kantor_cabang || k.unit || 'Kantor Pusat Sudirman',
       golongan: k.golongan || 'Officer',
       st_kerja: k.st_kerja || 'AKTIF',
       tgl_masuk: k.tgl_masuk ? String(k.tgl_masuk).split('T')[0] : new Date().toISOString().split('T')[0],
@@ -86,16 +90,18 @@ function hydrateForm() {
     }
   } else {
     form.value = {
-      nik: 'BWS-EMP-' + Math.floor(1000 + Math.random() * 9000),
+      nik: '0' + Math.floor(1000000 + Math.random() * 8999999),
       nama: '',
       nama_panggilan: '',
       jk: 'L',
       email: '',
       hp: '+62 811-',
-      departemen: 'Human Capital',
-      jabatan: 'Staff Diklat',
-      kantor_cabang: 'Kantor Pusat Sudirman',
-      golongan: 'Officer',
+      departemen: 'Divisi Learning & Development',
+      direktorat: 'Kepatuhan',
+      unit: 'Learning & Development',
+      jabatan: '',
+      kantor_cabang: 'Learning & Development',
+      golongan: 'B',
       st_kerja: 'AKTIF',
       tgl_masuk: new Date().toISOString().split('T')[0],
       target_jam_pelatihan: 20,
@@ -134,7 +140,10 @@ async function handleSubmit() {
   saving.value = true
   errorMsg.value = ''
   try {
-    const payload = { ...form.value }
+    const payload = {
+      ...form.value,
+      kantor_cabang: form.value.unit || form.value.kantor_cabang || 'Kantor Pusat Sudirman'
+    }
     if (!payload.password) {
       delete payload.password
     }
@@ -248,37 +257,95 @@ async function handleSubmit() {
 
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Employee ID (NIK) *', 'NIK Pegawai *') }}</label>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Employee ID (NIK) *', 'Employee ID (NIK) *') }}</label>
               <input
                 v-model="form.nik"
                 type="text"
                 required
-                :placeholder="l('e.g. BWS-EMP-1020', 'Contoh: BWS-EMP-1020')"
+                :placeholder="l('e.g. 03090883', 'Contoh: 03090883')"
                 class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none font-mono"
               />
             </div>
             <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Full Name *', 'Nama Lengkap *') }}</label>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Name (Full Name) *', 'Name (Nama Lengkap) *') }}</label>
               <input
                 v-model="form.nama"
                 type="text"
                 required
-                :placeholder="l('e.g. Hendro Santoso', 'Contoh: Hendro Santoso')"
+                :placeholder="l('e.g. Rachma Annisanty Taher', 'Contoh: Rachma Annisanty Taher')"
                 class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
               />
             </div>
 
             <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Preferred Name', 'Nama Panggilan') }}</label>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Corporate Email *', 'Email *') }}</label>
+              <div class="relative">
+                <Mail class="w-3.5 h-3.5 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  v-model="form.email"
+                  type="email"
+                  required
+                  placeholder="nama@bankwoorisaudara.com"
+                  class="w-full bg-[#f4f6f5] rounded-xl pl-9 pr-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+            <div>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Jabatan (Job Title) *', 'Jabatan *') }}</label>
               <input
-                v-model="form.nama_panggilan"
+                v-model="form.jabatan"
                 type="text"
-                :placeholder="l('e.g. Hendro', 'Contoh: Hendro')"
+                required
+                :placeholder="l('e.g. Kepala Divisi Learning & Development', 'Contoh: Kepala Divisi Learning & Development')"
+                class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Divisi (Division) *', 'Divisi *') }}</label>
+              <input
+                v-model="form.departemen"
+                type="text"
+                required
+                :placeholder="l('e.g. Divisi Learning & Development', 'Contoh: Divisi Learning & Development')"
                 class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
               />
             </div>
             <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Gender', 'Jenis Kelamin') }}</label>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Direktorat (Directorate)', 'Direktorat') }}</label>
+              <input
+                v-model="form.direktorat"
+                type="text"
+                :placeholder="l('e.g. Kepatuhan', 'Contoh: Kepatuhan')"
+                class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Unit / Branch Work Unit *', 'Unit / Kantor Cabang *') }}</label>
+              <div class="relative">
+                <Building class="w-3.5 h-3.5 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  v-model="form.unit"
+                  type="text"
+                  required
+                  :placeholder="l('e.g. Operasional Pelatihan', 'Contoh: Operasional Pelatihan')"
+                  class="w-full bg-[#f4f6f5] rounded-xl pl-9 pr-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
+                />
+              </div>
+            </div>
+            <div>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Grade', 'Grade / Golongan') }}</label>
+              <input
+                v-model="form.golongan"
+                type="text"
+                :placeholder="l('e.g. B, D, E, F, G', 'Contoh: B, D, E, F, G')"
+                class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Gender', 'Gender (Jenis Kelamin)') }}</label>
               <AppSearchableSelect
                 v-model="form.jk"
                 :options="jkOptions"
@@ -287,82 +354,23 @@ async function handleSubmit() {
                 input-class="bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border-gray-200"
               />
             </div>
-
             <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Corporate Email *', 'Email Korporat *') }}</label>
-              <div class="relative">
-                <Mail class="w-3.5 h-3.5 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  v-model="form.email"
-                  type="email"
-                  required
-                  placeholder="nama@bws.co.id"
-                  class="w-full bg-[#f4f6f5] rounded-xl pl-9 pr-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-                />
-              </div>
-            </div>
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Mobile Number', 'No. Ponsel') }}</label>
-              <input
-                v-model="form.hp"
-                type="text"
-                placeholder="+62 811-xxx"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Department / Division *', 'Departemen / Divisi *') }}</label>
-              <input
-                v-model="form.departemen"
-                type="text"
-                required
-                :placeholder="l('e.g. Information Technology', 'Contoh: Teknologi Informasi')"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-              />
-            </div>
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Job Title *', 'Jabatan *') }}</label>
-              <input
-                v-model="form.jabatan"
-                type="text"
-                required
-                :placeholder="l('e.g. IT Senior Officer', 'Contoh: Pejabat Senior TI')"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Branch Office / Work Unit *', 'Kantor Cabang / Unit Kerja *') }}</label>
-              <div class="relative">
-                <Building class="w-3.5 h-3.5 text-gray-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  v-model="form.kantor_cabang"
-                  type="text"
-                  required
-                  :placeholder="l('e.g. Kantor Pusat Sudirman', 'Contoh: Kantor Pusat Sudirman')"
-                  class="w-full bg-[#f4f6f5] rounded-xl pl-9 pr-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-                />
-              </div>
-            </div>
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Grade / Rank', 'Golongan / Pangkat') }}</label>
-              <input
-                v-model="form.golongan"
-                type="text"
-                :placeholder="l('e.g. Officer / Senior Manager', 'Contoh: Officer / Senior Manager')"
-                class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
-              />
-            </div>
-
-            <div>
-              <label class="font-bold text-gray-700 block mb-1">{{ l('Employment Status *', 'Status Kepegawaian *') }}</label>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Employment Status *', 'Status Kekaryawanan *') }}</label>
               <AppSearchableSelect
                 v-model="form.st_kerja"
                 :options="employeeStKerjaOptions"
                 :placeholder="l('Select status...', 'Pilih status...')"
                 :search-placeholder="l('Search status...', 'Cari status...')"
                 input-class="bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border-gray-200"
+              />
+            </div>
+
+            <div>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Join Date', 'Join Date (Tanggal Masuk)') }}</label>
+              <input
+                v-model="form.tgl_masuk"
+                type="date"
+                class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none font-mono"
               />
             </div>
             <div>
@@ -372,6 +380,25 @@ async function handleSubmit() {
                 type="number"
                 min="1"
                 placeholder="20"
+                class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
+              />
+            </div>
+
+            <div>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Preferred Name', 'Nama Panggilan') }}</label>
+              <input
+                v-model="form.nama_panggilan"
+                type="text"
+                :placeholder="l('Optional nickname', 'Opsional nama panggilan')"
+                class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
+              />
+            </div>
+            <div>
+              <label class="font-bold text-gray-700 block mb-1">{{ l('Mobile Number', 'No. Ponsel') }}</label>
+              <input
+                v-model="form.hp"
+                type="text"
+                placeholder="+62 811-xxx"
                 class="w-full bg-[#f4f6f5] rounded-xl px-3.5 py-2.5 border border-gray-200 focus:border-[#0067AC] focus:bg-white focus:outline-none"
               />
             </div>

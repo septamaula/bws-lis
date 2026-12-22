@@ -1,8 +1,8 @@
 <?php
-$adminUrl  = app()->isProduction() ? url('/admin') : 'http://localhost:5174';
-$mobileUrl = app()->isProduction() ? url('/mobile') : 'http://localhost:5175';
-$adminBadge  = app()->isProduction() ? 'PORTAL ADMIN' : 'PORT 5174';
-$mobileBadge = app()->isProduction() ? 'MOBILE PWA' : 'PORT 5175';
+$adminUrl  = app()->isProduction() ? url('/admin') : 'http://localhost:5173';
+$mobileUrl = app()->isProduction() ? url('/admin/employee') : 'http://localhost:5173/employee';
+$adminBadge  = app()->isProduction() ? 'PORTAL ADMIN' : 'PORT 5173';
+$mobileBadge = app()->isProduction() ? 'EMPLOYEE PWA' : 'PORT 5173';
 ?>
 <!DOCTYPE html>
 <html lang="id">
