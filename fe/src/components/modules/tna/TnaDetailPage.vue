@@ -153,11 +153,12 @@ const detailColumns = computed(() => [
 
 const downloadingDoc = ref(false)
 
-async function downloadDocument() {
+async function downloadDocument(forceDownload = false) {
   if (!proposal.value) return
   downloadingDoc.value = true
   try {
-    const response = await apiClient.get(`/tna/${proposal.value.id}/attachment`, {
+    const query = forceDownload ? '?download=1' : ''
+    const response = await apiClient.get(`/tna/${proposal.value.id}/attachment${query}`, {
       responseType: 'blob'
     })
 
@@ -168,13 +169,22 @@ async function downloadDocument() {
       return
     }
 
-    const blob = new Blob([response.data], { type: 'application/pdf' })
+    const blob = new Blob([response.data], { type: response.headers['content-type'] || 'application/pdf' })
     const url = window.URL.createObjectURL(blob)
-    window.open(url, '_blank')
+    if (forceDownload) {
+      const link = document.createElement('a')
+      link.href = url
+      link.setAttribute('download', proposal.value.attachment_name || `TNA_${proposal.value.id}.pdf`)
+      document.body.appendChild(link)
+      link.click()
+      link.parentNode.removeChild(link)
+      window.URL.revokeObjectURL(url)
+    } else {
+      window.open(url, '_blank')
+    }
   } catch (err) {
     console.error('Failed to view attachment:', err)
-    // Fallback: direct window.open
-    window.open(`${apiClient.defaults.baseURL || '/api'}/tna/${proposal.value.id}/attachment`, '_blank')
+    alert(l('Failed to access attachment document.', 'Gagal mengakses dokumen lampiran.'))
   } finally {
     downloadingDoc.value = false
   }
@@ -271,7 +281,7 @@ async function downloadDocument() {
             <button
               type="button"
               :disabled="downloadingDoc"
-              @click="downloadDocument"
+              @click="downloadDocument(false)"
               class="group flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-blue-50/70 hover:bg-[#0067AC] text-gray-800 hover:text-white border border-blue-200/80 hover:border-[#0067AC] transition cursor-pointer min-w-0 flex-1 max-w-[200px]"
               :title="$l(`Click to view file: ${proposal.attachment_name}`, `Klik untuk melihat berkas: ${proposal.attachment_name}`)"
             >
@@ -285,14 +295,15 @@ async function downloadDocument() {
               <Loader2 v-else class="w-3 h-3 animate-spin text-[#0067AC] group-hover:text-white shrink-0 ml-auto" />
             </button>
 
-            <a
-              :href="`${apiClient.defaults.baseURL || '/api'}/tna/${proposal.id}/attachment?download=1`"
-              target="_blank"
+            <button
+              type="button"
+              @click="downloadDocument(true)"
+              :disabled="downloadingDoc"
               class="w-7 h-7 rounded-xl bg-gray-50 hover:bg-gray-100 text-gray-600 hover:text-[#0067AC] border border-gray-200 transition shadow-2xs cursor-pointer flex items-center justify-center shrink-0"
               :title="$l('Download document file', 'Unduh berkas dokumen')"
             >
               <Download class="w-3.5 h-3.5" />
-            </a>
+            </button>
           </div>
           <span v-else class="text-xs text-gray-400 italic block mt-1">{{ $l('No document attached', 'Tidak ada dokumen dilampirkan') }}</span>
         </div>

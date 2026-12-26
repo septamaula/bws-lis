@@ -34,7 +34,7 @@ export const useAuthStore = defineStore('auth', () => {
       if (keys.includes('*')) return true;
       return keys.includes(controllerKey);
     }
-    return true;
+    return false;
   }
 
   function setSession(userData, newToken, rememberMe = true) {

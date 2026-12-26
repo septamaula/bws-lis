@@ -905,7 +905,11 @@ async function processParticipantImportFile(file) {
 
 function handleParticipantFileChange(e) {
   const file = e.target?.files?.[0]
-  if (file) processParticipantImportFile(file)
+  try {
+    if (file) processParticipantImportFile(file)
+  } finally {
+    if (e.target) e.target.value = ''
+  }
 }
 
 function handleParticipantFileDrop(e) {
@@ -917,14 +921,26 @@ function confirmParticipantImport() {
   if (participantImportParsed.value.length === 0) return
 
   if (participantImportMode.value === 'replace') {
-    form.value.enrolled_participants = participantImportParsed.value.map(p => ({
-      user_id: p.user_id,
-      nik: p.nik,
-      name: p.name,
-      department: p.department,
-      branch: p.branch,
-      position: p.position
-    }))
+    const seenKeys = new Set()
+    const deduped = []
+    participantImportParsed.value.forEach(p => {
+      const nikKey = p.nik && p.nik !== '-' ? `nik:${String(p.nik).toLowerCase()}` : null
+      const nameKey = `name:${String(p.name || '').toLowerCase()}`
+      if ((nikKey && seenKeys.has(nikKey)) || (!nikKey && seenKeys.has(nameKey))) {
+        return
+      }
+      if (nikKey) seenKeys.add(nikKey)
+      seenKeys.add(nameKey)
+      deduped.push({
+        user_id: p.user_id,
+        nik: p.nik,
+        name: p.name,
+        department: p.department,
+        branch: p.branch,
+        position: p.position
+      })
+    })
+    form.value.enrolled_participants = deduped
   } else {
     participantImportParsed.value.forEach(p => {
       const exists = form.value.enrolled_participants.some(

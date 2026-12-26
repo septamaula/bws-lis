@@ -128,6 +128,20 @@ const parsedItemsTotal = computed(() => {
   return parsedItems.value.reduce((sum, item) => sum + (Number(item.budget) || 0), 0)
 })
 
+const unmatchedCategoryCount = computed(() => {
+  return parsedItems.value.filter(item => item.category_unmatched).length
+})
+
+const duplicateAppendCount = computed(() => {
+  if (importMode.value !== 'append') return 0
+  const existingTitles = new Set(
+    form.value.items.map(i => String(i.recommended_program || '').trim().toLowerCase()).filter(Boolean)
+  )
+  return parsedItems.value.filter(p =>
+    existingTitles.has(String(p.recommended_program || '').trim().toLowerCase())
+  ).length
+})
+
 function openImportModal() {
   importFile.value = null
   importError.value = ''
@@ -346,6 +360,7 @@ async function processExcelFile(file) {
         main_category: resolveCategoryMainName(matchedCat) || currentMainCategory,
         category_id: matchedCat?.id || null,
         category_name: matchedCat?.name || currentCategory,
+        category_unmatched: !matchedCat,
         recommended_program: progVal,
         budget: numBudget,
         realization_amount: numReal
@@ -371,17 +386,42 @@ async function processExcelFile(file) {
 function applyImportedItems() {
   if (parsedItems.value.length === 0) return
 
+  let appliedCount = 0
+  let skippedDuplicates = 0
+
   if (importMode.value === 'replace') {
-    form.value.items = [...parsedItems.value]
+    form.value.items = parsedItems.value.map(({ category_unmatched, ...rest }) => rest)
+    appliedCount = form.value.items.length
   } else {
-    form.value.items = [...form.value.items, ...parsedItems.value]
+    const existingTitles = new Set(
+      form.value.items.map(i => String(i.recommended_program || '').trim().toLowerCase()).filter(Boolean)
+    )
+    const toAppend = []
+    parsedItems.value.forEach(({ category_unmatched, ...rest }) => {
+      const key = String(rest.recommended_program || '').trim().toLowerCase()
+      if (key && existingTitles.has(key)) {
+        skippedDuplicates++
+        return
+      }
+      if (key) existingTitles.add(key)
+      toAppend.push(rest)
+    })
+    form.value.items = [...form.value.items, ...toAppend]
+    appliedCount = toAppend.length
   }
 
+  const skippedSuffix = skippedDuplicates > 0
+    ? l(
+        ` (${skippedDuplicates} duplicate title(s) skipped.)`,
+        ` (${skippedDuplicates} judul duplikat dilewati.)`
+      )
+    : ''
+
   feedback.value = {
-    type: 'success',
+    type: unmatchedCategoryCount.value > 0 ? 'warning' : 'success',
     message: l(
-      `Successfully imported ${parsedItems.value.length} training programs into the TNA table.`,
-      `Berhasil mengimpor ${parsedItems.value.length} program pelatihan ke tabel TNA.`
+      `Successfully imported ${appliedCount} training programs into the TNA table.${skippedSuffix}`,
+      `Berhasil mengimpor ${appliedCount} program pelatihan ke tabel TNA.${skippedSuffix}`
     )
   }
 
@@ -1239,6 +1279,28 @@ async function submitForm(forceSubmit = null) {
               </button>
             </div>
 
+            <!-- Unmatched Category Warning -->
+            <div v-if="unmatchedCategoryCount > 0" class="p-3 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-[11px] flex items-start gap-2">
+              <AlertCircle class="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                {{ $l(
+                  `${unmatchedCategoryCount} row(s) do not match an active Master Category and will have no category ID linked. Please verify or map manually after applying.`,
+                  `${unmatchedCategoryCount} baris tidak cocok dengan Master Kategori aktif dan tidak akan memiliki ID kategori. Harap periksa atau petakan secara manual setelah diterapkan.`
+                ) }}
+              </span>
+            </div>
+
+            <!-- Duplicate Title Warning in Append Mode -->
+            <div v-if="importMode === 'append' && duplicateAppendCount > 0" class="p-3 rounded-xl bg-blue-50 text-blue-800 border border-blue-200 text-[11px] flex items-start gap-2">
+              <AlertCircle class="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />
+              <span>
+                {{ $l(
+                  `${duplicateAppendCount} duplicate program title(s) already exist in the table and will be skipped when appending.`,
+                  `${duplicateAppendCount} judul program duplikat sudah ada di tabel dan akan dilewati saat ditambahkan.`
+                ) }}
+              </span>
+            </div>
+
             <!-- Preview Table -->
             <div class="overflow-x-auto rounded-xl border border-gray-200 max-h-48 overflow-y-auto">
               <table class="w-full text-left border-collapse text-[11px]">
@@ -1252,10 +1314,17 @@ async function submitForm(forceSubmit = null) {
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-gray-100">
-                  <tr v-for="(p, pIdx) in parsedItems" :key="pIdx" class="hover:bg-blue-50/30">
+                  <tr v-for="(p, pIdx) in parsedItems" :key="pIdx" :class="p.category_unmatched ? 'bg-amber-50/40 hover:bg-amber-50/70' : 'hover:bg-blue-50/30'">
                     <td class="py-2 px-3 text-center text-gray-400 font-mono">{{ pIdx + 1 }}</td>
                     <td class="py-2 px-3 text-[#0067AC] font-bold truncate max-w-[110px]">{{ p.main_category || '-' }}</td>
-                    <td class="py-2 px-3 text-gray-700 font-medium truncate max-w-[140px]">{{ p.category_name }}</td>
+                    <td class="py-2 px-3 text-gray-700 font-medium max-w-[160px]">
+                      <div class="flex items-center gap-1.5">
+                        <span class="truncate">{{ p.category_name }}</span>
+                        <span v-if="p.category_unmatched" class="shrink-0 px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 text-[9px] font-bold">
+                          {{ $l('Unmatched', 'Tidak Cocok') }}
+                        </span>
+                      </div>
+                    </td>
                     <td class="py-2 px-3 text-gray-900 font-medium">{{ p.recommended_program }}</td>
                     <td class="py-2 px-3 text-right font-mono text-gray-800 font-semibold">{{ formatRupiah(p.budget) }}</td>
                   </tr>

@@ -261,7 +261,7 @@ async function executeDelete() {
 }
 
 // Download or Preview document
-function downloadMemoDocument(memo) {
+async function downloadMemoDocument(memo) {
   if (!memo.document_path) {
     alert(l(
       `Sample file: ${memo.document_name || 'Memo.pdf'}\nPlease use the edit form to upload the actual PDF/Word file.`,
@@ -269,8 +269,22 @@ function downloadMemoDocument(memo) {
     ))
     return
   }
-  const url = `${apiClient.defaults.baseURL}/memos/${memo.id}/document`
-  window.open(url, '_blank')
+  try {
+    const response = await apiClient.get(`/memos/${memo.id}/document`, {
+      responseType: 'blob'
+    })
+    const blob = new Blob([response.data], { type: response.headers['content-type'] || 'application/pdf' })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.setAttribute('download', memo.document_name || `Memo_${memo.memo_number || memo.id}.pdf`)
+    document.body.appendChild(link)
+    link.click()
+    link.parentNode.removeChild(link)
+    window.URL.revokeObjectURL(url)
+  } catch (err) {
+    showNotice('error', err.response?.data?.message || l('Failed to download memo document.', 'Gagal mengunduh dokumen memo.'))
+  }
 }
 
 function showNotice(type, message) {
