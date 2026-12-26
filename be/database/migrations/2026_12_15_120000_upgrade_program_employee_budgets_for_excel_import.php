@@ -2,7 +2,6 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -17,7 +16,7 @@ return new class extends Migration
         Schema::table('program_employee_budgets', function (Blueprint $table) {
             try {
                 $table->dropForeign(['class_enrollment_id']);
-            } catch (\Throwable $e) {
+            } catch (Throwable $e) {
                 // ignore if foreign key uses a different name or already dropped
             }
         });
@@ -25,13 +24,15 @@ return new class extends Migration
         Schema::table('program_employee_budgets', function (Blueprint $table) {
             try {
                 $table->dropUnique('prog_emp_budget_enroll_key_unique');
-            } catch (\Throwable $e) {
+            } catch (Throwable $e) {
                 // ignore if already dropped
             }
         });
 
         // Alter class_enrollment_id nullable so internal facilitators & PIC/vendor rows do not require student enrollments
-        DB::statement('ALTER TABLE program_employee_budgets MODIFY class_enrollment_id BIGINT UNSIGNED NULL');
+        Schema::table('program_employee_budgets', function (Blueprint $table) {
+            $table->unsignedBigInteger('class_enrollment_id')->nullable()->change();
+        });
 
         Schema::table('program_employee_budgets', function (Blueprint $table) {
             if (! Schema::hasColumn('program_employee_budgets', 'role_type')) {
@@ -75,11 +76,11 @@ return new class extends Migration
         Schema::table('program_employee_budgets', function (Blueprint $table) {
             try {
                 $table->dropIndex('prog_emp_budget_scope_role_idx');
-            } catch (\Throwable $e) {
+            } catch (Throwable $e) {
             }
             try {
                 $table->dropIndex('prog_emp_budget_payee_idx');
-            } catch (\Throwable $e) {
+            } catch (Throwable $e) {
             }
             foreach (['role_type', 'allocation_scope', 'payee_key', 'position', 'placement', 'grade'] as $col) {
                 if (Schema::hasColumn('program_employee_budgets', $col)) {

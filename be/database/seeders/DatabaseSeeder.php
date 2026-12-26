@@ -448,6 +448,10 @@ class DatabaseSeeder extends Seeder
             $prevHash = $hash;
         }
 
-        $this->call(AlignExcelWireframeSeeder::class);
+        $this->call([
+            CategorySubCategoryAndYearSeeder::class,
+            MultiApprovalAndTnaSeeder::class,
+            AlignExcelWireframeSeeder::class,
+        ]);
     }
 }
