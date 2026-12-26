@@ -15,7 +15,6 @@ use App\Models\ClassSession;
 use App\Models\Competency;
 use App\Models\EmployeeCompetency;
 use App\Models\Facilitator;
-use App\Models\FinancialTransaction;
 use App\Models\Karyawan;
 use App\Models\ProgramBudgetItem;
 use App\Models\ProgramEmployeeBudget;
@@ -25,14 +24,15 @@ use App\Models\TrainingClass;
 use App\Models\TrainingLocation;
 use App\Models\TrainingMaterial;
 use App\Models\TrainingProgram;
+use App\Services\ParticipantScoringService;
 use App\Services\ProgramBudgetSyncService;
 use App\Services\ProgramExcelImportService;
 use App\Services\ProgramMaterialSyncService;
+use App\Support\PrivateStorage;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
@@ -43,6 +43,7 @@ class ProgramApiController extends Controller
         private readonly ProgramMaterialSyncService $materialSync,
         private readonly ProgramExcelImportService $excelImport,
     ) {}
+
     /**
      * GET /api/programs/next-code
      * Menghasilkan nomor urut Program ID berikutnya per tahun (format: D{YY}_{NNN})
@@ -319,7 +320,7 @@ class ProgramApiController extends Controller
             $file = $request->file('document');
             $docName = $file->getClientOriginalName();
             $docSize = $file->getSize();
-            $docPath = $file->store('attachments/programs', 'public');
+            $docPath = PrivateStorage::store($file, 'attachments/programs');
         } elseif (! empty($docName)) {
             $docPath = 'attachments/programs/'.uniqid().'_'.preg_replace('/[^A-Za-z0-9_\-\.]/', '', $docName);
         }
@@ -329,7 +330,7 @@ class ProgramApiController extends Controller
         if ($request->hasFile('doc1')) {
             $file = $request->file('doc1');
             $doc1Name = $file->getClientOriginalName();
-            $doc1Path = $file->store('attachments/programs', 'public');
+            $doc1Path = PrivateStorage::store($file, 'attachments/programs');
         } elseif ($doc1Name) {
             $doc1Path = 'attachments/programs/'.uniqid().'_'.preg_replace('/[^A-Za-z0-9_\-\.]/', '', $doc1Name);
         }
@@ -339,7 +340,7 @@ class ProgramApiController extends Controller
         if ($request->hasFile('doc2')) {
             $file = $request->file('doc2');
             $doc2Name = $file->getClientOriginalName();
-            $doc2Path = $file->store('attachments/programs', 'public');
+            $doc2Path = PrivateStorage::store($file, 'attachments/programs');
         } elseif ($doc2Name) {
             $doc2Path = 'attachments/programs/'.uniqid().'_'.preg_replace('/[^A-Za-z0-9_\-\.]/', '', $doc2Name);
         }
@@ -779,12 +780,12 @@ class ProgramApiController extends Controller
                 $file = $request->file('document');
                 $program->approval_doc_name = $file->getClientOriginalName();
                 $program->approval_doc_size = $file->getSize();
-                $program->approval_doc_path = $file->store('attachments/programs', 'public');
+                $program->approval_doc_path = PrivateStorage::store($file, 'attachments/programs');
             }
             if ($request->hasFile('doc1')) {
                 $file = $request->file('doc1');
                 $program->doc1_name = $file->getClientOriginalName();
-                $program->doc1_path = $file->store('attachments/programs', 'public');
+                $program->doc1_path = PrivateStorage::store($file, 'attachments/programs');
             }
             if ($request->has('doc1_remarks')) {
                 $program->doc1_remarks = $request->input('doc1_remarks');
@@ -792,7 +793,7 @@ class ProgramApiController extends Controller
             if ($request->hasFile('doc2')) {
                 $file = $request->file('doc2');
                 $program->doc2_name = $file->getClientOriginalName();
-                $program->doc2_path = $file->store('attachments/programs', 'public');
+                $program->doc2_path = PrivateStorage::store($file, 'attachments/programs');
             }
 
             $materialsUpdated = $request->has('materials');
@@ -1145,16 +1146,13 @@ class ProgramApiController extends Controller
     public function downloadDocument(int $id): BinaryFileResponse|JsonResponse
     {
         $program = TrainingProgram::findOrFail($id);
-        $oldStatus = $program->status;
-        $oldStep = $program->current_step_order;
 
         if (! $program->approval_doc_path) {
             return response()->json(['message' => 'Program ini tidak memiliki dokumen lampiran fisik.'], 404);
         }
 
-        if (Storage::disk('public')->exists($program->approval_doc_path)) {
-            $path = Storage::disk('public')->path($program->approval_doc_path);
-
+        $path = PrivateStorage::resolvePath($program->approval_doc_path);
+        if ($path) {
             return response()->download($path, $program->approval_doc_name ?: 'Dokumen_Pengesahan_Program.pdf');
         }
 
@@ -1172,6 +1170,12 @@ class ProgramApiController extends Controller
         $oldStep = $program->current_step_order;
         $user = $request->user();
         $isSuperAdmin = ($user?->role_name === 'Super Admin' || ($user?->level && $user->level->is_admin));
+
+        if (! $isSuperAdmin && ! ($user?->hasAccess('program/delete') || $user?->hasAccess('program/edit'))) {
+            return response()->json([
+                'message' => 'Anda tidak memiliki hak akses untuk menghapus program pelatihan.',
+            ], 403);
+        }
 
         if ($program->status === 'APPROVED' && ! $isSuperAdmin) {
             return response()->json([
@@ -1609,11 +1613,13 @@ class ProgramApiController extends Controller
             'auto_enroll_missing' => 'nullable|boolean',
             'row_overrides' => 'nullable|array',
             'rows' => 'required|array|min:1',
+            'rows.*.amounts' => 'nullable|array',
+            'rows.*.amounts.*' => 'nullable|numeric|min:0',
         ]);
 
         $result = $this->excelImport->processBudgetImport(
             $program,
-            $validated['rows'],
+            $request->input('rows', []),
             $validated['mode'],
             $validated['replace_strategy'] ?? 'replace',
             $validated['meals_package_target'] ?? 'budget_meals',
@@ -1818,7 +1824,7 @@ class ProgramApiController extends Controller
                     continue;
                 }
                 ClassEnrollment::create([
-                    'participant_code' => $p['participant_code'] ?? app(\App\Services\ParticipantScoringService::class)->generateParticipantCode(),
+                    'participant_code' => $p['participant_code'] ?? app(ParticipantScoringService::class)->generateParticipantCode(),
                     'training_class_id' => $existingClass->id,
                     'user_id' => $p['user_id'] ?? null,
                     'nik' => $p['nik'] ?? null,

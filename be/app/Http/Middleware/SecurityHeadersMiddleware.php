@@ -22,8 +22,14 @@ class SecurityHeadersMiddleware
         // Prevent MIME-sniffing
         $response->headers->set('X-Content-Type-Options', 'nosniff');
 
-        // Enable XSS filter protection
-        $response->headers->set('X-XSS-Protection', '1; mode=block');
+        // Disable legacy X-XSS-Protection header per modern OWASP guidance (rely on CSP)
+        $response->headers->set('X-XSS-Protection', '0');
+
+        // Content Security Policy (strict for API, safe defaults for web/SPA)
+        $csp = $request->is('api/*')
+            ? "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+            : "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; font-src 'self' data:; connect-src 'self' https:";
+        $response->headers->set('Content-Security-Policy', $csp);
 
         // Referrer policy: minimize referrer leakage across cross-origins
         $response->headers->set('Referrer-Policy', 'strict-origin-when-cross-origin');

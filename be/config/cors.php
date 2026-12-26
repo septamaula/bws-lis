@@ -17,26 +17,36 @@ return [
 
     'paths' => ['api/*', 'sanctum/csrf-cookie'],
 
-    'allowed_methods' => ['*'],
+    'allowed_methods' => ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 
-    'allowed_origins' => [
-        'http://localhost:5173',
-        'http://127.0.0.1:5173',
-        'http://localhost:5174',
-        'http://127.0.0.1:5174',
-        'http://localhost:4173',
-        'http://localhost:4174',
-        'https://dr-apps.id',
-        'https://www.dr-apps.id',
+    'allowed_origins' => array_values(array_filter(array_map(
+        'trim',
+        explode(',', (string) env(
+            'CORS_ALLOWED_ORIGINS',
+            env('APP_ENV', 'production') === 'production'
+                ? 'https://dr-apps.id,https://www.dr-apps.id'
+                : 'http://localhost:5173,http://127.0.0.1:5173,http://localhost:5174,http://127.0.0.1:5174,http://localhost:4173,http://localhost:4174,https://dr-apps.id,https://www.dr-apps.id'
+        ))
+    ))),
+
+    'allowed_origins_patterns' => env('APP_ENV', 'production') === 'production'
+        ? [
+            '#^https?://([a-z0-9-]+\.)?dr-apps\.id$#',
+        ]
+        : [
+            '#^https?://(localhost|127\.0\.0\.1)(:\d+)?$#',
+            '#^https?://.*\.test$#',
+            '#^https?://([a-z0-9-]+\.)?dr-apps\.id$#',
+        ],
+
+    'allowed_headers' => [
+        'Authorization',
+        'Content-Type',
+        'Accept',
+        'Origin',
+        'X-Requested-With',
+        'X-XSRF-TOKEN',
     ],
-
-    'allowed_origins_patterns' => [
-        '#^https?://(localhost|127\.0\.0\.1)(:\d+)?$#',
-        '#^https?://.*\.test$#',
-        '#^https?://([a-z0-9-]+\.)?dr-apps\.id$#',
-    ],
-
-    'allowed_headers' => ['*'],
 
     'exposed_headers' => ['Content-Disposition'],
 

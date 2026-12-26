@@ -1,5 +1,7 @@
 <?php
 
+use App\Http\Middleware\EnsurePermission;
+use App\Http\Middleware\EnsureSuperappAccess;
 use App\Http\Middleware\HandleInertiaRequests;
 use App\Http\Middleware\SecurityHeadersMiddleware;
 use Illuminate\Foundation\Application;
@@ -41,6 +43,8 @@ $app = Application::configure(basePath: dirname(__DIR__))
             'role' => RoleMiddleware::class,
             'permission' => PermissionMiddleware::class,
             'role_or_permission' => RoleOrPermissionMiddleware::class,
+            'superapp' => EnsureSuperappAccess::class,
+            'rbac' => EnsurePermission::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
@@ -49,7 +53,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
         );
     })->create();
 
-$cpanelPublic = dirname(__DIR__, 2) . '/public_html/bws-lis';
+$cpanelPublic = dirname(__DIR__, 2).'/public_html/bws-lis';
 if (is_dir($cpanelPublic)) {
     $app->usePublicPath($cpanelPublic);
 }

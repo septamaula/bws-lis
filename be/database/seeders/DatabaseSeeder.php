@@ -11,6 +11,8 @@ use App\Models\TnaProposal;
 use App\Models\TrainingClass;
 use App\Models\TrainingProgram;
 use App\Models\User;
+use App\Models\UserAccess;
+use App\Models\UserLevel;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
 use Spatie\Permission\Models\Permission;
@@ -135,27 +137,28 @@ class DatabaseSeeder extends Seeder
             ],
         ];
 
+        $superappRoles = [
+            'Super Admin',
+            'Dept Head',
+            'HCBP',
+            'HC Training (Maker)',
+            'HC Learning Head (Checker)',
+            'Facilitator / Trainer',
+            'Executive',
+        ];
+        $levelMap = UserLevel::pluck('level_id', 'level')->all();
+
+        // Ensure Kadiv / HC Learning Head (Checker) has approvals/payment_final in fresh databases
+        if (isset($levelMap['HC Learning Head (Checker)'])) {
+            UserAccess::firstOrCreate([
+                'level_id' => $levelMap['HC Learning Head (Checker)'],
+                'controller_key' => 'approvals/payment_final',
+            ]);
+        }
+
         $createdUsers = [];
         foreach ($usersData as $u) {
-            $user = User::firstOrCreate(
-                ['email' => $u['email']],
-                [
-                    'nik' => $u['nik'],
-                    'name' => $u['name'],
-                    'role_name' => $u['role_name'],
-                    'department' => $u['department'],
-                    'branch' => $u['branch'],
-                    'phone' => $u['phone'],
-                    'password' => Hash::make('password123'),
-                    'is_active' => true,
-                    'last_login_at' => now()->subHours(rand(1, 48)),
-                    'last_login_ip' => '10.20.'.rand(1, 50).'.'.rand(1, 250),
-                ]
-            );
-            $user->assignRole($u['role_name']);
-            $createdUsers[$u['role_name']] = $user;
-
-            Karyawan::firstOrCreate(
+            $karyawan = Karyawan::firstOrCreate(
                 ['nik' => $u['nik']],
                 [
                     'nama' => $u['name'],
@@ -174,6 +177,28 @@ class DatabaseSeeder extends Seeder
                     'is_active' => true,
                 ]
             );
+
+            $user = User::firstOrCreate(
+                ['email' => $u['email']],
+                [
+                    'nik' => $u['nik'],
+                    'name' => $u['name'],
+                    'role_name' => $u['role_name'],
+                    'level_id' => $levelMap[$u['role_name']] ?? null,
+                    'karyawan_id' => $karyawan->karyawan_id,
+                    'department' => $u['department'],
+                    'branch' => $u['branch'],
+                    'phone' => $u['phone'],
+                    'password' => Hash::make('password123'),
+                    'is_active' => true,
+                    'can_access_employee_portal' => true,
+                    'can_access_superapp' => in_array($u['role_name'], $superappRoles, true),
+                    'last_login_at' => now()->subHours(rand(1, 48)),
+                    'last_login_ip' => '10.20.'.rand(1, 50).'.'.rand(1, 250),
+                ]
+            );
+            $user->assignRole($u['role_name']);
+            $createdUsers[$u['role_name']] = $user;
         }
 
         // 4. Seed Training Programs

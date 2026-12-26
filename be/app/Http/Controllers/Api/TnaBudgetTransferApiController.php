@@ -7,10 +7,10 @@ use App\Models\AuditLog;
 use App\Models\TnaBudgetTransfer;
 use App\Models\TnaItem;
 use App\Models\TnaProposal;
+use App\Support\PrivateStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class TnaBudgetTransferApiController extends Controller
@@ -91,7 +91,7 @@ class TnaBudgetTransferApiController extends Controller
         if ($request->hasFile('memo_document') && $request->file('memo_document')->isValid()) {
             $file = $request->file('memo_document');
             $memoName = $file->getClientOriginalName();
-            $memoPath = $file->store('attachments/tna_transfers', 'public');
+            $memoPath = PrivateStorage::store($file, 'attachments/tna_transfers');
         }
 
         if ($requireDocument && ! $memoPath) {
@@ -421,11 +421,10 @@ class TnaBudgetTransferApiController extends Controller
     {
         $transfer = TnaBudgetTransfer::findOrFail($id);
 
-        if (! $transfer->memo_document_path || ! Storage::disk('public')->exists($transfer->memo_document_path)) {
+        $path = PrivateStorage::resolvePath($transfer->memo_document_path);
+        if (! $path) {
             return response()->json(['message' => 'Dokumen memo tidak ditemukan.'], 404);
         }
-
-        $path = Storage::disk('public')->path($transfer->memo_document_path);
 
         return response()->download($path, $transfer->memo_document_name ?: basename($path));
     }

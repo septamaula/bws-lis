@@ -18,12 +18,13 @@ use App\Services\CompetencyAggregationService;
 use App\Services\ParticipantScoringService;
 use App\Services\ProgramBudgetSyncService;
 use App\Services\ProgramMaterialSyncService;
+use App\Support\PrivateStorage;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
@@ -651,18 +652,36 @@ class ClassApiController extends Controller
      */
     public function uploadAttachment(Request $request): JsonResponse
     {
+        $isPhoto = $request->input('type') === 'photo';
+        $allowedExtensions = $isPhoto
+            ? ['jpg', 'jpeg', 'png', 'webp']
+            : ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'jpg', 'jpeg', 'png', 'webp'];
+        $allowedList = implode(',', $allowedExtensions);
+
         $request->validate([
-            'file' => 'required|file|max:20480',
-            'type' => 'nullable|string',
+            'file' => [
+                'required',
+                'file',
+                'max:20480',
+                'mimes:'.$allowedList,
+                'extensions:'.$allowedList,
+            ],
+            'type' => 'nullable|string|in:photo,doc,document,material',
         ]);
 
         $file = $request->file('file');
-        $fileName = $file->getClientOriginalName();
+        $fileName = basename($file->getClientOriginalName());
         $ext = strtolower($file->getClientOriginalExtension());
+        if (! in_array($ext, $allowedExtensions, true)) {
+            return response()->json([
+                'message' => 'Ekstensi file tidak diizinkan.',
+            ], 422);
+        }
+
         $safeBase = Str::slug(pathinfo($fileName, PATHINFO_FILENAME)) ?: 'attachment';
-        $storedName = date('YmdHis').'_'.Str::lower(Str::random(6)).'_'.$safeBase.($ext ? '.'.$ext : '');
-        $subfolder = $request->input('type') === 'photo' ? 'attachments/classes/photos' : 'attachments/classes/docs';
-        $path = $file->storeAs($subfolder, $storedName, 'public');
+        $storedName = date('YmdHis').'_'.Str::lower(Str::random(6)).'_'.$safeBase.'.'.$ext;
+        $subfolder = $isPhoto ? 'attachments/classes/photos' : 'attachments/classes/docs';
+        $path = PrivateStorage::storeAs($file, $subfolder, $storedName);
 
         return response()->json([
             'message' => 'File berhasil diunggah.',
@@ -691,7 +710,31 @@ class ClassApiController extends Controller
             return response()->json(['message' => 'Path file lampiran tidak valid.'], 422);
         }
 
-        if (! Storage::disk('public')->exists($rawPath)) {
+        $user = $request->user();
+        $fileNameToMatch = basename($rawPath);
+        $matchingClasses = TrainingClass::query()
+            ->where(function ($query) use ($rawPath, $fileNameToMatch) {
+                $query->where('documents', 'like', '%'.$rawPath.'%')
+                    ->orWhere('documentation_photos', 'like', '%'.$rawPath.'%')
+                    ->orWhere('documents', 'like', '%'.$fileNameToMatch.'%')
+                    ->orWhere('documentation_photos', 'like', '%'.$fileNameToMatch.'%');
+            })
+            ->get();
+
+        if ($matchingClasses->isNotEmpty()) {
+            $authorized = $matchingClasses->contains(
+                fn (TrainingClass $class) => Gate::forUser($user)->allows('downloadAttachment', $class)
+            );
+        } else {
+            $authorized = Gate::forUser($user)->allows('downloadUnlinkedAttachment', TrainingClass::class);
+        }
+
+        if (! $authorized) {
+            return response()->json(['message' => 'Anda tidak memiliki akses untuk mengunduh lampiran kelas ini.'], 403);
+        }
+
+        $resolvedPath = PrivateStorage::resolvePath($rawPath);
+        if (! $resolvedPath) {
             return response()->json(['message' => 'File lampiran tidak ditemukan di server.'], 404);
         }
 
@@ -699,7 +742,7 @@ class ClassApiController extends Controller
         $fallbackBase = basename($rawPath);
         $downloadName = $requestedName !== '' ? basename($requestedName) : $fallbackBase;
 
-        return response()->download(Storage::disk('public')->path($rawPath), $downloadName);
+        return response()->download($resolvedPath, $downloadName);
     }
 
     /**
@@ -714,11 +757,24 @@ class ClassApiController extends Controller
 
         $class = TrainingClass::findOrFail($id);
         $user = $request->user();
+        $isSuperAdmin = $user && ($user->role_name === 'Super Admin' || ($user->level && $user->level->is_admin));
+
+        if (! $isSuperAdmin && ! $user?->hasAccess('class/checker_approve')) {
+            return response()->json([
+                'message' => 'Anda tidak memiliki hak akses Checker (class/checker_approve) untuk menyetujui batch kelas.',
+            ], 403);
+        }
 
         if ($class->maker_id === $user->id && ! in_array($user->role_name ?? '', ['Super Admin', 'Executive'])) {
             return response()->json([
                 'message' => 'Pelanggaran Dual Control Perbankan: Maker dilarang menyetujui transaksi yang dibuat sendiri!',
             ], 403);
+        }
+
+        if ($class->dual_control_status !== 'PENDING_CHECKER') {
+            return response()->json([
+                'message' => "Status kelas saat ini ({$class->dual_control_status}) tidak dapat diproses. Hanya kelas berstatus PENDING_CHECKER yang dapat disetujui atau ditolak.",
+            ], 422);
         }
 
         $oldStatus = $class->dual_control_status;
@@ -1395,6 +1451,13 @@ class ClassApiController extends Controller
     public function importParticipants(Request $request, int $id): JsonResponse
     {
         $class = TrainingClass::with(['program', 'sessions'])->findOrFail($id);
+
+        if ($class->dual_control_status !== 'APPROVED') {
+            return response()->json([
+                'message' => "Kelas {$class->class_code} berstatus {$class->dual_control_status}. Import peserta hanya diperbolehkan untuk kelas berstatus APPROVED.",
+            ], 422);
+        }
+
         $passingGrade = $this->scoring->resolvePassingGrade($class);
 
         $validated = $request->validate([
@@ -1438,6 +1501,38 @@ class ClassApiController extends Controller
                 ->get()
                 ->keyBy(fn (ClassEnrollment $e): string => strtolower(trim((string) $e->nik)))
             : collect();
+
+        // Deduplicate NIKs within the same upload batch (keep last occurrence) and enforce remaining quota
+        $dedupedRows = [];
+        $seenBatchNikIndex = [];
+        foreach ($validated['rows'] as $row) {
+            $nikKey = strtolower(trim((string) $row['nik']));
+            if (array_key_exists($nikKey, $seenBatchNikIndex)) {
+                $dedupedRows[$seenBatchNikIndex[$nikKey]] = $row;
+            } else {
+                $seenBatchNikIndex[$nikKey] = count($dedupedRows);
+                $dedupedRows[] = $row;
+            }
+        }
+        $validated['rows'] = array_values($dedupedRows);
+
+        if (! $class->is_unlimited && ! $class->program?->isOpenForAll() && $class->max_quota !== null) {
+            $currentEnrolledCount = ClassEnrollment::where('training_class_id', $class->id)->count();
+            $newCreatesInBatch = 0;
+            foreach ($validated['rows'] as $row) {
+                $nikKey = strtolower(trim((string) $row['nik']));
+                if (! $existingByNik->has($nikKey)) {
+                    $newCreatesInBatch++;
+                }
+            }
+            if (($currentEnrolledCount + $newCreatesInBatch) > (int) $class->max_quota) {
+                $remainingQuota = max(0, (int) $class->max_quota - $currentEnrolledCount);
+
+                return response()->json([
+                    'message' => "Jumlah peserta baru ({$newCreatesInBatch}) melebihi sisa kuota kelas {$class->class_code} (sisa kuota: {$remainingQuota} dari {$class->max_quota}).",
+                ], 422);
+            }
+        }
 
         $previewRows = [];
         $created = 0;
@@ -1591,6 +1686,7 @@ class ClassApiController extends Controller
                         $savedEnrollment = $targetEnr;
                     } else {
                         $savedEnrollment = ClassEnrollment::create($payload);
+                        $existingByNik->put(strtolower($nik), $savedEnrollment);
                         if ($class->program_id) {
                             $this->relinkDetachedProgramBudget((int) $class->program_id, $savedEnrollment);
                         }

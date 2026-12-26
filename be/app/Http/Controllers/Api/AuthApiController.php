@@ -14,6 +14,10 @@ class AuthApiController extends Controller
 {
     public function demoUsers(): JsonResponse
     {
+        if (! app()->environment(['local', 'testing']) || ! config('app.demo_auth_enabled', false)) {
+            abort(404);
+        }
+
         $users = User::query()
             ->select('id', 'nik', 'name', 'email', 'role_name', 'department', 'branch', 'can_access_employee_portal', 'can_access_superapp')
             ->orderBy('id')
@@ -58,10 +62,15 @@ class AuthApiController extends Controller
             'target_app' => ['nullable', 'string', 'in:superapp,employee'],
         ]);
 
-        $throttleKey = 'api-login-attempt:'.$request->ip();
+        $loginInput = trim($credentials['email']);
+        $throttleKey = 'api-login-attempt:'.strtolower($loginInput).'|'.$request->ip();
+        $ipThrottleKey = 'api-login-ip:'.$request->ip();
 
-        if (RateLimiter::tooManyAttempts($throttleKey, 5)) {
-            $seconds = RateLimiter::availableIn($throttleKey);
+        if (RateLimiter::tooManyAttempts($throttleKey, 5) || RateLimiter::tooManyAttempts($ipThrottleKey, 30)) {
+            $seconds = max(
+                RateLimiter::availableIn($throttleKey),
+                RateLimiter::availableIn($ipThrottleKey)
+            );
 
             return response()->json([
                 'message' => "Terlalu banyak percobaan login gagal. Demi keamanan perbankan, silakan tunggu {$seconds} detik.",
@@ -71,7 +80,6 @@ class AuthApiController extends Controller
             ], 429);
         }
 
-        $loginInput = trim($credentials['email']);
         $user = User::with('level.accesses')
             ->where(function ($q) use ($loginInput) {
                 $q->where('email', $loginInput)->orWhere('nik', $loginInput);
@@ -80,6 +88,7 @@ class AuthApiController extends Controller
 
         if (! $user || ! Hash::check($credentials['password'], $user->password)) {
             RateLimiter::hit($throttleKey, 180);
+            RateLimiter::hit($ipThrottleKey, 180);
 
             AuditLog::record('API_LOGIN_FAILED', null, null, [
                 'attempted_input' => $loginInput,
@@ -175,6 +184,12 @@ class AuthApiController extends Controller
 
     public function switchRole(Request $request): JsonResponse
     {
+        if (! app()->environment(['local', 'testing']) || ! config('app.demo_auth_enabled', false)) {
+            return response()->json([
+                'message' => 'Fitur switch role dinonaktifkan di environment ini.',
+            ], 404);
+        }
+
         $validated = $request->validate([
             'role_name' => ['required', 'string'],
         ]);

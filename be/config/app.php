@@ -123,4 +123,17 @@ return [
         'store' => env('APP_MAINTENANCE_STORE', 'database'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Demo Authentication Features
+    |--------------------------------------------------------------------------
+    |
+    | Controls whether demo helper endpoints (/api/demo-users and
+    | /api/auth/switch-role) are enabled. They are additionally restricted
+    | to the "local" and "testing" environments.
+    |
+    */
+
+    'demo_auth_enabled' => (bool) env('DEMO_AUTH_ENABLED', false),
+
 ];

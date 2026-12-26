@@ -17,11 +17,11 @@ use App\Models\TnaItem;
 use App\Models\TnaProposal;
 use App\Models\TrainingClass;
 use App\Models\TrainingProgram;
+use App\Support\PrivateStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 
 class TnaApiController extends Controller
 {
@@ -168,7 +168,7 @@ class TnaApiController extends Controller
             $file = $request->file('attachment');
             $attachmentName = $file->getClientOriginalName();
             $attachmentSize = $file->getSize();
-            $attachmentPath = $file->store('attachments/tna', 'public');
+            $attachmentPath = PrivateStorage::store($file, 'attachments/tna');
         } elseif ($attachmentName && ! $attachmentPath) {
             $attachmentPath = 'attachments/tna/'.uniqid().'_'.preg_replace('/[^A-Za-z0-9_\-\.]/', '', $attachmentName);
         }
@@ -607,7 +607,7 @@ class TnaApiController extends Controller
                 $file = $request->file('attachment');
                 $proposal->attachment_name = $file->getClientOriginalName();
                 $proposal->attachment_size = $file->getSize();
-                $proposal->attachment_path = $file->store('attachments/tna', 'public');
+                $proposal->attachment_path = PrivateStorage::store($file, 'attachments/tna');
             } elseif (! empty($validated['attachment_name']) && ! $proposal->attachment_path) {
                 $proposal->attachment_name = $validated['attachment_name'];
                 $proposal->attachment_size = $validated['attachment_size'] ?? 102400;
@@ -730,6 +730,15 @@ class TnaApiController extends Controller
      */
     public function destroy(Request $request, int $id): JsonResponse
     {
+        $user = $request->user();
+        $isSuperAdmin = $user && ($user->role_name === 'Super Admin' || ($user->level && $user->level->is_admin));
+
+        if (! $isSuperAdmin && ! ($user?->hasAccess('tna/delete') || $user?->hasAccess('tna/approve'))) {
+            return response()->json([
+                'message' => 'Anda tidak memiliki hak akses untuk menghapus dokumen TNA.',
+            ], 403);
+        }
+
         $proposal = TnaProposal::findOrFail($id);
 
         try {
@@ -767,12 +776,10 @@ class TnaApiController extends Controller
     {
         $proposal = TnaProposal::findOrFail($id);
 
-        $disk = Storage::disk('public');
-        if (! $proposal->attachment_path || ! $disk->exists($proposal->attachment_path)) {
+        $filePath = PrivateStorage::resolvePath($proposal->attachment_path);
+        if (! $filePath) {
             return response()->json(['message' => 'Berkas lampiran fisik TNA belum diunggah atau tidak ditemukan.'], 404);
         }
-
-        $filePath = $disk->path($proposal->attachment_path);
 
         $fileName = $proposal->attachment_name ?: basename($filePath);
         $mime = 'application/pdf';
@@ -795,6 +802,15 @@ class TnaApiController extends Controller
      */
     public function updateStatus(Request $request, int $id): JsonResponse
     {
+        $user = $request->user();
+        $isSuperAdmin = $user && ($user->role_name === 'Super Admin' || ($user->level && $user->level->is_admin));
+
+        if (! $isSuperAdmin && ! ($user?->hasAccess('tna/approve') || $user?->hasAccess('tna/review'))) {
+            return response()->json([
+                'message' => 'Anda tidak memiliki hak akses Checker/Reviewer untuk mengubah status siklus TNA.',
+            ], 403);
+        }
+
         $proposal = TnaProposal::findOrFail($id);
 
         $validated = $request->validate([

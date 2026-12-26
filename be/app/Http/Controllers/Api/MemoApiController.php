@@ -5,9 +5,9 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\AuditLog;
 use App\Models\Memo;
+use App\Support\PrivateStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class MemoApiController extends Controller
@@ -84,7 +84,7 @@ class MemoApiController extends Controller
         if ($request->hasFile('document') && $request->file('document')->isValid()) {
             $file = $request->file('document');
             $data['document_name'] = $file->getClientOriginalName();
-            $path = $file->store('memos', 'public');
+            $path = PrivateStorage::store($file, 'memos');
             $data['document_path'] = $path;
         }
 
@@ -156,7 +156,7 @@ class MemoApiController extends Controller
         if ($request->hasFile('document') && $request->file('document')->isValid()) {
             $file = $request->file('document');
             $memo->document_name = $file->getClientOriginalName();
-            $path = $file->store('memos', 'public');
+            $path = PrivateStorage::store($file, 'memos');
             $memo->document_path = $path;
         }
 
@@ -197,11 +197,10 @@ class MemoApiController extends Controller
     {
         $memo = Memo::findOrFail($id);
 
-        if (! $memo->document_path || ! Storage::disk('public')->exists($memo->document_path)) {
+        $fullPath = PrivateStorage::resolvePath($memo->document_path);
+        if (! $fullPath) {
             return response()->json(['message' => 'Berkas dokumen memo tidak ditemukan.'], 404);
         }
-
-        $fullPath = Storage::disk('public')->path($memo->document_path);
 
         return response()->download($fullPath, $memo->document_name ?: "Memo_{$memo->memo_number}.pdf");
     }

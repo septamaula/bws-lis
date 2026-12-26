@@ -15,11 +15,13 @@ use App\Models\TrainingClass;
 use App\Models\TrainingProgram;
 use App\Models\TrainingTask;
 use App\Services\ParticipantScoringService;
+use App\Services\PaymentWorkflowService;
+use App\Support\PrivateStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Schema;
-use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -563,22 +565,7 @@ class DashboardApiController extends Controller
         $user = $request->user();
         $class = TrainingClass::findOrFail($classId);
 
-        $isAdminRole = in_array(
-            $user->role_name ?? '',
-            ['Super Admin', 'HC Learning Head (Checker)', 'HC Training (Maker)', 'Staff HC Training (Maker)'],
-            true
-        );
-
-        $isEnrolled = ClassEnrollment::where('training_class_id', $class->id)
-            ->where(function ($q) use ($user) {
-                $q->where('user_id', $user->id);
-                if (! empty($user->nik)) {
-                    $q->orWhere('nik', $user->nik);
-                }
-            })
-            ->exists();
-
-        if (! $isEnrolled && ! $isAdminRole) {
+        if (! Gate::forUser($user)->allows('downloadAttachment', $class)) {
             return response()->json(['message' => 'Anda tidak memiliki akses ke dokumentasi kelas ini.'], 403);
         }
 
@@ -601,11 +588,12 @@ class DashboardApiController extends Controller
             return response()->json(['message' => 'Path dokumentasi tidak valid.'], 422);
         }
 
-        if (! Storage::disk('public')->exists($rawPath)) {
+        $resolvedPath = PrivateStorage::resolvePath($rawPath);
+        if (! $resolvedPath) {
             return response()->json(['message' => 'File foto dokumentasi tidak ditemukan di server.'], 404);
         }
 
-        return response()->file(Storage::disk('public')->path($rawPath), [
+        return response()->file($resolvedPath, [
             'Cache-Control' => 'private, max-age=300',
         ]);
     }
@@ -628,6 +616,12 @@ class DashboardApiController extends Controller
             return response()->json([
                 'message' => "Class ID \"{$validated['class_code']}\" tidak ditemukan. Periksa kembali kode kelas Anda.",
             ], 404);
+        }
+
+        if ($class->dual_control_status !== 'APPROVED') {
+            return response()->json([
+                'message' => "Kelas {$class->class_code} belum berstatus APPROVED ({$class->dual_control_status}) sehingga tidak dapat diikuti.",
+            ], 422);
         }
 
         $user = $request->user();
@@ -706,9 +700,31 @@ class DashboardApiController extends Controller
             ], 404);
         }
 
+        if ($class->dual_control_status !== 'APPROVED') {
+            return response()->json([
+                'message' => "Kelas {$class->class_code} belum berstatus APPROVED ({$class->dual_control_status}) sehingga pengajuan klaim tidak dapat diproses.",
+            ], 422);
+        }
+
+        $user = $request->user();
+        $isEnrolled = ClassEnrollment::where('training_class_id', $class->id)
+            ->where(function ($q) use ($user) {
+                $q->where('user_id', $user->id);
+                if (! empty($user->nik)) {
+                    $q->orWhere('nik', $user->nik);
+                }
+            })
+            ->exists();
+
+        if (! $isEnrolled) {
+            return response()->json([
+                'message' => "Anda belum terdaftar sebagai peserta pada kelas {$class->class_code}.",
+            ], 422);
+        }
+
         [$items, $totalAmount, $categorySummary, $descriptionSummary, $primaryReceiptUrl] = $this->extractTransactionItemsFromRequest($request);
 
-        $trxNumber = 'TRX-'.date('Y').'-'.str_pad((string) (FinancialTransaction::count() + 1), 4, '0', STR_PAD_LEFT);
+        $trxNumber = FinancialTransaction::generateNextTrxNumber();
         $attributes = [
             'trx_number' => $trxNumber,
             'training_class_id' => $class->id,
@@ -725,7 +741,7 @@ class DashboardApiController extends Controller
         }
 
         $trx = FinancialTransaction::create($attributes);
-        app(\App\Services\PaymentWorkflowService::class)->syncTransactionToPaymentDetails($trx);
+        app(PaymentWorkflowService::class)->syncTransactionToPaymentDetails($trx);
 
         AuditLog::record('LEARNER_SUBMIT_TRANSACTION', $trx, null, [
             'trx_number' => $trxNumber,
@@ -793,7 +809,7 @@ class DashboardApiController extends Controller
         }
 
         $trx->update($updateData);
-        app(\App\Services\PaymentWorkflowService::class)->syncTransactionToPaymentDetails($trx);
+        app(PaymentWorkflowService::class)->syncTransactionToPaymentDetails($trx);
 
         AuditLog::record('LEARNER_UPDATE_TRANSACTION', $trx, null, [
             'trx_number' => $trx->trx_number,
@@ -847,7 +863,7 @@ class DashboardApiController extends Controller
 
         $attachmentUrl = $enrollment->leave_attachment_url;
         if ($request->hasFile('attachment')) {
-            $path = $request->file('attachment')->store('attachments/leave', 'public');
+            $path = PrivateStorage::store($request->file('attachment'), 'attachments/leave');
             $attachmentUrl = '/storage/'.$path;
         }
 
@@ -1046,7 +1062,7 @@ class DashboardApiController extends Controller
 
             if ($request->hasFile("items.{$idx}.file")) {
                 $uploaded = $request->file("items.{$idx}.file");
-                $path = $uploaded->store('attachments/transactions', 'public');
+                $path = PrivateStorage::store($uploaded, 'attachments/transactions');
                 $fileUrl = '/storage/'.$path;
                 $fileName = $uploaded->getClientOriginalName();
             }
@@ -1189,15 +1205,15 @@ class DashboardApiController extends Controller
             foreach ($logs as $log) {
                 fputcsv($handle, [
                     $log->id,
-                    $log->created_at?->toIso8601String(),
-                    $log->user?->nik ?? 'SYSTEM',
-                    $log->user?->name ?? 'System Kernel',
-                    $log->user?->role_name ?? '-',
-                    $log->action,
-                    $log->entity_type ?? '-',
-                    $log->entity_id ?? '-',
-                    $log->ip_address ?? '-',
-                    $log->chain_hash ?? '-',
+                    $this->escapeCsvCell($log->created_at?->toIso8601String()),
+                    $this->escapeCsvCell($log->user?->nik ?? 'SYSTEM'),
+                    $this->escapeCsvCell($log->user?->name ?? 'System Kernel'),
+                    $this->escapeCsvCell($log->user?->role_name ?? '-'),
+                    $this->escapeCsvCell($log->action),
+                    $this->escapeCsvCell($log->entity_type ?? '-'),
+                    $this->escapeCsvCell($log->entity_id ?? '-'),
+                    $this->escapeCsvCell($log->ip_address ?? '-'),
+                    $this->escapeCsvCell($log->chain_hash ?? '-'),
                 ]);
             }
 
@@ -1205,5 +1221,18 @@ class DashboardApiController extends Controller
         };
 
         return response()->stream($callback, 200, $headers);
+    }
+
+    /**
+     * Neutralize CSV formula injection (CWE-1236) by prefixing dangerous leading chars.
+     */
+    private function escapeCsvCell(mixed $value): string
+    {
+        $str = (string) ($value ?? '');
+        if ($str !== '' && in_array($str[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+            return "'".$str;
+        }
+
+        return $str;
     }
 }

@@ -18,9 +18,12 @@ use App\Models\TrainingTask;
 use App\Services\ParticipantScoringService;
 use App\Services\PaymentWorkflowService;
 use App\Services\ProgramBudgetSyncService;
+use App\Support\PrivateStorage;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -289,7 +292,7 @@ class OperationApiController extends Controller
      * Resolve vendors/facilitators explicitly configured in a Program's budget or program/class setup.
      *
      * @param  array<string, mixed>  $empPayload
-     * @param  \Illuminate\Support\Collection<int, Facilitator>  $masterVendors
+     * @param  Collection<int, Facilitator>  $masterVendors
      * @return array<int, array<string, mixed>>
      */
     private function resolveProgramVendors(TrainingProgram $program, array $empPayload, $masterVendors, ?int $classId = null): array
@@ -409,7 +412,7 @@ class OperationApiController extends Controller
      * GET /api/transactions/{id}
      * Detail transaksi lengkap dengan daftar termin pembayaran, file bukti & riwayat multi-approval.
      */
-    public function showTransaction(int $id): JsonResponse
+    public function showTransaction(Request $request, int $id): JsonResponse
     {
         $trx = FinancialTransaction::with([
             'trainingProgram',
@@ -419,6 +422,12 @@ class OperationApiController extends Controller
             'checker',
             'approvalHistories.approver',
         ])->findOrFail($id);
+
+        if (! Gate::forUser($request->user())->allows('view', $trx)) {
+            return response()->json([
+                'message' => 'Anda tidak memiliki akses untuk melihat transaksi ini.',
+            ], 403);
+        }
 
         return response()->json([
             'transaction' => $trx,
@@ -435,6 +444,12 @@ class OperationApiController extends Controller
     {
         $trx = FinancialTransaction::findOrFail($id);
 
+        if (! Gate::forUser($request->user())->allows('downloadReceipt', $trx)) {
+            return response()->json([
+                'message' => 'Anda tidak memiliki akses untuk mengunduh kwitansi transaksi ini.',
+            ], 403);
+        }
+
         $filePath = $trx->receipt_file_path;
         $fileName = $trx->receipt_file_name;
 
@@ -446,13 +461,14 @@ class OperationApiController extends Controller
             }
         }
 
-        if (empty($filePath) || ! Storage::disk('public')->exists($filePath)) {
+        $disk = PrivateStorage::resolveDisk($filePath);
+        if (! $disk) {
             return response()->json([
                 'message' => 'Berkas bukti kwitansi tidak ditemukan di penyimpanan.',
             ], 404);
         }
 
-        return Storage::disk('public')->download(
+        return Storage::disk($disk)->download(
             $filePath,
             $fileName ?: basename($filePath)
         );
@@ -779,7 +795,7 @@ class OperationApiController extends Controller
         if ($request->hasFile('receipt_file')) {
             $file = $request->file('receipt_file');
             $receiptFileName = $file->getClientOriginalName();
-            $receiptFilePath = $file->store('attachments/transactions', 'public');
+            $receiptFilePath = PrivateStorage::store($file, 'attachments/transactions');
             $receiptUrl = '/storage/'.$receiptFilePath;
         }
 
@@ -856,7 +872,7 @@ class OperationApiController extends Controller
         if (is_array($uploadedTerminFiles)) {
             foreach ($uploadedTerminFiles as $fIdx => $uploadedFile) {
                 if ($uploadedFile) {
-                    $storedPath = $uploadedFile->store('attachments/transactions', 'public');
+                    $storedPath = PrivateStorage::store($uploadedFile, 'attachments/transactions');
                     $storedTerminFiles[$fIdx] = [
                         'path' => $storedPath,
                         'name' => $uploadedFile->getClientOriginalName(),
@@ -908,6 +924,7 @@ class OperationApiController extends Controller
             $description = collect($enrichedLines)
                 ->map(function ($cl) {
                     $prefix = ! empty($cl['participant_name']) ? ($cl['participant_name'].' • ') : '';
+
                     return $prefix.($cl['label'] ?? $cl['budget_key']).' ('.($cl['term_label'] ?? 'Termin').')';
                 })
                 ->implode('; ');
@@ -933,8 +950,8 @@ class OperationApiController extends Controller
     /**
      * Build enriched claim/payment termin lines with cumulative over-budget variance and per-termin files/notes.
      *
-     * @param  \Illuminate\Support\Collection<int, array<string, mixed>>  $requestedLines
-     * @param  \Illuminate\Support\Collection<string, array<string, mixed>>  $availableByKey
+     * @param  Collection<int, array<string, mixed>>  $requestedLines
+     * @param  Collection<string, array<string, mixed>>  $availableByKey
      * @param  array<int|string, array<string, string>>  $storedTerminFiles
      * @param  array<string, ?string>|null  $fallbackReceipt
      * @param  array<int, array<string, mixed>>  $enrollmentsById
@@ -1117,14 +1134,7 @@ class OperationApiController extends Controller
 
     private function generateNextTrxNumber(): string
     {
-        $seq = FinancialTransaction::count() + 1;
-        $trxNumber = 'TRX-'.date('Y').'-'.str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
-        while (FinancialTransaction::where('trx_number', $trxNumber)->exists()) {
-            $seq++;
-            $trxNumber = 'TRX-'.date('Y').'-'.str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
-        }
-
-        return $trxNumber;
+        return FinancialTransaction::generateNextTrxNumber();
     }
 
     /**
@@ -1184,16 +1194,28 @@ class OperationApiController extends Controller
         }
 
         $flowSteps = $this->getActiveTransactionFlowSteps();
+        if ($flowSteps->isEmpty()) {
+            return response()->json([
+                'message' => 'Konfigurasi tahapan persetujuan transaksi tidak ditemukan.',
+            ], 422);
+        }
+
         $stepOrder = (int) ($trx->current_step_order ?: 1);
         $currentStep = $flowSteps->firstWhere('step_order', $stepOrder);
 
-        if (! $isSuperAdmin && $currentStep && $currentStep->role_name !== $userRole) {
+        if (! $currentStep) {
+            return response()->json([
+                'message' => "Tahapan persetujuan ke-{$stepOrder} tidak ditemukan dalam konfigurasi workflow aktif.",
+            ], 422);
+        }
+
+        if (! $isSuperAdmin && $currentStep->role_name !== $userRole) {
             return response()->json([
                 'message' => "Anda tidak memiliki hak otorisasi untuk tahapan saat ini ({$currentStep->step_name}).",
             ], 403);
         }
 
-        $stepName = $currentStep?->step_name ?? "Tahapan {$stepOrder}";
+        $stepName = $currentStep->step_name;
         $oldStatus = $trx->status;
 
         $normalizedDecision = match ($rawDecision) {
@@ -1351,7 +1373,7 @@ class OperationApiController extends Controller
         if ($request->hasFile('file')) {
             $file = $request->file('file');
             $fileName = $file->getClientOriginalName();
-            $filePath = $file->store('attachments/tasks', 'public');
+            $filePath = PrivateStorage::store($file, 'attachments/tasks');
         }
 
         $defaultTitle = $class?->program?->title
@@ -1409,17 +1431,24 @@ class OperationApiController extends Controller
      * GET /api/tasks/{id}/file
      * Download attached task document.
      */
-    public function downloadTaskFile(int $id): StreamedResponse|JsonResponse
+    public function downloadTaskFile(Request $request, int $id): StreamedResponse|JsonResponse
     {
-        $task = TrainingTask::findOrFail($id);
+        $task = TrainingTask::with(['enrollment', 'trainingClass'])->findOrFail($id);
 
-        if (empty($task->file_path) || ! Storage::disk('public')->exists($task->file_path)) {
+        if (! Gate::forUser($request->user())->allows('downloadFile', $task)) {
+            return response()->json([
+                'message' => 'Anda tidak memiliki akses untuk mengunduh berkas tugas ini.',
+            ], 403);
+        }
+
+        $disk = PrivateStorage::resolveDisk($task->file_path);
+        if (! $disk) {
             return response()->json([
                 'message' => 'Berkas lampiran tugas tidak ditemukan.',
             ], 404);
         }
 
-        return Storage::disk('public')->download(
+        return Storage::disk($disk)->download(
             $task->file_path,
             $task->file_name ?: basename($task->file_path)
         );
@@ -1508,13 +1537,13 @@ class OperationApiController extends Controller
 
         if ($request->hasFile('file')) {
             $file = $request->file('file');
-            $storedPath = $file->store('attachments/tasks', 'public');
+            $storedPath = PrivateStorage::store($file, 'attachments/tasks');
             $submissionUrl = '/storage/'.$storedPath;
             $storedFileName = $file->getClientOriginalName();
         } elseif (! empty($validated['notes'])) {
             $nikClean = preg_replace('/[^a-zA-Z0-9_-]/', '_', strtolower($user->nik ?? 'bws'));
             $notePath = "attachments/tasks/action_plan_{$nikClean}_{$enrollment->id}_".time().'.txt';
-            Storage::disk('public')->put($notePath, $validated['notes']);
+            PrivateStorage::put($notePath, $validated['notes']);
             $submissionUrl = '/storage/'.$notePath;
             $storedFileName = basename($notePath);
         } else {

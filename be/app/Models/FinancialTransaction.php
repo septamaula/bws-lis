@@ -81,4 +81,29 @@ class FinancialTransaction extends Model
             ->where('module_code', 'transaction')
             ->orderBy('id');
     }
+
+    /**
+     * Generate a unique sequential transaction number with collision protection.
+     */
+    public static function generateNextTrxNumber(?string $year = null): string
+    {
+        $prefix = 'TRX-'.($year ?: date('Y')).'-';
+        $latest = self::where('trx_number', 'like', $prefix.'%')
+            ->orderByDesc('trx_number')
+            ->value('trx_number');
+
+        if (is_string($latest) && preg_match('/^TRX-\d{4}-(\d+)$/', $latest, $matches) === 1) {
+            $seq = ((int) $matches[1]) + 1;
+        } else {
+            $seq = self::count() + 1;
+        }
+
+        $trxNumber = $prefix.str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
+        while (self::where('trx_number', $trxNumber)->exists()) {
+            $seq++;
+            $trxNumber = $prefix.str_pad((string) $seq, 4, '0', STR_PAD_LEFT);
+        }
+
+        return $trxNumber;
+    }
 }

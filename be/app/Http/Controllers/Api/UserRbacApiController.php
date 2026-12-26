@@ -8,10 +8,13 @@ use App\Models\Karyawan;
 use App\Models\User;
 use App\Models\UserAccess;
 use App\Models\UserLevel;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
+use Illuminate\Validation\Rules\Password;
 
 class UserRbacApiController extends Controller
 {
@@ -211,7 +214,7 @@ class UserRbacApiController extends Controller
             'name' => 'required|string|max:150',
             'username' => 'nullable|string|max:100|unique:users,email',
             'email' => 'required|email|max:100|unique:users,email',
-            'password' => 'required|string|min:6',
+            'password' => ['required', 'string', Password::min(10)->mixedCase()->numbers()->symbols()],
             'level_id' => 'nullable|exists:user_level,level_id',
             'karyawan_id' => 'nullable|exists:karyawan,karyawan_id',
             'department' => 'nullable|string|max:100',
@@ -315,7 +318,7 @@ class UserRbacApiController extends Controller
         ];
 
         if ($request->filled('password')) {
-            $rules['password'] = 'string|min:6';
+            $rules['password'] = ['string', Password::min(10)->mixedCase()->numbers()->symbols()];
         }
 
         $validated = $request->validate($rules);
@@ -717,7 +720,7 @@ class UserRbacApiController extends Controller
             'can_access_employee_portal' => 'nullable|boolean',
             'can_access_superapp' => 'nullable|boolean',
             'level_id' => 'nullable|exists:user_level,level_id',
-            'password' => 'nullable|string|min:6',
+            'password' => ['nullable', 'string', Password::min(10)->mixedCase()->numbers()->symbols()],
         ]);
 
         $unitOrBranch = trim((string) ($validated['unit'] ?? $validated['kantor_cabang'] ?? '')) ?: 'Kantor Pusat Sudirman';
@@ -790,7 +793,7 @@ class UserRbacApiController extends Controller
             'can_access_employee_portal' => 'nullable|boolean',
             'can_access_superapp' => 'nullable|boolean',
             'level_id' => 'nullable|exists:user_level,level_id',
-            'password' => 'nullable|string|min:6',
+            'password' => ['nullable', 'string', Password::min(10)->mixedCase()->numbers()->symbols()],
         ]);
 
         $unitOrBranch = trim((string) ($validated['unit'] ?? $validated['kantor_cabang'] ?? '')) ?: ($karyawan->unit ?: $karyawan->kantor_cabang ?: 'Kantor Pusat Sudirman');
@@ -878,7 +881,7 @@ class UserRbacApiController extends Controller
             $existingUser->save();
             $resolvedPassword = $existingUser->password;
         } else {
-            $resolvedPassword = Hash::make($validated['password'] ?? 'password123');
+            $resolvedPassword = Hash::make($validated['password'] ?? Str::password(16));
             $existingUser = User::create([
                 'nik' => $karyawan->nik,
                 'name' => $karyawan->nama,
@@ -936,6 +939,15 @@ class UserRbacApiController extends Controller
     {
         @set_time_limit(180);
 
+        $actor = $request->user();
+        $isActorSuperAdmin = $actor && ($actor->role_name === 'Super Admin' || ($actor->level && $actor->level->is_admin));
+
+        if (! $isActorSuperAdmin && ! ($actor?->hasAccess('karyawan/manage') && $actor?->hasAccess('users/manage'))) {
+            return response()->json([
+                'message' => 'Akses ditolak: Import Master Karyawan membutuhkan izin karyawan/manage dan users/manage.',
+            ], 403);
+        }
+
         $validated = $request->validate([
             'mode' => 'required|in:preview,commit',
             'disable_missing' => 'nullable|boolean',
@@ -943,8 +955,7 @@ class UserRbacApiController extends Controller
         ]);
 
         $mode = $validated['mode'];
-        $disableMissing = $request->boolean('disable_missing', true);
-        $actor = $request->user();
+        $disableMissing = $request->boolean('disable_missing', false);
 
         $levelsByName = UserLevel::all()->keyBy(fn ($l) => strtolower(trim((string) $l->level)));
         $defaultEmpLevel = $levelsByName->get('employee / participant');
@@ -976,7 +987,7 @@ class UserRbacApiController extends Controller
             if (is_numeric($val)) {
                 $serial = (int) floor((float) $val);
                 if ($serial > 20000 && $serial < 80000) {
-                    return \Carbon\Carbon::create(1899, 12, 30)->addDays($serial)->toDateString();
+                    return Carbon::create(1899, 12, 30)->addDays($serial)->toDateString();
                 }
             }
             $str = trim((string) $val);
@@ -985,10 +996,10 @@ class UserRbacApiController extends Controller
             }
             try {
                 if (preg_match('/^\d{1,2}\/\d{1,2}\/\d{4}$/', $str)) {
-                    return \Carbon\Carbon::createFromFormat('d/m/Y', $str)->toDateString();
+                    return Carbon::createFromFormat('d/m/Y', $str)->toDateString();
                 }
 
-                return \Carbon\Carbon::parse($str)->toDateString();
+                return Carbon::parse($str)->toDateString();
             } catch (\Throwable) {
                 return null;
             }
@@ -1076,10 +1087,20 @@ class UserRbacApiController extends Controller
             $direktorat = trim((string) ($raw['direktorat'] ?? ($existing?->direktorat ?? '')));
             $unit = trim((string) ($raw['unit'] ?? ($raw['kantor_cabang'] ?? ($existing?->unit ?: ($existing?->kantor_cabang ?: 'Kantor Pusat Sudirman')))));
             $branch = trim((string) ($raw['kantor_cabang'] ?? '')) ?: $unit;
-            $joinDate = $parseDate($raw['tgl_masuk'] ?? null) ?? ($existing?->tgl_masuk ? \Carbon\Carbon::parse($existing->tgl_masuk)->toDateString() : now()->toDateString());
+            $joinDate = $parseDate($raw['tgl_masuk'] ?? null) ?? ($existing?->tgl_masuk ? Carbon::parse($existing->tgl_masuk)->toDateString() : now()->toDateString());
 
             $roleInput = strtolower(trim((string) ($raw['role_name'] ?? '')));
             $matchedLevel = $roleInput !== '' ? $levelsByName->get($roleInput) : null;
+            if ($matchedLevel && ($matchedLevel->is_admin || strtolower(trim((string) $matchedLevel->level)) === 'super admin') && ! $isActorSuperAdmin) {
+                return response()->json([
+                    'message' => "Pelanggaran Keamanan: Hanya Super Admin yang dapat menetapkan role Super Admin pada baris {$rowNo}.",
+                ], 403);
+            }
+            if ($existing?->user && ($existing->user->role_name === 'Super Admin' || $existing->user->level?->is_admin) && ! $isActorSuperAdmin) {
+                return response()->json([
+                    'message' => "Pelanggaran Keamanan: Non-Super Admin dilarang memodifikasi akun Super Admin pada baris {$rowNo}.",
+                ], 403);
+            }
             $levelId = $matchedLevel?->level_id ?? $existing?->user?->level_id ?? $defaultEmpLevel?->level_id;
             $levelName = $matchedLevel?->level ?? $existing?->user?->level?->level ?? $existing?->user?->role_name ?? ($defaultEmpLevel?->level ?? 'Employee / Participant');
 

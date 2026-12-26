@@ -89,6 +89,7 @@ class PaymentFlowApiController extends Controller
             $amt = (float) $rows->sum(fn ($d) => $d->total_transfer > 0 ? $d->total_transfer : $d->amount);
             if ($amt <= 0) {
                 $idxColor++;
+
                 continue;
             }
             $compGrand += $amt;
@@ -122,6 +123,7 @@ class PaymentFlowApiController extends Controller
 
         $componentPie = collect($componentPie)->map(function ($item) use ($compGrand) {
             $item['pct'] = $compGrand > 0 ? round(($item['amount'] / $compGrand) * 100, 1) : 0;
+
             return $item;
         })->sortByDesc('amount')->values()->all();
 
@@ -157,6 +159,7 @@ class PaymentFlowApiController extends Controller
             $budget = (float) $p->total_budget;
             $realized = max((float) $p->realization_amount, $realizedFromDetails);
             $totalCommitted = $realized + $pendingInFlow;
+
             return [
                 'id' => $p->id,
                 'program_code' => $p->program_code,
@@ -179,6 +182,7 @@ class PaymentFlowApiController extends Controller
         for ($m = 1; $m <= 12; $m++) {
             $mRows = $activeDetails->filter(function ($d) use ($m) {
                 $dt = $d->transaction_date ?: $d->created_at;
+
                 return $dt && (int) date('n', strtotime((string) $dt)) === $m;
             });
             $vendorAmt = (float) $mRows->where('payee_type', 'VENDOR')->sum('total_transfer');
@@ -486,28 +490,55 @@ class PaymentFlowApiController extends Controller
         $previewRows = [];
         $validCount = 0;
         $duplicateCount = 0;
+        $validationErrors = [];
+        $seenCheckKeysInBatch = [];
 
         foreach ($validated['rows'] as $idx => $raw) {
+            $rowNo = (int) ($raw['row_no'] ?? ($idx + 2));
             $clsIdent = trim((string) ($raw['cls_code'] ?? ''));
             $progIdent = trim((string) ($raw['program_code'] ?? ''));
             $cat = trim((string) ($raw['category'] ?? 'Miscellaneous'));
             $nikAcc = trim((string) ($raw['nik_or_acc_no'] ?? ''));
             $accName = trim((string) ($raw['acc_name'] ?? ''));
-            $amount = max(0.0, (float) ($raw['amount'] ?? 0));
-            $dpp = isset($raw['dpp_amount']) && (float) $raw['dpp_amount'] > 0 ? (float) $raw['dpp_amount'] : $amount;
-            $ppn = max(0.0, (float) ($raw['ppn_amount'] ?? 0));
-            $pph = max(0.0, (float) ($raw['pph_amount'] ?? 0));
-            $transfer = isset($raw['total_transfer']) && (float) $raw['total_transfer'] > 0
-                ? (float) $raw['total_transfer']
+            $rawAmount = (float) ($raw['amount'] ?? 0);
+            $rawDpp = isset($raw['dpp_amount']) ? (float) $raw['dpp_amount'] : null;
+            $rawPpn = isset($raw['ppn_amount']) ? (float) $raw['ppn_amount'] : 0.0;
+            $rawPph = isset($raw['pph_amount']) ? (float) $raw['pph_amount'] : 0.0;
+            $rawTransfer = isset($raw['total_transfer']) ? (float) $raw['total_transfer'] : null;
+
+            if ($clsIdent === '' && $progIdent === '' && $rawAmount === 0.0 && ($rawTransfer ?? 0.0) === 0.0) {
+                continue;
+            }
+
+            if ($rawAmount < 0 || ($rawDpp !== null && $rawDpp < 0) || $rawPpn < 0 || $rawPph < 0 || ($rawTransfer !== null && $rawTransfer < 0)) {
+                $validationErrors[] = "Baris {$rowNo}: nominal tidak boleh bernilai negatif.";
+            }
+
+            $amount = max(0.0, $rawAmount);
+            $dpp = ($rawDpp !== null && $rawDpp > 0) ? $rawDpp : $amount;
+            $ppn = max(0.0, $rawPpn);
+            $pph = max(0.0, $rawPph);
+            $transfer = ($rawTransfer !== null && $rawTransfer > 0)
+                ? $rawTransfer
                 : max(0.0, $dpp + $ppn - $pph);
 
-            if ($clsIdent === '' && $progIdent === '' && $amount <= 0) {
-                continue;
+            if ($amount <= 0 && $transfer <= 0) {
+                $validationErrors[] = "Baris {$rowNo}: nominal (amount / total_transfer) harus lebih besar dari 0.";
             }
 
             $cls = $clsIdent !== '' ? $clsByCode->get(strtolower($clsIdent)) : null;
             $prog = $cls?->program ?: ($progIdent !== '' ? $progByCode->get(strtolower($progIdent)) : null);
             $kar = $nikAcc !== '' ? $karByNik->get(strtolower($nikAcc)) : null;
+
+            $missingRef = false;
+            if ($clsIdent !== '' && ! $cls) {
+                $missingRef = true;
+                $validationErrors[] = "Baris {$rowNo}: cls_code \"{$clsIdent}\" tidak ditemukan di database.";
+            }
+            if ($progIdent !== '' && ! $prog) {
+                $missingRef = true;
+                $validationErrors[] = "Baris {$rowNo}: program_code \"{$progIdent}\" tidak ditemukan di database.";
+            }
 
             if ($kar && $accName === '') {
                 $accName = $kar->account_name ?: $kar->nama;
@@ -517,16 +548,25 @@ class PaymentFlowApiController extends Controller
             }
 
             $checkKey = trim((string) ($raw['check_key'] ?? '')) ?: $this->paymentWorkflow->buildCheckKey($clsIdent ?: ($progIdent ?: '-'), $cat, $nikAcc);
-            $isDuplicate = $checkKey !== '' && isset($existingCheckKeys[strtolower($checkKey)]);
+            $normalizedCheckKey = strtolower($checkKey);
+            $isDuplicate = $checkKey !== '' && (isset($existingCheckKeys[$normalizedCheckKey]) || isset($seenCheckKeysInBatch[$normalizedCheckKey]));
             if ($isDuplicate) {
                 $duplicateCount++;
+                if ($validated['mode'] === 'commit') {
+                    $validationErrors[] = "Baris {$rowNo}: duplikat check_key \"{$checkKey}\".";
+                }
+            }
+            if ($checkKey !== '') {
+                $seenCheckKeysInBatch[$normalizedCheckKey] = true;
             }
 
             $budgetKey = $this->paymentWorkflow->guessBudgetKeyFromText($cat);
-            $validCount++;
+            if (! $missingRef && ($amount > 0 || $transfer > 0) && ! $isDuplicate) {
+                $validCount++;
+            }
 
             $previewRows[] = [
-                'row_no' => (int) ($raw['row_no'] ?? ($idx + 2)),
+                'row_no' => $rowNo,
                 'detail_number' => trim((string) ($raw['detail_number'] ?? '')),
                 'payment_id_code' => trim((string) ($raw['payment_id_code'] ?? '')),
                 'pic_name' => trim((string) ($raw['pic_name'] ?? '')) ?: $request->user()->name,
@@ -549,6 +589,7 @@ class PaymentFlowApiController extends Controller
                 'payment_code' => trim((string) ($raw['payment_code'] ?? '')),
                 'check_key' => $checkKey,
                 'is_duplicate_warning' => $isDuplicate,
+                'is_missing_reference' => $missingRef,
             ];
         }
 
@@ -559,10 +600,18 @@ class PaymentFlowApiController extends Controller
                     'total_rows' => count($previewRows),
                     'valid_rows' => $validCount,
                     'duplicate_warnings' => $duplicateCount,
+                    'validation_errors' => $validationErrors,
                     'total_transfer' => collect($previewRows)->sum('total_transfer'),
                 ],
                 'rows_preview' => $previewRows,
             ]);
+        }
+
+        if (! empty($validationErrors)) {
+            return response()->json([
+                'message' => 'Import Payment Details ditolak karena terdapat baris tidak valid.',
+                'errors' => $validationErrors,
+            ], 422);
         }
 
         $nextSeq = $this->paymentWorkflow->getNextDetailSequence();
