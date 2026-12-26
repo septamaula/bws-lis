@@ -2,10 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Models\ClassEnrollment;
 use App\Models\Competency;
+use App\Models\ProgramEmployeeBudget;
 use App\Models\TrainingProgram;
 use App\Models\User;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -281,7 +285,7 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
             ],
         ])->assertStatus(201);
 
-        $enrollIds = \App\Models\ClassEnrollment::where('training_class_id', $resClass->json('class.id'))
+        $enrollIds = ClassEnrollment::where('training_class_id', $resClass->json('class.id'))
             ->orderBy('id')
             ->pluck('id')
             ->all();
@@ -551,12 +555,12 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
         $batch2SessionId = $resB2->json('class.sessions.0.id');
 
         // Record Rudi as HADIR in Batch 1 first (simulate prior status before he showed up in Batch 2)
-        $rudiEnrollment = \App\Models\ClassEnrollment::where('training_class_id', $batch1Id)
+        $rudiEnrollment = ClassEnrollment::where('training_class_id', $batch1Id)
             ->where('nik', 'NIK-RUDI')
             ->firstOrFail();
 
         // Give Rudi a per-employee budget linked to Batch 1
-        \App\Models\ProgramEmployeeBudget::create([
+        ProgramEmployeeBudget::create([
             'training_program_id' => $programId,
             'training_class_id' => $batch1Id,
             'class_enrollment_id' => $rudiEnrollment->id,
@@ -594,7 +598,7 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
         ]);
 
         // Saving Class Edit ("Save Changes") afterwards must preserve Rudi's attendance record & percentage
-        $batch2Enrollments = \App\Models\ClassEnrollment::where('training_class_id', $batch2Id)->get();
+        $batch2Enrollments = ClassEnrollment::where('training_class_id', $batch2Id)->get();
         $this->putJson("/api/classes/{$batch2Id}", [
             'batch_name' => 'Batch 2 Updated',
             'enrolled_participants' => $batch2Enrollments->map(fn ($e) => [
@@ -668,9 +672,9 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
         $admin = User::where('email', 'admin@bws.co.id')->firstOrFail();
         Sanctum::actingAs($admin);
 
-        \Illuminate\Support\Facades\Storage::fake('public');
+        Storage::fake('private');
 
-        $file = \Illuminate\Http\UploadedFile::fake()->create('Panduan_Modul_Cyber.pdf', 120, 'application/pdf');
+        $file = UploadedFile::fake()->create('Panduan_Modul_Cyber.pdf', 120, 'application/pdf');
         $uploadRes = $this->postJson('/api/classes/upload-attachment', [
             'file' => $file,
             'type' => 'material',
@@ -680,7 +684,7 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
         $fileName = $uploadRes->json('file_name');
         $this->assertStringStartsWith('attachments/classes/docs/', $filePath);
         $this->assertSame('Panduan_Modul_Cyber.pdf', $fileName);
-        \Illuminate\Support\Facades\Storage::disk('public')->assertExists($filePath);
+        Storage::disk('private')->assertExists($filePath);
 
         // Authorized download succeeds with original requested name
         $downloadRes = $this->get('/api/classes/attachment/download?path='.urlencode($filePath).'&name='.urlencode($fileName));
@@ -750,8 +754,8 @@ class ProgramCompetencyAndClassFlowTest extends TestCase
         $b2Sess1 = $resB2->json('class.sessions.0.id');
         $b2Sess2 = $resB2->json('class.sessions.1.id');
 
-        $rudiEnr = \App\Models\ClassEnrollment::where('training_class_id', $batch1Id)->where('nik', 'NIK-RUDI-EARLY')->firstOrFail();
-        $siskaEnr = \App\Models\ClassEnrollment::where('training_class_id', $batch1Id)->where('nik', 'NIK-SISKA-LATER')->firstOrFail();
+        $rudiEnr = ClassEnrollment::where('training_class_id', $batch1Id)->where('nik', 'NIK-RUDI-EARLY')->firstOrFail();
+        $siskaEnr = ClassEnrollment::where('training_class_id', $batch1Id)->where('nik', 'NIK-SISKA-LATER')->firstOrFail();
 
         // Rudi attended Session 1 in Batch 1; Siska attended Session 2 (subsequent) in Batch 1
         $this->postJson("/api/classes/{$batch1Id}/attendance", [
