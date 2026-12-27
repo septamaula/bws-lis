@@ -43,7 +43,7 @@ services:
       APP_ENV: production
       APP_KEY: ${APP_KEY:-base64:BcVxVCmEIe2YRxRFvRLjrkM7yngaeQQKEhxe5nzoe+g=}
       APP_DEBUG: "false"
-      APP_URL: ${APP_URL:-http://localhost:8000}
+      APP_URL: ${APP_URL:-http://localhost:${DOCKER_BE_PORT:-8000}}
       DB_CONNECTION: pgsql
       DB_HOST: postgres
       DB_PORT: 5432
