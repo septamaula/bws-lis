@@ -22,10 +22,9 @@ if [ ! -f vendor/autoload.php ]; then
     composer install --no-interaction --prefer-dist
 fi
 
-# 1c. Clear any stale bootstrap configuration caches
+# 1c. Clear any stale bootstrap configuration and route caches
 php artisan config:clear 2>/dev/null || true
 php artisan route:clear 2>/dev/null || true
-php artisan cache:clear 2>/dev/null || true
 
 # 2. Ensure application key exists
 if ! grep -q "^APP_KEY=base64:" .env 2>/dev/null; then
@@ -79,6 +78,9 @@ echo "Database ($DB_CONNECTION) is ready and accepting connections."
 # 5. Run Database Migrations
 echo "Running database migrations..."
 php artisan migrate --force
+
+# 5b. Clear database cache store once schema is ready
+php artisan cache:clear 2>/dev/null || true
 
 # 6. Automatic Database Seeding on Initial Startup
 USER_COUNT=$(php artisan tinker --execute 'echo \App\Models\User::count();' 2>/dev/null || echo "0")

@@ -145,9 +145,9 @@ Set-Content -Path .env -Value $envContent -NoNewline
 
 Write-Host "`n[BWS-LIS] Menjalankan Docker Compose..." -ForegroundColor Cyan
 if ($Build) {
-    docker compose @composeArgs up -d --build
+    docker compose @composeArgs up -d --build --remove-orphans
 } else {
-    docker compose @composeArgs up -d
+    docker compose @composeArgs up -d --remove-orphans
 }
 
 if ($LASTEXITCODE -ne 0) {
