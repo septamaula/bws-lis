@@ -645,7 +645,7 @@ defineExpose({
               :title="$l('View Details, Attendance & Evaluation', 'Lihat Detail, Presensi & Evaluasi')"
             >
               <Eye class="w-3.5 h-3.5" />
-              <span>{{ $l('Details', 'Rincian') }}</span>
+              <span>{{ $t('common.detail') }}</span>
             </button>
 
             <!-- Edit -->

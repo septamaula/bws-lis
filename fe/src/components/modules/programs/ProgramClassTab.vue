@@ -1529,7 +1529,7 @@ onMounted(() => {
           :title="$l('Open Class Detail in Class Module', 'Buka Detailing Kelas di Modul Class')"
         >
           <Eye class="w-3.5 h-3.5" />
-          <span>{{ $l('Detail', 'Detail') }}</span>
+          <span>{{ $t('common.detail') }}</span>
         </button>
       </template>
     </DataTable>

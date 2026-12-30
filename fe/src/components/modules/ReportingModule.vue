@@ -162,7 +162,7 @@ const selectedLogDiffs = computed(() => {
           class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-blue-50 hover:bg-blue-100 text-[#0067AC] text-[11px] font-bold border border-blue-200 transition cursor-pointer"
         >
           <Eye class="w-3 h-3" />
-          <span>{{ $l('View Detail', 'Lihat Detail') }}</span>
+          <span>{{ $t('common.detail') }}</span>
         </button>
       </template>
 

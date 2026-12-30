@@ -448,7 +448,7 @@ defineExpose({
               :title="$l('View Program', 'Lihat Program')"
             >
               <Eye class="w-3.5 h-3.5" />
-              <span>{{ $t('common.view') }}</span>
+              <span>{{ $t('common.detail') }}</span>
             </button>
             <span class="text-gray-300">|</span>
             <!-- Edit -->

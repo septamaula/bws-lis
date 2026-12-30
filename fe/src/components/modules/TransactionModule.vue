@@ -658,7 +658,7 @@ const transactionColumns = computed(() => [
             :title="$l('View termin details & Multi-Approval', 'Lihat rincian termin & Multi-Approval')"
           >
             <Eye class="w-3.5 h-3.5" />
-            <span>{{ $l('Detail', 'Detail') }}</span>
+            <span>{{ $t('common.detail') }}</span>
           </button>
           <button
             v-if="canEditRow(row)"

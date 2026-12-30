@@ -389,7 +389,7 @@ onMounted(() => {
                   class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-[#EBF4FC] hover:bg-[#d5e9f8] text-[#0067AC] font-bold text-[11px] transition cursor-pointer"
                 >
                   <Eye class="w-3.5 h-3.5" />
-                  <span>{{ $l('Inspect', 'Detail') }}</span>
+                  <span>{{ $t('common.detail') }}</span>
                 </button>
               </td>
             </tr>

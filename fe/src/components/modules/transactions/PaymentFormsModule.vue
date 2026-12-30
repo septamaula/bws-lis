@@ -629,7 +629,7 @@ function printSheet() {
                   class="px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-[#0067AC] font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer"
                 >
                   <Eye class="w-3.5 h-3.5" />
-                  <span>{{ $l('Open Form', 'Buka Form') }}</span>
+                  <span>{{ $t('common.detail') }}</span>
                 </button>
               </td>
             </tr>
